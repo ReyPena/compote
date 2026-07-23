@@ -10,6 +10,8 @@ Tandem is a pair of apps — a Kotlin/Jetpack Compose Android app and a Swift/Sw
 
 Both apps speak the **KDE Connect protocol (v7/v8)** — re-implemented, not copied — so each side also interoperates with the existing KDE Connect ecosystem (kdeconnect-android, Valent, kdeconnect-kde). All communication is local-network only, end-to-end TLS encrypted, with no cloud account.
 
+**Market context — Quick Share ⇄ AirDrop interop (2025–2026):** Google enabled AirDrop-compatible Quick Share on the Pixel 10 (Nov 2025), expanding to Pixel 9 and, via One UI 8.5, to Galaxy S26-era Samsungs plus select Oppo/OnePlus/Xiaomi models in 2026. This natively covers *ad-hoc, manual file transfer* between newer Android phones and Macs (Finder → AirDrop → "Everyone for 10 minutes"). It has no public API, works only on a limited device list, and does nothing for messages, notifications, clipboard, contacts, photo-library browsing, or continuous sync. Implication for this design: keep the file-share feature (M3) deliberately modest — its value is the paired, zero-friction channel and coverage of devices without the interop — and treat the non-file features as the differentiating core.
+
 ## 2. Goals
 
 - One-time pairing, then automatic, reliable reconnection with zero user effort.
@@ -81,7 +83,7 @@ KDE Connect protocol v7/v8 (community reference: valent.andyholmes.ca/documentat
 - **Notifications:** `NotificationListenerService`; mirror post/remove, dismissal sync both ways, inline reply via `RemoteInput`. Mac shows native `UserNotifications` with reply where available.
 - **Contacts:** `ContactsContract` → vCards (`kdeconnect.contacts.response_vcards`); Mac caches and displays; used to resolve names/avatars in Messages. Read-only in v1.
 - **Photos:** manifest-first browsing — Mac requests a paged manifest from `MediaStore` (id, date, size, mime, dimensions); thumbnails via `ContentResolver.loadThumbnail()` (OS cache); full-res lazily. Incremental change detection via `MediaStore.getGeneration()`. Mac caches thumbnails keyed by (id, generation) in SQLite. Optional one-way camera-roll auto-import under WorkManager.
-- **Files:** push in both directions (`kdeconnect.share.request` + payload channel); chunked, offset-resumable, hash-verified, temp-file + atomic rename. Drag-and-drop onto the menu bar icon or into the window; Android share-sheet target.
+- **Files:** push in both directions (`kdeconnect.share.request` + payload channel); chunked, offset-resumable, hash-verified, temp-file + atomic rename. Drag-and-drop onto the menu bar icon or into the window; Android share-sheet target. Scope stays modest per the Quick Share ⇄ AirDrop market-context note: no attempt to out-feature ad-hoc transfer tools; the win is the always-paired channel and universal device coverage.
 - **Clipboard:** Mac→phone automatic; phone→Mac via QS tile / notification action (constraint #2). Optional documented adb `READ_LOGS` workaround for power users.
 - **Battery/status:** battery level + charging state in the menu bar popover; find-my-phone ring.
 
