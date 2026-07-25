@@ -1,0 +1,3 @@
+protocol_version: 1
+message_id: "id-ping-1"
+ping { message: "hello" }

@@ -1,0 +1,3 @@
+protocol_version: 1
+message_id: "id-battery-1"
+battery { level: 76 charging: true }

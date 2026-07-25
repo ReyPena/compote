@@ -1,0 +1,13 @@
+protocol_version: 1
+message_id: "id-identity-1"
+identity {
+  device_id: "device-abc"
+  display_name: "Rey's Pixel"
+  device_type: DEVICE_TYPE_PHONE
+  protocol_version: 1
+  incoming_capabilities: "compote.ping"
+  incoming_capabilities: "compote.battery"
+  outgoing_capabilities: "compote.ping"
+  tcp_port: 51820
+  app_version: "0.1.0"
+}
