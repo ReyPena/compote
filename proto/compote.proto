@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package compote.v1;
+
+option optimize_for = LITE_RUNTIME;
+option java_package = "app.compote.protocol.gen";
+option java_multiple_files = true;
+option swift_prefix = "Compote";
+
+// Every wire frame carries exactly one Envelope.
+message Envelope {
+  uint32 protocol_version = 1;   // sender's protocol version (versioning from day one)
+  string message_id = 2;         // opaque id for request/response correlation
+  oneof body {
+    Identity identity = 16;
+    Ping ping = 17;
+    Battery battery = 18;
+  }
+}
+
+enum DeviceType {
+  DEVICE_TYPE_UNSPECIFIED = 0;
+  DEVICE_TYPE_PHONE = 1;
+  DEVICE_TYPE_DESKTOP = 2;
+}
+
+// Exchanged immediately after TLS to announce a peer and negotiate capabilities.
+message Identity {
+  string device_id = 1;                    // opaque, stable per install
+  string display_name = 2;                 // human name (sent only post-TLS)
+  DeviceType device_type = 3;
+  uint32 protocol_version = 4;
+  repeated string incoming_capabilities = 5;
+  repeated string outgoing_capabilities = 6;
+  uint32 tcp_port = 7;                      // advertised listener port
+  string app_version = 8;
+}
+
+message Ping {
+  string message = 1;
+}
+
+message Battery {
+  uint32 level = 1;    // 0..100
+  bool charging = 2;
+}

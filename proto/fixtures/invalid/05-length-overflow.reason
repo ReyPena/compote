@@ -1,0 +1,1 @@
+10-byte length varint sets bit 63 (decodes to 2^63); must be rejected as too-large, not trap
