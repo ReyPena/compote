@@ -83,12 +83,15 @@ macos/
 
 - [ ] **Step 1: Install toolchain**
 
-Run:
+CLI tools (no sudo):
 ```bash
-brew install protobuf swift-protobuf openjdk gradle
-sudo ln -sfn "$(brew --prefix openjdk)/libexec/openjdk.jdk" /Library/Java/JavaVirtualMachines/openjdk.jdk
+brew install protobuf swift-protobuf gradle
 ```
-Expected: `protoc --version` prints `libprotoc 2x.x` or higher; `which protoc-gen-swift` prints a path; `java -version` prints a version; `gradle --version` prints Gradle 8.x.
+JDK — Temurin 21 (LTS), installed as a cask so it registers in `/Library/Java/JavaVirtualMachines/`. The cask runs a system installer and **requires sudo**, so run it in an interactive terminal (in Claude Code, prefix with `!`):
+```bash
+brew install --cask temurin@21
+```
+Expected: `protoc --version` prints `libprotoc 3x.x`; `which protoc-gen-swift` prints a path; `gradle --version` prints Gradle 9.x (used only to bootstrap the 8.10 wrapper in Step 8); `/usr/libexec/java_home -v 21` resolves to a Temurin 21 path and `java -version` (once `JAVA_HOME` is set or the symlink is present) prints `21`. Do **not** use JDK 26 (a non-LTS interim build) for the toolchain — the module pins Java 21.
 
 - [ ] **Step 2: Create `.gitignore`**
 
