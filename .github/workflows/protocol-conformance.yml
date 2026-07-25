@@ -1,0 +1,39 @@
+name: protocol-conformance
+on:
+  push:
+  pull_request:
+
+jobs:
+  jvm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Install protoc + python
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler python3
+      - name: Regenerate Java and fixtures
+        run: |
+          ./tools/gen-java.sh
+          ./tools/gen-fixtures.sh
+      - name: Fail if generated code or fixtures drifted
+        run: git diff --exit-code -- android/core/protocol/src/main/java proto/fixtures
+      - name: Run JVM conformance
+        run: cd android && ./gradlew :core:protocol:test
+
+  swift:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install protoc + swift-protobuf plugin
+        run: brew install protobuf swift-protobuf
+      - name: Regenerate Swift and fixtures
+        run: |
+          ./tools/gen-swift.sh
+          ./tools/gen-fixtures.sh
+      - name: Fail if generated code or fixtures drifted
+        run: git diff --exit-code -- macos/CompoteProtocol/Sources/CompoteProtocol/Generated proto/fixtures
+      - name: Run Swift conformance
+        run: cd macos/CompoteProtocol && swift test
