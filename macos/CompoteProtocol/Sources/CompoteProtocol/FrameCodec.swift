@@ -46,7 +46,9 @@ public enum FrameCodec {
     /// Decodes exactly one frame starting at `index`, advancing it past the frame.
     public static func decode(_ bytes: [UInt8], _ index: inout Int) throws -> CompoteEnvelope {
         let len = try readUvarint(bytes, &index)
-        if len > UInt64(maxFrameBytes) { throw FrameError.frameTooLarge(Int(len)) }
+        if len > UInt64(maxFrameBytes) {
+            throw FrameError.frameTooLarge(len > UInt64(Int.max) ? maxFrameBytes : Int(len))
+        }
         let end = index + Int(len)
         guard end <= bytes.count else { throw FrameError.truncated }
         let body = Array(bytes[index..<end])
