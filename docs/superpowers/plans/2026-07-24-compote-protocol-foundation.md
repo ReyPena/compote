@@ -87,11 +87,11 @@ CLI tools (no sudo):
 ```bash
 brew install protobuf swift-protobuf gradle
 ```
-JDK — Temurin 21 (LTS), installed as a cask so it registers in `/Library/Java/JavaVirtualMachines/`. The cask runs a system installer and **requires sudo**, so run it in an interactive terminal (in Claude Code, prefix with `!`):
+JDK — Temurin 25 (newest LTS, GA Sept 2025, ~8yr support), installed as a cask so it registers in `/Library/Java/JavaVirtualMachines/`. The cask runs a system installer and **requires sudo**, so run it in an interactive terminal (in Claude Code, prefix with `!`):
 ```bash
-brew install --cask temurin@21
+brew install --cask temurin@25
 ```
-Expected: `protoc --version` prints `libprotoc 3x.x`; `which protoc-gen-swift` prints a path; `gradle --version` prints Gradle 9.x (used only to bootstrap the 8.10 wrapper in Step 8); `/usr/libexec/java_home -v 21` resolves to a Temurin 21 path and `java -version` (once `JAVA_HOME` is set or the symlink is present) prints `21`. Do **not** use JDK 26 (a non-LTS interim build) for the toolchain — the module pins Java 21.
+Expected: `protoc --version` prints `libprotoc 3x.x`; `which protoc-gen-swift` prints a path; `gradle --version` prints Gradle 9.x (used only to bootstrap the 9.3.0 wrapper in Step 8); `/usr/libexec/java_home -v 25` resolves to a Temurin 25 path and `java -version` prints `25`. Do **not** use JDK 26 (a non-LTS interim build) for the toolchain — the module pins Java 25 (LTS). Note: JDK 25 requires Kotlin ≥ 2.3.0 and Gradle ≥ 9.1 (both pinned below); older versions silently fall back to a JVM 24 target.
 
 - [ ] **Step 2: Create `.gitignore`**
 
@@ -209,7 +209,7 @@ include(":core:protocol")
 `android/core/protocol/build.gradle.kts`:
 ```kotlin
 plugins {
-    kotlin("jvm") version "2.0.21"
+    kotlin("jvm") version "2.3.20"
 }
 dependencies {
     implementation("com.google.protobuf:protobuf-javalite:4.28.3")
@@ -226,16 +226,16 @@ tasks.test {
     useJUnitPlatform()
     systemProperty("compote.fixtures", rootDir.resolve("../proto/fixtures").canonicalPath)
 }
-kotlin { jvmToolchain(21) }
+kotlin { jvmToolchain(25) }
 ```
 
 - [ ] **Step 8: Generate the Gradle wrapper and commit it**
 
 Run:
 ```bash
-cd android && gradle wrapper --gradle-version 8.10 && cd ..
+cd android && gradle wrapper --gradle-version 9.3.0 && cd ..
 ```
-Expected: `android/gradlew`, `android/gradle/wrapper/gradle-wrapper.jar`, and `…/gradle-wrapper.properties` created.
+Expected: `android/gradlew`, `android/gradle/wrapper/gradle-wrapper.jar`, and `…/gradle-wrapper.properties` created (pinning Gradle 9.3.0, which supports the JDK 25 toolchain and Kotlin 2.3.20).
 
 - [ ] **Step 9: Write the Swift `Package.swift`**
 
@@ -1019,7 +1019,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
       - name: Install protoc + python
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler python3
       - name: Regenerate Java and fixtures
