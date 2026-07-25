@@ -165,7 +165,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/android/core/protocol/src/main/java"
 mkdir -p "$OUT"
-protoc -I "$ROOT/proto" --java_out="$OUT" "$ROOT/proto/compote.proto"
+protoc -I "$ROOT/proto" --java_out=lite:"$OUT" "$ROOT/proto/compote.proto"
 echo "generated Java-lite into $OUT"
 ```
 Then: `chmod +x tools/gen-java.sh`
@@ -212,7 +212,7 @@ plugins {
     kotlin("jvm") version "2.3.20"
 }
 dependencies {
-    implementation("com.google.protobuf:protobuf-javalite:4.28.3")
+    implementation("com.google.protobuf:protobuf-javalite:4.35.1")
     testImplementation(platform("org.junit:junit-bom:5.11.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
