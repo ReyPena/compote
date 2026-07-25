@@ -1,12 +1,12 @@
-# Tandem — Android ⇄ macOS Companion App: Design Document
+# Compote — Android ⇄ macOS Companion App: Design Document
 
 **Date:** 2026-07-22 (revised 2026-07-24)
 **Status:** Draft — revised after independent architecture and UI/UX reviews and a commercial-scope change
-**Working name:** Tandem (pending commercial trademark search; alternatives: Tether, DroidDock, Symbio, Crosslink)
+**Working name:** Compote — a compote *blends fruits together*, a fitting metaphor for merging your Android and Mac worlds. Chosen after a name-availability scan (2026-07-24) that found the fruit/pairing names in the running mostly taken or trademark-risky in the Apple ecosystem (e.g. Apple opposes fruit-shaped marks; "Pear"/"Pair" and "Pomme" are taken or too close). "Compote" had essentially zero commercial conflict. Runner-up: **Handroid**. Still pending a formal USPTO/EUIPO trademark search (software classes 9 & 42) and domain/handle check before launch — this was a web scan, not legal clearance.
 
 > **Revision note (2026-07-24).** This revision folds in three review passes stored in `docs/superpowers/reviews/`: the architecture review, the UI/UX review, and the architect's commercial-pivot addendum. The material changes since the first draft:
-> - **Commercial product.** Tandem will be **sold**. Licensing is **proprietary**; no GPL/copyleft anywhere in the stack.
-> - **Own protocol.** KDE Connect is **reference-only prior art**. Tandem speaks its **own wire format** (protobuf). No interop with, linking to, or code from KDE Connect. Interop was previously a goal; it is now explicitly a non-goal.
+> - **Commercial product.** Compote will be **sold**. Licensing is **proprietary**; no GPL/copyleft anywhere in the stack.
+> - **Own protocol.** KDE Connect is **reference-only prior art**. Compote speaks its **own wire format** (protobuf). No interop with, linking to, or code from KDE Connect. Interop was previously a goal; it is now explicitly a non-goal.
 > - **Distribution simplified.** v1 ships via **GitHub direct download only** (notarized DMG + sideloaded APK). Play/F-Droid/Homebrew/App Store deferred.
 > - New/expanded sections: security & trust (§5.3), connection reliability (§5.5), data architecture (§5.6), licensing & entitlement (§6), a full UI/UX flow spec (§7) including accessibility, distribution & updates (§8), and legal/commercial hygiene (§9).
 
@@ -14,11 +14,11 @@
 
 ## 1. Overview
 
-Tandem is a pair of apps — a Kotlin/Jetpack Compose **Android** app and a Swift/SwiftUI **macOS** menu bar app — that integrate an Android phone with a Mac: messages (SMS), file transfer, photo browsing/sync, contacts, notification mirroring, and clipboard sharing. It fills a real gap: Windows has Phone Link and the OSS Sefirah, Linux has KDE Connect/GSConnect, and macOS has only a minimally maintained KDE Connect port. Tandem is a polished, native, **commercial** product aimed at that gap.
+Compote is a pair of apps — a Kotlin/Jetpack Compose **Android** app and a Swift/SwiftUI **macOS** menu bar app — that integrate an Android phone with a Mac: messages (SMS), file transfer, photo browsing/sync, contacts, notification mirroring, and clipboard sharing. It fills a real gap: Windows has Phone Link and the OSS Sefirah, Linux has KDE Connect/GSConnect, and macOS has only a minimally maintained KDE Connect port. Compote is a polished, native, **commercial** product aimed at that gap.
 
 The two apps talk over the **local network only**, end-to-end **TLS 1.3** encrypted, paired once with a verification step, **no cloud account, no telemetry by default**. "Local-only, private by design" is both an architecture principle and a market position.
 
-**KDE Connect is studied as prior art, not used.** Its *architecture* — mutual identity announcement, TLS + trust-on-first-use (TOFU) pairing with a verification code, capability negotiation, a control channel plus side-channel bulk-transfer sockets — is a sound, generic LAN-peer design that Tandem adopts. Its *wire format, code, service identifiers, and ecosystem* are **not** used. Tandem defines its own protocol (§5.2) and does not interoperate with KDE Connect. See §9 for the clean-room rule that keeps this defensible for a proprietary product.
+**KDE Connect is studied as prior art, not used.** Its *architecture* — mutual identity announcement, TLS + trust-on-first-use (TOFU) pairing with a verification code, capability negotiation, a control channel plus side-channel bulk-transfer sockets — is a sound, generic LAN-peer design that Compote adopts. Its *wire format, code, service identifiers, and ecosystem* are **not** used. Compote defines its own protocol (§5.2) and does not interoperate with KDE Connect. See §9 for the clean-room rule that keeps this defensible for a proprietary product.
 
 **Market context — Quick Share ⇄ AirDrop interop (2025–2026).** Google enabled AirDrop-compatible Quick Share on the Pixel 10 (Nov 2025), expanding to Pixel 9 and, via One UI 8.5, to Galaxy S26-era Samsungs plus select Oppo/OnePlus/Xiaomi models in 2026. This natively covers *ad-hoc, manual file transfer* between newer Android phones and Macs. It has no public API, works only on a limited device list, and does nothing for messages, notifications, clipboard, contacts, photo-library browsing, or continuous sync. Implication: keep the file-share feature (M3) deliberately modest — its value is the always-paired channel and coverage of devices without the interop — and treat the non-file features as the differentiating core.
 
@@ -32,7 +32,7 @@ The two apps talk over the **local network only**, end-to-end **TLS 1.3** encryp
 
 ## 3. Non-goals (v1)
 
-- **Interoperability with KDE Connect / Valent / GSConnect.** Explicitly out — Tandem speaks its own protocol.
+- **Interoperability with KDE Connect / Valent / GSConnect.** Explicitly out — Compote speaks its own protocol.
 - RCS / iMessage (no public API; SMS/MMS only).
 - Screen mirroring (scrcpy does this best; possible later integration, not a build target).
 - Internet/relay connectivity (LAN + BLE wake-up only).
@@ -56,16 +56,16 @@ These are OS/policy realities the design must live within; they are unchanged by
 ```
 ┌─ Android app (Kotlin + Compose) ───────┐          ┌─ macOS app (Swift + SwiftUI) ──────────┐
 │ UI: onboarding, pairing, permission    │   mDNS   │ Onboarding window (first run)          │
-│     status hub, settings               │ _tandem  │ MenuBarExtra (.window): status,        │
+│     status hub, settings               │ _compote │ MenuBarExtra (.window): status,        │
 │ ConnectionService (connectedDevice FGS)│  ._tcp   │   battery, quick actions, drop zone    │
 │ CDM association + BLE wake             │    +     │ Main window: sidebar → Messages /      │
 │ In-app updater (GitHub releases)       │ dynamic  │   Photos / Files / Contacts / Notifs   │
-│ Session: router, plugin registry,      │  port    │ Session (TandemSession): router,       │
+│ Session: router, plugin registry,      │   port   │ Session (CompoteSession): router,      │
 │   capability negotiation, device roster│    +     │   registry, capabilities, roster       │
-│ Plugins: sms/notif/contacts/photos/    │ TLS 1.3  │ Transport: Network.framework (NWListener│
-│   share/clipboard/battery              │◄────────►│   NWBrowser, NWConnection+TLS)         │
+│ Plugins: sms/notif/contacts/photos/    │ TLS 1.3  │ Transport: Network.framework           │
+│   share/clipboard/battery              │◄────────►│   (NWListener/NWBrowser/NWConnection)  │
 │ Transport: NsdManager+UDP, TLS, TOFU   │ protobuf │ Store: Keychain (certs+license),       │
-│ Store: Keystore (certs), Room (meta),  │ envelopes│   SQLite cache; Sparkle auto-update    │
+│ Store: Keystore (certs), Room (meta),  │envelopes │   SQLite cache; Sparkle auto-update    │
 │   disposable caches; license file      │          │                                        │
 └────────────────────────────────────────┘          └────────────────────────────────────────┘
               Protocol defined once in a shared .proto + prose spec (single source of truth)
@@ -83,21 +83,21 @@ A **session layer** sits between transport and plugins (this closes the biggest 
 - `:app` — Compose UI, ConnectionService, CDM integration, in-app updater, license/entitlement, DI wiring (Hilt).
 
 **macOS** (Swift packages):
-- `TandemProtocol` — generated protobuf model + codec (pure Swift, unit-testable).
-- `TandemTransport` — Bonjour discovery, `NWConnection` TLS, payload channels, Keychain-backed TOFU store.
-- `TandemSession` — router, registry, capability negotiation, device roster, state machine (mirror of `:core:session`).
-- `TandemStore` — **owns all persistence** (SQLite caches, device metadata) so SwiftUI views never accrete persistence logic. Certs and license live in Keychain, not here.
-- `TandemPlugins` — per-feature handlers. On the Mac these are mostly *consumers* (render SMS, cache contacts, display photos) vs. Android's *providers*.
-- `TandemApp` — SwiftUI onboarding, menu bar, main window, Settings, Sparkle integration.
+- `CompoteProtocol` — generated protobuf model + codec (pure Swift, unit-testable).
+- `CompoteTransport` — Bonjour discovery, `NWConnection` TLS, payload channels, Keychain-backed TOFU store.
+- `CompoteSession` — router, registry, capability negotiation, device roster, state machine (mirror of `:core:session`).
+- `CompoteStore` — **owns all persistence** (SQLite caches, device metadata) so SwiftUI views never accrete persistence logic. Certs and license live in Keychain, not here.
+- `CompotePlugins` — per-feature handlers. On the Mac these are mostly *consumers* (render SMS, cache contacts, display photos) vs. Android's *providers*.
+- `CompoteApp` — SwiftUI onboarding, menu bar, main window, Settings, Sparkle integration.
 
 **Cross-plugin data** (e.g. Messages showing contact names/avatars) is resolved at the **app/composition layer** against the contacts cache — *not* by one plugin importing another. Stated here so no implementer wires `contacts` into `sms`.
 
-### 5.2 Protocol (Tandem's own)
+### 5.2 Protocol (Compote's own)
 
-Tandem defines its own protocol. It **keeps KDE Connect's architecture** and **discards its wire format**. The protocol is a **first-class artifact**: a `.proto` schema set **plus** a prose spec (state machines, error semantics, version rules) living in one directory as the **single source of truth**. Both apps generate their codecs from it; the spec — not either codebase — *is* the protocol. Any behavior discovered during implementation that isn't derivable from the spec must be written into the spec before the code merges.
+Compote defines its own protocol. It **keeps KDE Connect's architecture** and **discards its wire format**. The protocol is a **first-class artifact**: a `.proto` schema set **plus** a prose spec (state machines, error semantics, version rules) living in one directory as the **single source of truth**. Both apps generate their codecs from it; the spec — not either codebase — *is* the protocol. Any behavior discovered during implementation that isn't derivable from the spec must be written into the spec before the code merges.
 
 - **Framing:** length-prefixed (varint) **protobuf**. One `Envelope` message (`type`, `id`, `body` via `oneof`). This replaces KDE Connect's schema-less newline-JSON and mechanically prevents the two codebases from drifting, since both generate from one `.proto`.
-- **Discovery:** own service type **`_tandem._tcp`** (to be IANA/dns-sd registered), advertised via mDNS with a TXT record (device id, protocol version, cert fingerprint hint). Three-tier ladder: mDNS → UDP broadcast fallback → **manual add-by-IP**. A **dynamic listener port** advertised in the TXT record, with one stable well-known default for the manual-IP path. Because the identifiers are Tandem's own, co-installed KDE Connect is a non-issue by construction (this closes the port-coexistence finding).
+- **Discovery:** own service type **`_compote._tcp`** (to be IANA/dns-sd registered), advertised via mDNS with a TXT record (device id, protocol version, cert fingerprint hint). Three-tier ladder: mDNS → UDP broadcast fallback → **manual add-by-IP**. A **dynamic listener port** advertised in the TXT record, with one stable well-known default for the manual-IP path. Because the identifiers are Compote's own, co-installed KDE Connect is a non-issue by construction (this closes the port-coexistence finding).
 - **Transport:** TCP upgraded immediately to **TLS 1.3** with per-device self-signed certificates. Role convention is boringly explicit: **the dialer is always the TLS client.** The **simultaneous-connect** race is resolved by a stated rule — lexicographic device-id comparison decides who dials — so both sides never establish duplicate sessions.
 - **Versioning from day one (commercially load-bearing).** The identity exchange carries a protocol version. A **minimum supported version window** (current and current−1 major) is enforced; peers outside it get an explicit "update the other device" UX (§7.7). **All feature evolution goes through capability flags, never version sniffing.** This matters because paying customers will run mixed versions (e.g. auto-updated Mac vs. stale sideloaded phone — see §8).
 - **Capabilities:** the identity exchange negotiates the union of enabled plugins' declared incoming/outgoing capabilities. Features absent from the peer are hidden in UI, never errored.
@@ -110,12 +110,12 @@ Tandem defines its own protocol. It **keeps KDE Connect's architecture** and **d
 - **Cert lifecycle:** a defined cert lifetime plus an **in-band rotation handshake** (a new cert authenticated under the old pinned identity) specified in protocol v1, while it's cheap to add.
 - **Data at rest.** The Mac caches SMS threads, contacts, notification content, and photo thumbnails; the phone stores device metadata (Room). Commitments: cache files are `0600` in `~/Library/Application Support`; **FileVault is the at-rest encryption layer**, with a first-run notice if it's off; **all synced personal data is purged on unpair** (offered explicitly). Invariant: **caches are always safely deletable without unpairing**; the **trust store lives only in Keystore/Keychain**, never in a cache DB. The Room DB stores device roster + per-plugin sync bookkeeping only (defined here because it was previously unspecified).
 - **Unpaired exposure on hostile LANs:** identity broadcasts advertise only an **opaque device id** (human name exchanged post-TLS); unpaired inbound connections are limited to the pairing state machine; pairing requests are rate-limited and unpaired connections capped in lifetime. A **"pause on this network"/trusted-networks** toggle is offered (a cheap privacy win KDE Connect lacks).
-- **Clipboard secrecy:** automatic Mac→phone clipboard **must honor concealed/transient pasteboard types** (`org.nspasteboard.ConcealedType`/`TransientType`, which password managers set) — those are never transmitted. Plus a user-visible auto-send toggle and onboarding disclosure. (Both reviewers independently flagged this; without it Tandem would ship copied passwords into the phone's clipboard history.)
+- **Clipboard secrecy:** automatic Mac→phone clipboard **must honor concealed/transient pasteboard types** (`org.nspasteboard.ConcealedType`/`TransientType`, which password managers set) — those are never transmitted. Plus a user-visible auto-send toggle and onboarding disclosure. (Both reviewers independently flagged this; without it Compote would ship copied passwords into the phone's clipboard history.)
 - **Unpair/revocation lifecycle:** user-initiated unpair removes local trust and best-effort notifies the peer; device-theft story is "unpair from the other device" (remote-wipe-lite: purges the paired device's cached data on next contact, and locally removes trust immediately).
 
 ### 5.4 Feature designs
 
-Packet types below are **Tandem's own** (illustrative names), not KDE Connect's.
+Packet types below are **Compote's own** (illustrative names), not KDE Connect's.
 
 - **SMS/MMS** (largest per-feature scope; M5): `Telephony.Sms`/`Mms` providers + `SMS_RECEIVED` receiver on Android; Mac renders conversation list + thread view; send via `SmsManager`. Cache is a **best-effort mirror keyed by (threadId, messageId, date)** with full-thread refetch on open. **MMS attachments and group-MMS threading are scoped as an explicit sub-milestone** (M5b) rather than hidden in "SMS".
 - **Notifications** (M2): `NotificationListenerService`; mirror post/remove, two-way dismissal sync, inline reply via `RemoteInput`; Mac shows native `UserNotifications`. **Per-app filtering is a first-class feature** (§7.7), configurable from the Mac.
@@ -162,12 +162,13 @@ Because v1 no longer has stock KDE Connect as an external reference peer, that f
 
 ## 6. Licensing & entitlement (new subsystem)
 
-A sold product needs entitlement, and retrofitting it into a shipped free binary creates a grandfathering mess — so at least a **stub lands in M1–M2**.
+A sold product needs entitlement, and retrofitting it into a shipped free binary creates a grandfathering mess — so the plumbing is **built early (stub in M1–M2)** even though it stays dormant during beta.
 
-- **Model:** a **signed offline license file** validated locally (Ed25519-signed), fitting the "no cloud account / private by design" positioning. **No aggressive phone-home.** Optional occasional online validation may be offered but is never required for normal operation; a generous offline grace period applies.
-- **Activation UX:** paste/drop a license file (or enter a key that fetches one once); clear activated/trial/expired states.
-- **Trial:** time-limited full-feature trial (exact length TBD by the business) with honest countdown, no dark patterns.
-- **Where it lives:** license validation in the app layer; the license file in Keychain (Mac) / Keystore-protected storage (Android). A tampered/absent license degrades to trial/locked state, never a crash.
+- **Beta is free.** The initial release is **free for everyone while in beta** — no gate, full features. The entitlement subsystem ships behind a **"beta = free" flag** that treats every install as fully licensed. This lets the plumbing bake in real usage (activation, state handling, tamper resistance) without charging anyone, and avoids a painful retrofit at GA. Flipping the flag at general availability turns on enforcement; beta users get a defined grace/upgrade path (grandfathering decided before GA, not after).
+- **Model (post-beta):** a **signed offline license file** validated locally (Ed25519-signed), fitting the "no cloud account / private by design" positioning. **No aggressive phone-home.** Optional occasional online validation may be offered but is never required for normal operation; a generous offline grace period applies.
+- **Activation UX:** paste/drop a license file (or enter a key that fetches one once); clear licensed / beta-free / trial / expired states.
+- **Trial (post-beta):** time-limited full-feature trial (length set by the business closer to GA) with honest countdown, no dark patterns.
+- **Where it lives:** license validation in the app layer; the license file in Keychain (Mac) / Keystore-protected storage (Android). A tampered/absent license degrades to the current default state (beta-free during beta; trial/locked after GA), never a crash.
 - **Paid-upgrade × protocol versioning:** decided now because it's free today and expensive post-ship — if paid major upgrades ever exist, a customer who upgrades one side but not the other gets the **version-window** experience (§5.2, §7.7): reduced capabilities or a clear "update both sides" wall, never a broken link.
 
 ## 7. UI/UX
@@ -199,12 +200,12 @@ The system Local-Network prompt fires on first browse — i.e. mid-pairing, the 
 Not an upfront wall. Pairing requires only the minimum (POST_NOTIFICATIONS + CDM). Every other grant is requested **when its feature is first used**, ideally triggered **from the Mac** ("Notifications need permission on your phone — we've opened the right screen there"). The checklist becomes a **resumable status hub** (granted / not yet / revoked), not a gate.
 - **Notification access** gets **pre-permission priming** (the scariest Android consent) stating exactly what's done: mirrored only to your paired Mac, LAN-only, TLS-encrypted, no cloud, per-app filtering available.
 - **Restricted Settings (13+)**: detect the blocked state (the listener toggle won't stick), show illustrated step-by-step guidance with **exact menu names per OS version**, deep-link to App Info, re-check on return.
-- **Reliability step (optional):** ignore-battery-optimizations + OEM-killer guidance (dontkillmyapp-style) + detection of "pause app if unused" auto-revocation. Without this, OEM killers make Tandem "randomly disconnect."
+- **Reliability step (optional):** ignore-battery-optimizations + OEM-killer guidance (dontkillmyapp-style) + detection of "pause app if unused" auto-revocation. Without this, OEM killers make Compote "randomly disconnect."
 - The hub also surfaces **revocations** and is the landing target for the Mac's "Fix on phone" deep link (§7.8).
 
 ### 7.5 macOS shell mechanics
 
-- **Activation policy:** menu-bar-first (`LSUIElement`-style accessory), so define the **popover→window** entrances explicitly: an "Open Tandem" affordance plus direct-to-section rows (clicking Messages in the popover opens the Messages tab), standard `Cmd+,` Settings, window restoration.
+- **Activation policy:** menu-bar-first (`LSUIElement`-style accessory), so define the **popover→window** entrances explicitly: an "Open Compote" affordance plus direct-to-section rows (clicking Messages in the popover opens the Messages tab), standard `Cmd+,` Settings, window restoration.
 - **File send is discoverable, not just drag-to-icon:** a visible drop zone in popover and window, a "Send file…" menu item + shortcut (also serves keyboard users), ideally a Finder Share extension, and a one-time "drop files on this icon" hint.
 - **Menu bar icon is template/monochrome:** connection state encoded by **symbol variant** (slash/badge), never color alone.
 
@@ -262,7 +263,7 @@ Both a Compose and a SwiftUI implementation must meet:
 ## 9. Legal & commercial hygiene
 
 - **Licensing:** proprietary. **No GPL/copyleft anywhere.** Enforced by an **automated dependency-license scanner in CI** with an allowlist (MIT/BSD/Apache-2.0); **LGPL flagged for explicit decision** (static-linking compliance is awkward on Apple platforms). Sparkle (MIT) passes.
-- **Clean-room rule (in CONTRIBUTING; diligence material for any future audit/acquisition):** *No contributor writing Tandem protocol/transport/plugin code may read KDE Connect, Valent, or GSConnect source. Permitted references: published protocol documentation (verify its license and comply), blog posts/talks, and packet captures of KDE Connect traffic on one's own devices. A contributor who has substantially read that GPL source in this domain writes design/spec notes only; someone else implements from the spec.* Studying architecture as prior art is fine — copyright protects expression, not ideas — and Tandem's independent wire format is itself evidence of independent creation.
+- **Clean-room rule (in CONTRIBUTING; diligence material for any future audit/acquisition):** *No contributor writing Compote protocol/transport/plugin code may read KDE Connect, Valent, or GSConnect source. Permitted references: published protocol documentation (verify its license and comply), blog posts/talks, and packet captures of KDE Connect traffic on one's own devices. A contributor who has substantially read that GPL source in this domain writes design/spec notes only; someone else implements from the spec.* Studying architecture as prior art is fine — copyright protects expression, not ideas — and Compote's independent wire format is itself evidence of independent creation.
 - **Trademark:** a real **commercial trademark search** for the product name before launch; never use "KDE Connect" in naming/marketing beyond factual nominative reference; no compatibility claims.
 - **Privacy commitment** (marketable): local-only, no default telemetry, opt-in diagnostics — written into product copy and honored by the update/licensing plumbing.
 
@@ -280,10 +281,10 @@ Accessibility (§7.9) and the licensing/entitlement flow (§6) are cross-cutting
 
 ## 11. Open questions
 
-- Final name + **commercial trademark search** (working name: Tandem).
-- Trial length and pricing model (drives §6 entitlement UX).
+- **Name = Compote** (chosen 2026-07-24); remaining step is a formal **commercial trademark search** (classes 9 & 42) + domain/handle check before launch.
+- **Pricing model + GA trial length** (post-beta). The beta ships free (§6); the paid model and trial length are set closer to general availability, along with the beta-user grandfathering decision.
 - Exact protocol cert lifetime + rotation cadence (§5.3).
-- When to reintroduce a Play `play` (SMS-less) build (~M4).
+- **When to ship a Play `play` (SMS-less) build (~M4).** Google Play bans SMS permissions for non-default-SMS apps, so a texting-capable build can't live on Play — only the sideloaded `full` build can. The dormant `play` flavor is an SMS-stripped variant that *would* pass Play review; the question is when to publish it to reach the mass-market Play audience (with auto-updates and discovery) as a second front door, accepting that it can't include SMS. Likely worthwhile by ~M4, once files/photos/notifications/clipboard/contacts make a no-SMS build compelling on its own. Orthogonal to the free-vs-paid decision above.
 
 ---
 
