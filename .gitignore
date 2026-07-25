@@ -1,0 +1,8 @@
+# Build outputs
+android/.gradle/
+android/build/
+android/**/build/
+macos/**/.build/
+*.class
+# OS
+.DS_Store
