@@ -6,9 +6,13 @@ public enum Trust: Equatable {
     case changed
 }
 
+public enum TrustStoreError: Error, Equatable {
+    case invalidDeviceID
+}
+
 /// Trust-on-first-use pinning: device_id -> pinned cert DER.
 public protocol TrustStore {
-    func pin(deviceID: String, certificateDER: [UInt8])
+    func pin(deviceID: String, certificateDER: [UInt8]) throws
     func pinned(deviceID: String) -> [UInt8]?
     func evaluate(deviceID: String, presentedDER: [UInt8]) -> Trust
     func unpin(deviceID: String)
@@ -21,7 +25,7 @@ public final class InMemoryTrustStore: TrustStore {
 
     public init() {}
 
-    public func pin(deviceID: String, certificateDER: [UInt8]) {
+    public func pin(deviceID: String, certificateDER: [UInt8]) throws {
         lock.lock(); defer { lock.unlock() }
         pins[deviceID] = certificateDER
     }

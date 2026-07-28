@@ -7,19 +7,19 @@ final class TrustStoreTests: XCTestCase {
         XCTAssertEqual(s.evaluate(deviceID: "A", presentedDER: [1, 2, 3]), .unknown)
         XCTAssertNil(s.pinned(deviceID: "A"))
     }
-    func testTrustedWhenSameBytes() {
+    func testTrustedWhenSameBytes() throws {
         let s = InMemoryTrustStore()
-        s.pin(deviceID: "A", certificateDER: [1, 2, 3])
+        try s.pin(deviceID: "A", certificateDER: [1, 2, 3])
         XCTAssertEqual(s.evaluate(deviceID: "A", presentedDER: [1, 2, 3]), .trusted)
     }
-    func testChangedWhenDifferentBytesForSameID() {
+    func testChangedWhenDifferentBytesForSameID() throws {
         let s = InMemoryTrustStore()
-        s.pin(deviceID: "A", certificateDER: [1, 2, 3])
+        try s.pin(deviceID: "A", certificateDER: [1, 2, 3])
         XCTAssertEqual(s.evaluate(deviceID: "A", presentedDER: [9, 9, 9]), .changed)
     }
-    func testUnpinResetsToUnknown() {
+    func testUnpinResetsToUnknown() throws {
         let s = InMemoryTrustStore()
-        s.pin(deviceID: "A", certificateDER: [1, 2, 3])
+        try s.pin(deviceID: "A", certificateDER: [1, 2, 3])
         s.unpin(deviceID: "A")
         XCTAssertEqual(s.evaluate(deviceID: "A", presentedDER: [1, 2, 3]), .unknown)
     }
@@ -28,7 +28,7 @@ final class TrustStoreTests: XCTestCase {
         let group = DispatchGroup()
         for i in 0..<200 {
             DispatchQueue.global().async(group: group) {
-                s.pin(deviceID: "dev-\(i)", certificateDER: [UInt8(i % 256)])
+                try? s.pin(deviceID: "dev-\(i)", certificateDER: [UInt8(i % 256)])
             }
         }
         group.wait()
