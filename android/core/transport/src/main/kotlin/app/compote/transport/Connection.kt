@@ -15,6 +15,11 @@ object Connection {
      * Runs the post-TLS handshake over an established mutual-TLS socket and evaluates trust.
      * Ensures the TLS handshake has completed (so the peer cert is available), exchanges Identity,
      * then evaluates the presented leaf cert against the trust store under the peer's device_id.
+     *
+     * For incoming connections the returned Session may carry `trust == CHANGED` or `UNKNOWN`.
+     * The caller MUST drop the connection when `trust == CHANGED`, and MUST NOT act on an
+     * `UNKNOWN` peer until it has been paired/pinned. `establish` deliberately does not reject
+     * these itself.
      */
     fun establish(socket: SSLSocket, localIdentity: Identity, trustStore: TrustStore): Session {
         socket.startHandshake()
