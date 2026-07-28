@@ -26,13 +26,26 @@ final class FileTrustStoreTests: XCTestCase {
 
     func testCorruptDerFileDoesNotCrashConstruction() throws {
         let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+
+        // Step 1: Pin a valid entry
         let s = try FileTrustStore(directory: dir)
         try s.pin(deviceID: "good", certificateDER: [1, 2, 3])
-        // drop a garbage .der + bogus index line
-        try Data([0xFF, 0xFF]).write(to: dir.appendingPathComponent("deadbeef.der"))
-        // construction must not throw, and the valid pin still loads
+
+        // Step 2: Inject a referenced-but-missing entry by appending to index.tsv
+        let indexURL = dir.appendingPathComponent("index.tsv")
+        let currentIndex = try String(contentsOf: indexURL, encoding: .utf8)
+        let corruptedIndex = currentIndex + "\ndeadbeefhash\tbadpeer"
+        try corruptedIndex.write(to: indexURL, atomically: true, encoding: .utf8)
+        // Note: "deadbeefhash.der" is NOT created, so Data(contentsOf:) will fail
+
+        // Step 3: Construct fresh FileTrustStore — must not throw despite missing entry
         let reloaded = try FileTrustStore(directory: dir)
+
+        // Step 4: Valid pin still loads as trusted (proves bad entry was skipped per-entry, not abandoned wholesale)
         XCTAssertEqual(reloaded.evaluate(deviceID: "good", presentedDER: [1, 2, 3]), .trusted)
+
+        // Step 5: Corrupt/missing entry was skipped, not partially loaded
+        XCTAssertEqual(reloaded.evaluate(deviceID: "badpeer", presentedDER: [0]), .unknown)
     }
 
     func testPinRejectsControlCharsInDeviceID() throws {
