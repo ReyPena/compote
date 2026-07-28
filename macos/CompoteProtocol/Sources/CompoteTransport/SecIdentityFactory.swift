@@ -58,6 +58,18 @@ public enum SecIdentityFactory {
     private static var keychains: [SecKeychain] = []
     private static var atexitInstalled = false
 
+    // CARRIED-FORWARD FIX (SecIdentity reuse): cache the built SecIdentity per DeviceIdentity so
+    // repeated calls for the *same* identity (e.g. every `TlsEndpoint.listen`/`connect` for a
+    // long-lived device identity) do not each write a fresh temp keychain — and a fresh on-disk
+    // copy of the P-256 private key — to $TMPDIR. Keyed by deviceID with the cert DER as a
+    // freshness check, so a genuinely different identity reusing a deviceID string still gets its
+    // own build rather than silently reusing a stale entry. Guarded by its own lock (`cacheLock`,
+    // distinct from `registryLock`) because building on a cache miss calls `registerForCleanup`,
+    // which takes `registryLock` — sharing one lock across both would deadlock (NSLock is not
+    // reentrant).
+    private static let cacheLock = NSLock()
+    private static var identityCache: [String: (der: [UInt8], identity: SecIdentity)] = [:]
+
     private static func registerForCleanup(_ keychain: SecKeychain) {
         registryLock.lock(); defer { registryLock.unlock() }
         keychains.append(keychain)
@@ -74,9 +86,56 @@ public enum SecIdentityFactory {
         keychains.removeAll()
     }
 
+    /// Best-effort removal of stale `compote-*.keychain` files left behind in $TMPDIR by a
+    /// *previous* process instance that never reached its `atexit` handler (crash, SIGKILL, a
+    /// `swift test` runner that got torn down mid-run, etc. — `atexit` is not crash-safe). Runs
+    /// once per process, before this process ever creates its own temp keychain (see
+    /// `startupSweepOnce`), so it can only ever remove leftovers, never a file this process just
+    /// created for itself.
+    ///
+    /// Deliberately `internal` (not `private`) so it is directly testable via `@testable import`
+    /// without depending on the lazy once-per-process timing of `startupSweepOnce`.
+    ///
+    /// NOTE: if another live process instance is *also* using $TMPDIR concurrently and happens to
+    /// be mid-way through creating one of these files, this sweep could race it. This mirrors the
+    /// accepted risk already inherent in using $TMPDIR for transient keychains; the sweep only
+    /// ever targets the `compote-*.keychain*` naming convention this factory itself uses.
+    static func sweepStaleTempKeychains() {
+        let fm = FileManager.default
+        let tmp = NSTemporaryDirectory()
+        guard let entries = try? fm.contentsOfDirectory(atPath: tmp) else { return }
+        for name in entries where name.hasPrefix("compote-") && name.contains(".keychain") {
+            let path = (tmp as NSString).appendingPathComponent(name)
+            try? fm.removeItem(atPath: path) // best-effort: never throw, never block identity creation
+        }
+    }
+
+    private static let startupSweepOnce: Void = { sweepStaleTempKeychains() }()
+
     public static func makeSecIdentity(from identity: DeviceIdentity) throws -> SecIdentity {
+        _ = startupSweepOnce // best-effort stale-keychain sweep, exactly once per process
+
         let der = identity.certificateDER
 
+        cacheLock.lock()
+        if let cached = identityCache[identity.deviceID], cached.der == der {
+            cacheLock.unlock()
+            return cached.identity
+        }
+        cacheLock.unlock()
+
+        let built = try buildSecIdentity(from: identity, der: der)
+
+        cacheLock.lock()
+        identityCache[identity.deviceID] = (der, built)
+        cacheLock.unlock()
+
+        return built
+    }
+
+    /// Builds a fresh `SecIdentity` (cert + matching private key) for `identity`. Only reached on
+    /// a cache miss in `makeSecIdentity` — every other caller must go through the cache.
+    private static func buildSecIdentity(from identity: DeviceIdentity, der: [UInt8]) throws -> SecIdentity {
         // 1. SecCertificate from the exact on-wire DER.
         guard let cert = SecCertificateCreateWithData(nil, Data(der) as CFData) else {
             throw SecIdentityError.secCertificateCreateFailed
