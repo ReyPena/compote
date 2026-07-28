@@ -20,7 +20,12 @@ class UdpBeacon(private val udpPort: Int) : Discovery {
                 runCatching { socket.send(DatagramPacket(payload, payload.size, addr, udpPort)) }
                 // loopback copy so tests (and same-host peers) see it without a broadcast-capable NIC
                 runCatching { socket.send(DatagramPacket(payload, payload.size, loop, udpPort)) }
-                Thread.sleep(500)
+                try {
+                    Thread.sleep(500)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return@thread
+                }
             }
         }
         return AutoCloseable { running.set(false); t.interrupt(); socket.close() }

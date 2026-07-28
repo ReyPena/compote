@@ -1,11 +1,20 @@
 package app.compote.transport
 
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 class UdpBeaconTest {
+    @Test
+    fun closingAdvertiserDuringSleepDoesNotThrow() {
+        val beacon = UdpBeacon(46001)
+        val advert = beacon.advertise(deviceId = "dev-close", tcpPort = 51821)
+        // close while the beacon thread is very likely mid-sleep(500); must interrupt cleanly.
+        assertDoesNotThrow { advert.close() }
+    }
+
     @Test
     fun advertisedBeaconIsDiscovered() {
         val udpPort = 45999
