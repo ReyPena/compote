@@ -6,7 +6,7 @@ dependencies {
     // runtime >= 4.35.1 (RuntimeVersion.validateProtobufGencodeVersion). Bumped to the
     // exact matching release. See task-1-report.md for details.
     // CI pins protoc to the matching v35.1 release (see .github/workflows/protocol-conformance.yml).
-    implementation("com.google.protobuf:protobuf-javalite:4.35.1")
+    api("com.google.protobuf:protobuf-javalite:4.35.1")
     testImplementation(platform("org.junit:junit-bom:5.11.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
