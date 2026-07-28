@@ -29,7 +29,7 @@ final class FramedConnectionTests: XCTestCase {
             onConnection: { conn in
                 serverConn = conn
                 conn.stateUpdateHandler = { if case .ready = $0 { serverAccepted.fulfill() } }
-                conn.start(queue: .global())
+                conn.start(queue: DispatchQueue(label: "compote.test.server"))
             }
         )
         wait(for: [listening], timeout: 5)
@@ -41,7 +41,7 @@ final class FramedConnectionTests: XCTestCase {
             if case .ready = state { clientReady.fulfill() }
             if case .failed(let e) = state { XCTFail("client failed: \(e)") }
         }
-        clientConn.start(queue: .global())
+        clientConn.start(queue: DispatchQueue(label: "compote.test.client"))
 
         wait(for: [clientReady, serverAccepted], timeout: 10)
 

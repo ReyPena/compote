@@ -17,6 +17,7 @@ public final class FramedConnection: @unchecked Sendable {
 
     public init(connection: NWConnection, queue: DispatchQueue = .global()) {
         self.connection = connection
+        // `queue` is currently unused/reserved; callback execution is governed by the queue passed to `connection.start(queue:)`.
         self.queue = queue
     }
 
@@ -90,8 +91,7 @@ public final class FramedConnection: @unchecked Sendable {
     }
 
     private func readMoreAndDecode(deliver: @escaping (Result<CompoteEnvelope, Error>) -> Void) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, isComplete, error in
-            guard let self = self else { return }
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, isComplete, error in
 
             if let error = error {
                 deliver(.failure(error))
