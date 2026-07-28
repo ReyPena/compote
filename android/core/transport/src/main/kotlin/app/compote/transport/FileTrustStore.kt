@@ -7,8 +7,8 @@ import java.security.cert.X509Certificate
 
 /** File-backed TOFU store. Each pin is a DER cert file named by SHA-256(deviceId). */
 class FileTrustStore(private val dir: File) : TrustStore {
-    private val pins = HashMap<String, X509Certificate>()
-    private val ids = HashMap<String, String>() // fileKey -> deviceId (in-memory index)
+    private val pins = java.util.concurrent.ConcurrentHashMap<String, X509Certificate>()
+    private val ids = java.util.concurrent.ConcurrentHashMap<String, String>() // fileKey -> deviceId (in-memory index)
 
     init {
         dir.mkdirs()
@@ -21,8 +21,10 @@ class FileTrustStore(private val dir: File) : TrustStore {
                 val fileKey = line.substring(0, tab); val deviceId = line.substring(tab + 1)
                 val certFile = File(dir, "$fileKey.der")
                 if (certFile.exists()) {
-                    val cert = certFile.inputStream().use { cf.generateCertificate(it) as X509Certificate }
-                    pins[deviceId] = cert; ids[fileKey] = deviceId
+                    runCatching {
+                        val cert = certFile.inputStream().use { cf.generateCertificate(it) as X509Certificate }
+                        pins[deviceId] = cert; ids[fileKey] = deviceId
+                    } // a single corrupt .der must not crash construction / app startup
                 }
             }
         }
@@ -37,7 +39,13 @@ class FileTrustStore(private val dir: File) : TrustStore {
         File(dir, "index.tsv").writeText(ids.entries.joinToString("\n") { "${it.key}\t${it.value}" })
     }
 
+    @Synchronized
     override fun pin(deviceId: String, cert: X509Certificate) {
+        // deviceId is peer-influenced; a tab/newline would corrupt the index.tsv TSV format and
+        // could silently drop or downgrade a pin on reload.
+        require(deviceId.none { it == '\t' || it == '\n' || it == '\r' }) {
+            "deviceId must not contain control characters"
+        }
         val key = fileKey(deviceId)
         File(dir, "$key.der").writeBytes(cert.encoded)
         pins[deviceId] = cert; ids[key] = deviceId
@@ -51,6 +59,7 @@ class FileTrustStore(private val dir: File) : TrustStore {
         return if (known.encoded.contentEquals(presented.encoded)) Trust.TRUSTED else Trust.CHANGED
     }
 
+    @Synchronized
     override fun unpin(deviceId: String) {
         val key = fileKey(deviceId)
         File(dir, "$key.der").delete()

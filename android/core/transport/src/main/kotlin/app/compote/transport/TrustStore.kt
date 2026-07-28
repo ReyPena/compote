@@ -13,7 +13,7 @@ interface TrustStore {
 }
 
 class InMemoryTrustStore : TrustStore {
-    private val pins = HashMap<String, X509Certificate>()
+    private val pins = java.util.concurrent.ConcurrentHashMap<String, X509Certificate>()
     override fun pin(deviceId: String, cert: X509Certificate) { pins[deviceId] = cert }
     override fun pinned(deviceId: String): X509Certificate? = pins[deviceId]
     override fun evaluate(deviceId: String, presented: X509Certificate): Trust {
