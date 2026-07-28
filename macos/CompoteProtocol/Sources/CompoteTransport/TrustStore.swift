@@ -1,12 +1,12 @@
 import Foundation
 
-public enum Trust: Equatable {
+public enum Trust: Equatable, Sendable {
     case trusted
     case unknown
     case changed
 }
 
-public enum TrustStoreError: Error, Equatable {
+public enum TrustStoreError: Error, Equatable, Sendable {
     case invalidDeviceID
 }
 
@@ -19,7 +19,7 @@ public protocol TrustStore {
 }
 
 /// Thread-safe in-memory TOFU store.
-public final class InMemoryTrustStore: TrustStore {
+public final class InMemoryTrustStore: TrustStore, @unchecked Sendable {
     private let lock = NSLock()
     private var pins: [String: [UInt8]] = [:]
 

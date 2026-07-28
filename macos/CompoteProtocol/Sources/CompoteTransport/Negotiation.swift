@@ -2,7 +2,7 @@ import Foundation
 import CompoteProtocol
 
 /// The outcome of a paired connection: who the peer is, what was negotiated, and how trusted.
-public struct Session: Equatable {
+public struct Session: Equatable, Sendable {
     public let peer: CompoteIdentity
     public let negotiated: Set<String>
     public let trust: Trust

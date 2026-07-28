@@ -2,7 +2,7 @@ import Foundation
 import Crypto
 
 /// File-backed TOFU store. Each pin is a `<sha256(deviceID)>.der`; `index.tsv` maps hash -> deviceID.
-public final class FileTrustStore: TrustStore {
+public final class FileTrustStore: TrustStore, @unchecked Sendable {
     private let dir: URL
     private let lock = NSLock()
     private var pins: [String: [UInt8]] = [:]      // deviceID -> DER
@@ -40,7 +40,7 @@ public final class FileTrustStore: TrustStore {
         }
         lock.lock(); defer { lock.unlock() }
         let h = hash(deviceID)
-        try? Data(certificateDER).write(to: dir.appendingPathComponent("\(h).der"))
+        try Data(certificateDER).write(to: dir.appendingPathComponent("\(h).der"))
         pins[deviceID] = certificateDER
         hashes[h] = deviceID
         rewriteIndex()
