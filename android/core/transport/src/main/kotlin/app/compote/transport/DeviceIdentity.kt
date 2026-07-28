@@ -27,7 +27,7 @@ class DeviceIdentity(
             serial: BigInteger = BigInteger.valueOf(System.currentTimeMillis()),
         ): DeviceIdentity {
             val kpg = KeyPairGenerator.getInstance("EC")
-            kpg.initialize(256) // secp256r1 / P-256
+            kpg.initialize(java.security.spec.ECGenParameterSpec("secp256r1")) // explicit P-256
             val kp = kpg.generateKeyPair()
             val name = X500Name("CN=$deviceId")
             val builder = JcaX509v3CertificateBuilder(

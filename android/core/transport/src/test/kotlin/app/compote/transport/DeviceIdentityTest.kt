@@ -3,6 +3,7 @@ package app.compote.transport
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import java.security.interfaces.ECPublicKey
 import java.time.Instant
 
 class DeviceIdentityTest {
@@ -25,5 +26,12 @@ class DeviceIdentityTest {
         val a = DeviceIdentity.generate()
         val b = DeviceIdentity.generate()
         assertTrue(a.deviceId != b.deviceId)
+    }
+
+    @Test
+    fun generatedKeyIsOnP256Curve() {
+        val id = DeviceIdentity.generate()
+        val publicKey = id.keyPair.public as ECPublicKey
+        assertEquals(256, publicKey.params.curve.field.fieldSize)
     }
 }
