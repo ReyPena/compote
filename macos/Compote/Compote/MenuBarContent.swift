@@ -11,8 +11,17 @@ struct MenuBarContent: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        // Status line (non-interactive) — reflects the LIVE session state.
-        Text(model.statusLine)
+        // Status line (non-interactive) — reflects the LIVE session state. When
+        // connected, a thin coral Seam accent echoes the union moment (§0, §5) — the
+        // only place the Seam appears outside pairing success.
+        if model.connectionState == .connected {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(model.statusLine)
+                ConnectedSeamAccent(width: 96)
+            }
+        } else {
+            Text(model.statusLine)
+        }
 
         Divider()
 

@@ -9,13 +9,11 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [Color(red: 0.36, green: 0.20, blue: 0.62),
-                         Color(red: 0.11, green: 0.42, blue: 0.66),
-                         Color(red: 0.16, green: 0.55, blue: 0.44)],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
+            // A calm, warm-analogous field (plum → fig → apricot, muted) so the glass
+            // reads as genuinely translucent. Deliberately NOT the cool purple→blue
+            // AI-default this replaces, and NOT the coral Seam (which is reserved for
+            // the union moment). The brand shows through the accent tint + glass, not here.
+            OnboardingBackdrop()
 
             CompoteGlassContainer(spacing: 24) {
                 switch onboarding.step {
@@ -45,6 +43,23 @@ struct OnboardingView: View {
     }
 }
 
+/// The warm-analogous onboarding field (plum → fig → apricot over the surface base),
+/// so Liquid Glass reads as genuinely translucent. Warm arc, not the cool purple→blue
+/// default; never the coral Seam. Follows the system appearance via the palette assets.
+struct OnboardingBackdrop: View {
+    var body: some View {
+        ZStack {
+            Compote.Palette.surface
+            LinearGradient(
+                colors: [Compote.Palette.mulberry.opacity(0.70),
+                         Compote.Palette.fig.opacity(0.60),
+                         Compote.Palette.apricot.opacity(0.65)],
+                startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+        .ignoresSafeArea()
+    }
+}
+
 /// M1 — Onboarding welcome. Keeps the Task-1 content; the primary action now uses
 /// the Liquid Glass (prominent) button style and drives the M1 → M2 transition.
 struct WelcomeView: View {
@@ -60,7 +75,7 @@ struct WelcomeView: View {
 
             VStack(spacing: 8) {
                 Text("Welcome to Compote")
-                    .font(.system(.largeTitle, design: .rounded).weight(.semibold))
+                    .font(.compoteDisplay(40))
                 Text("Let's connect your Android phone. This takes about a minute and everything stays on your local network.")
                     .font(.title3)
                     .multilineTextAlignment(.center)

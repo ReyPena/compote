@@ -8,6 +8,10 @@ struct CompoteApp: App {
     @State private var onboarding: OnboardingModel
 
     init() {
+        // Register the bundled OFL display/code faces (Fraunces, JetBrains Mono)
+        // before any view resolves a font, and log the family names that resolved.
+        CompoteFonts.registerBundledFonts()
+
         let appState = AppState()
         let onboarding = OnboardingModel()
         // Wire the pairing flow → the app-level indicator. This is the whole
@@ -34,6 +38,7 @@ struct CompoteApp: App {
             OnboardingView()
                 .environment(model)
                 .environment(onboarding)
+                .tint(Compote.Palette.mulberry)   // brand enters via the accent tint (§1.4)
         }
         .windowResizability(.contentSize)
 
@@ -41,6 +46,7 @@ struct CompoteApp: App {
         MenuBarExtra {
             MenuBarContent()
                 .environment(model)
+                .tint(Compote.Palette.mulberry)
         } label: {
             Image(systemName: model.connectionState.symbolName)
                 .accessibilityLabel(Text("Compote — \(model.connectionState.indicatorLabel)"))
@@ -51,6 +57,7 @@ struct CompoteApp: App {
         Settings {
             SettingsView()
                 .environment(model)
+                .tint(Compote.Palette.mulberry)
         }
     }
 }

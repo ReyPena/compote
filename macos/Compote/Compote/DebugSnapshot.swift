@@ -13,11 +13,77 @@ import CompoteTransport
 /// Compiled out of Release builds; never runs in a normal launch.
 enum DebugSnapshot {
     nonisolated static func runIfRequested() {
+        if CommandLine.arguments.contains("--polish-snapshot") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                performPolish()
+            }
+            return
+        }
         guard CommandLine.arguments.contains("--snapshot") else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
             perform()
         }
+    }
+
+    /// Task B (visual polish) deliverable renders: onboarding M1, show-code M3,
+    /// S1′ confirm, M6 success (with the Blend Seam), and the menu — each in BOTH
+    /// light and dark. Uses the `.regularMaterial` glass fallback (ImageRenderer
+    /// composites it faithfully) and snapshot mode (static Seam, no focus bar).
+    @MainActor private static func performPolish() {
+        let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        NSLog("COMPOTE_POLISH_DIR=%@", out.path)
+
+        for scheme in [ColorScheme.light, .dark] {
+            let tag = scheme == .light ? "light" : "dark"
+
+            // M1 — onboarding welcome.
+            let m1 = OnboardingModel(); m1.step = .welcome
+            renderPolish(OnboardingView().environment(m1), 760, 660, scheme,
+                         to: out.appendingPathComponent("task-b-macos-m1-onboarding-\(tag).png"))
+
+            // M3 — show code (Fraunces title, JetBrains Mono SAS, opaque QR/SAS).
+            let m3 = OnboardingModel(); m3.step = .showCode; m3.regenerate()
+            renderPolish(OnboardingView().environment(m3), 760, 900, scheme,
+                         to: out.appendingPathComponent("task-b-macos-m3-showcode-\(tag).png"))
+
+            // S1′-b — responder confirm (codes match).
+            renderPolishPairing(.awaitingLocalConfirm(sas: "822 646", peer: "Pixel 8"),
+                                760, 720, scheme,
+                                to: out.appendingPathComponent("task-b-macos-s1-confirm-\(tag).png"))
+
+            // M6 — pairing success WITH the Blend Seam.
+            renderPolishPairing(.success(peer: "Pixel 8", fileVaultOff: false),
+                                760, 720, scheme,
+                                to: out.appendingPathComponent("task-b-macos-m6-success-\(tag).png"))
+
+            // MenuBarExtra menu (Connected, with the Seam accent).
+            renderPolish(MenuPreviewView(state: .connected, peer: "Pixel 8"), 320, 300, scheme,
+                         to: out.appendingPathComponent("task-b-macos-menu-\(tag).png"))
+        }
+        NSApp.terminate(nil)
+    }
+
+    @MainActor private static func renderPolishPairing(
+        _ phase: PairingPhase, _ w: CGFloat, _ h: CGFloat, _ scheme: ColorScheme, to url: URL
+    ) {
+        let coordinator = PairingCoordinator(phase: phase)
+        let view = PairingBackdrop { PairingView().environment(coordinator) }
+            .frame(width: w, height: h)
+        renderPolish(view, w, h, scheme, to: url)
+    }
+
+    @MainActor private static func renderPolish(
+        _ view: some View, _ w: CGFloat, _ h: CGFloat, _ scheme: ColorScheme, to url: URL
+    ) {
+        let composed = view
+            .frame(width: w, height: h)
+            .environment(\.compoteForceMaterialGlass, true)
+            .environment(\.compoteSnapshotMode, true)
+            .environment(\.colorScheme, scheme)
+            .tint(Compote.Palette.mulberry)
+        render(composed, to: url)
     }
 
     @MainActor private static func perform() {
@@ -130,11 +196,7 @@ private struct PairingBackdrop<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [Color(red: 0.36, green: 0.20, blue: 0.62),
-                         Color(red: 0.11, green: 0.42, blue: 0.66),
-                         Color(red: 0.16, green: 0.55, blue: 0.44)],
-                startPoint: .topLeading, endPoint: .bottomTrailing)
+            OnboardingBackdrop()
             content.padding(40)
         }
     }
@@ -147,7 +209,15 @@ private struct MenuPreviewView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            row(Text(state.statusLine(peerName: peer)).foregroundStyle(.secondary))
+            if state == .connected {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(state.statusLine(peerName: peer)).foregroundStyle(.secondary)
+                    ConnectedSeamAccent(width: 96)
+                }
+                .padding(.horizontal, 8).padding(.vertical, 5)
+            } else {
+                row(Text(state.statusLine(peerName: peer)).foregroundStyle(.secondary))
+            }
             Divider().padding(.vertical, 4)
             row(Label("Open Compote", systemImage: "macwindow"))
             row(Label("Send File…", systemImage: "doc.badge.arrow.up").foregroundStyle(.tertiary))
@@ -163,7 +233,7 @@ private struct MenuPreviewView: View {
         .background(.regularMaterial, in: .rect(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.15)))
         .padding(20)
-        .background(Color.black.opacity(0.85))
+        .background(OnboardingBackdrop())
     }
 
     private func row(_ content: some View) -> some View {
