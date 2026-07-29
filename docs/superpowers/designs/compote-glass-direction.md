@@ -220,3 +220,10 @@ This supersedes the warm-jewel palette in `compote-design-system.md` for surface
 - **Drop the Blend Seam** (it was the Mulberry/coral jewel signature; not part of this direction).
 - **Type system KEPT:** Fraunces display + Hanken Grotesk / SF Pro body + JetBrains Mono SAS (unchanged; flag later if Fraunces feels too editorial on neutral glass).
 - **Theme preference:** Light / Dark / System, System default, override in Settings (both apps).
+
+## Applied + merged — follow-ups (non-blocking)
+Both apps re-skinned to fully-neutral glass + Light/Dark/System (Android `f1e553f`, macOS `0163bc8`). Review READY TO MERGE (contrast passes both themes/platforms incl. dark slate CTA dark-on-light ~10:1; Mulberry/Seam grep-clean; theme pref System-default persists+applies; builds green; 6 Maestro flows green; pairing logic/a11y intact).
+- Verify macOS `.glassProminent` CTA label on real macOS 26 hardware (screenshots used the ImageRenderer/.regularMaterial fallback).
+- Regenerate doc screenshots on a live window for cleaner artifacts (offscreen renderer shows ProgressView/link washouts).
+- Optional: harmonize Android `#C4CDD9` vs macOS `#C2CCD8` dark CTA (1–2/channel, visually identical).
+- Superseded: `compote-design-system.md` (warm jewel) + its `task-a/task-b` screenshots are now historical; `compote-glass-direction.md` is authoritative.
