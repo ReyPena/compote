@@ -17,7 +17,7 @@ struct ShowCodeView: View {
         VStack(spacing: 18) {
             VStack(spacing: 6) {
                 Text("Scan this with your phone")
-                    .font(.system(.title, design: .rounded).weight(.semibold))
+                    .font(.compoteDisplay(32))
                 Text("Open Compote on your Android phone and tap **Scan QR code**.")
                     .font(.title3)
                     .foregroundStyle(.secondary)
@@ -98,7 +98,7 @@ struct ShowCodeView: View {
                 .font(.callout.weight(.medium))
                 .foregroundStyle(.secondary)
             Text(onboarding.sasCode)
-                .font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
+                .font(.compoteSAS(40).monospacedDigit())
                 .kerning(2)
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 26).padding(.vertical, 12)

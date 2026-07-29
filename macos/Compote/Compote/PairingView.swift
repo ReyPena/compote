@@ -75,7 +75,7 @@ private struct SasConfirmView: View {
     var body: some View {
         VStack(spacing: 20) {
             Text("Check the code")
-                .font(.system(.title, design: .rounded).weight(.semibold))
+                .font(.compoteDisplay(32))
 
             Text(isWaiting ? "This same code should be on your Mac and phone."
                            : "Your phone confirmed. Do these codes match?")
@@ -152,7 +152,7 @@ private struct SasConfirmView: View {
 
     private var sasCode: some View {
         Text(sas ?? "• • •   • • •")
-            .font(.system(size: 52, weight: .bold, design: .rounded).monospacedDigit())
+            .font(.compoteSAS(52).monospacedDigit())
             .kerning(4)
             .foregroundStyle(.primary)
             .opacity(isWaiting ? 0.35 : 1)
@@ -169,7 +169,7 @@ private struct SasConfirmView: View {
                 Text("Confirm on your phone first. Waiting for \(peer)…")
                     .foregroundStyle(.secondary)
             } else {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Compote.Palette.success)
                 Text("Your phone confirmed — now confirm on your Mac.")
                     .foregroundStyle(.primary)
             }
@@ -194,7 +194,7 @@ private struct PairingProgressView: View {
         VStack(spacing: 18) {
             ProgressView().controlSize(.large)
             Text("Pairing with \(peer)…")
-                .font(.system(.title2, design: .rounded).weight(.medium))
+                .font(.compoteDisplay(28, weight: .medium))
         }
         .padding(48)
         .accessibilityElement(children: .combine)
@@ -214,12 +214,18 @@ private struct SuccessView: View {
         VStack(spacing: 20) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 52))
-                .foregroundStyle(.green)
+                .foregroundStyle(Compote.Palette.success)
                 .accessibilityHidden(true)
 
             Text("You're paired with \(peer)")
-                .font(.system(.title, design: .rounded).weight(.semibold))
+                .font(.compoteDisplay(32))
                 .multilineTextAlignment(.center)
+
+            // THE Blend Seam — the signature union moment (§0, §5). Your phone
+            // (Mulberry) and your Mac (Apricot) travel together and fuse through the
+            // Coral seam. Reserved to this screen + the Connected accent; nowhere else.
+            BlendSeamView()
+                .padding(.vertical, 2)
 
             Text("Compote lives in your menu bar — click the icon any time. Open the full window for messages, photos and files.")
                 .font(.title3)
@@ -327,7 +333,7 @@ private struct MismatchView: View {
     var onRetry: () -> Void
     var body: some View {
         RecoveryCard(
-            symbol: "exclamationmark.triangle.fill", tint: .orange,
+            symbol: "exclamationmark.triangle.fill", tint: Compote.Palette.warning,
             title: "The codes didn't match",
             message: "This can mean you're pairing with the wrong device — or, rarely, that someone else is on your network. If you're not sure, stop and try again in a place you trust.",
             primaryLabel: "Try again", primaryAction: onRetry)
@@ -342,7 +348,7 @@ private struct IdentityChangedView: View {
     var onDismiss: () -> Void
     var body: some View {
         RecoveryCard(
-            symbol: "person.crop.circle.badge.exclamationmark", tint: .orange,
+            symbol: "person.crop.circle.badge.exclamationmark", tint: Compote.Palette.warning,
             title: "This device's identity has changed",
             message: "You paired with \(peer) before. This usually happens after the app is reinstalled or the phone was reset. Rarely, it can mean something is impersonating it.",
             primaryLabel: "Forget and pair again", primaryAction: onForgetAndPairAgain,
@@ -357,7 +363,7 @@ private struct FailureView: View {
     var onRetry: () -> Void
     var body: some View {
         RecoveryCard(
-            symbol: "wifi.exclamationmark", tint: .orange,
+            symbol: "wifi.exclamationmark", tint: Compote.Palette.warning,
             title: "Pairing didn't finish",
             message: reason,
             primaryLabel: "Try again", primaryAction: onRetry)
@@ -383,7 +389,7 @@ private struct RecoveryCard: View {
                 .symbolRenderingMode(.hierarchical)
                 .accessibilityHidden(true)
             Text(title)
-                .font(.system(.title2, design: .rounded).weight(.semibold))
+                .font(.compoteDisplay(28))
                 .multilineTextAlignment(.center)
             Text(message)
                 .font(.body)

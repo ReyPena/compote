@@ -21,7 +21,7 @@ struct ConnectionDoctorView: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
                 Text("Phone not connecting?")
-                    .font(.system(.title2, design: .rounded).weight(.semibold))
+                    .font(.compoteDisplay(28))
                 Spacer()
                 Button("Done", action: onBack).buttonStyle(.plain).foregroundStyle(.secondary)
             }
@@ -119,8 +119,8 @@ struct ConnectionDoctorView: View {
     private func color(_ s: Status) -> Color {
         switch s {
         case .informational: return .secondary
-        case .ok:            return .green
-        case .warn:          return .orange
+        case .ok:            return Compote.Palette.success
+        case .warn:          return Compote.Palette.warning
         }
     }
 

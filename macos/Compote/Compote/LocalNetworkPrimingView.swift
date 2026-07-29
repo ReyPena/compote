@@ -17,7 +17,7 @@ struct LocalNetworkPrimingView: View {
 
             VStack(spacing: 8) {
                 Text("Allow local-network access")
-                    .font(.system(.largeTitle, design: .rounded).weight(.semibold))
+                    .font(.compoteDisplay(36))
                 Text("In a moment macOS will ask if Compote can find devices on your local network. **Please choose Allow** — it's how your phone and Mac see each other. Compote never sends anything to the internet.")
                     .font(.title3)
                     .multilineTextAlignment(.center)
@@ -94,7 +94,7 @@ struct LocalNetworkPrimingView: View {
     private var policyDeniedBanner: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .foregroundStyle(Compote.Palette.warning)
                 .font(.title3)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Compote can't find devices — Local Network access is off.")
@@ -110,8 +110,8 @@ struct LocalNetworkPrimingView: View {
         }
         .padding(14)
         .frame(maxWidth: 480, alignment: .leading)
-        .background(Color.orange.opacity(0.12), in: .rect(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.orange.opacity(0.4)))
+        .background(Compote.Palette.warning.opacity(0.12), in: .rect(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Compote.Palette.warning.opacity(0.4)))
         .accessibilityElement(children: .combine)
     }
 
