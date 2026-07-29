@@ -1,0 +1,63 @@
+import SwiftUI
+import CompoteProtocol
+import CompoteTransport
+
+@main
+struct CompoteApp: App {
+    @State private var model: AppState
+    @State private var onboarding: OnboardingModel
+
+    init() {
+        let appState = AppState()
+        let onboarding = OnboardingModel()
+        // Wire the pairing flow → the app-level indicator. This is the whole
+        // "PairingCoordinator feeds AppState" seam: a real PINNED (or reconnect)
+        // flips the menu-bar glyph to connected; MR2 "Forget & pair again" flips it
+        // back to not-paired. Real discovery later feeds the same AppState writers.
+        onboarding.pairing.onPaired = { name in appState.peerPaired(name: name) }
+        onboarding.pairing.onForgotten = { appState.peerForgotten() }
+        _model = State(initialValue: appState)
+        _onboarding = State(initialValue: onboarding)
+
+        #if DEBUG
+        DebugSnapshot.runIfRequested()
+        LoopbackSelfTest.runIfRequested()
+        AppStateSelfTest.runIfRequested()
+        #endif
+    }
+
+    var body: some Scene {
+        // Onboarding window — first scene, so it opens at launch on first run.
+        // (The app becomes menu-bar-resident afterwards; window can be reopened
+        // from the menu's "Open Compote".)
+        Window("Welcome to Compote", id: "onboarding") {
+            OnboardingView()
+                .environment(model)
+                .environment(onboarding)
+        }
+        .windowResizability(.contentSize)
+
+        // Menu-bar home base. Icon reflects the (stubbed) connection state.
+        MenuBarExtra {
+            MenuBarContent()
+                .environment(model)
+        } label: {
+            Image(systemName: model.connectionState.symbolName)
+                .accessibilityLabel(Text("Compote — \(model.connectionState.indicatorLabel)"))
+        }
+        .menuBarExtraStyle(.menu)
+
+        // Settings scene (⌘, / SettingsLink target).
+        Settings {
+            SettingsView()
+                .environment(model)
+        }
+    }
+}
+
+// Prove the local SPM package links: reference public transport/protocol types.
+// (No runtime behavior — real establishment lands in Task 3.)
+private enum _LinkageCheck {
+    static let identityType: DeviceIdentity.Type = DeviceIdentity.self
+    static let codecType: FrameCodec.Type = FrameCodec.self
+}

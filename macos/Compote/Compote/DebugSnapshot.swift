@@ -1,0 +1,197 @@
+#if DEBUG
+import SwiftUI
+import AppKit
+import CompoteTransport
+
+/// Debug-only, argument-gated verification helper (`--snapshot`). `screencapture`
+/// requires Screen Recording TCC (not granted to the automation host), so for
+/// autonomous verification we (a) snapshot the app's OWN onboarding window via
+/// `cacheDisplay` — which needs no Screen Recording entitlement because an app
+/// may always render its own window — and (b) render faithful SwiftUI previews of
+/// the menu + per-state indicator legend via `ImageRenderer`. Output goes to the
+/// sandbox-writable container tmp (paths logged), then the harness copies it out.
+/// Compiled out of Release builds; never runs in a normal launch.
+enum DebugSnapshot {
+    nonisolated static func runIfRequested() {
+        guard CommandLine.arguments.contains("--snapshot") else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            perform()
+        }
+    }
+
+    @MainActor private static func perform() {
+        NSApp.activate(ignoringOtherApps: true)
+        let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        NSLog("COMPOTE_SNAPSHOT_DIR=%@ windows=%d", out.path, NSApp.windows.count)
+
+        // (a) Onboarding shell. Rendered via ImageRenderer because SwiftUI's
+        //     Metal-backed window content isn't capturable via `cacheDisplay`,
+        //     and `screencapture` needs Screen Recording TCC (unavailable to the
+        //     automation host). Two variants:
+        //   • -glass: the real macOS-26 `glassEffect` panel (glass material
+        //     visible; offscreen ImageRenderer can't composite the foreground
+        //     content through it — the live window does).
+        //   • (content): the `.regularMaterial` fallback path, which ImageRenderer
+        //     renders faithfully incl. all text/controls — shows the actual shell.
+        render(OnboardingView().frame(width: 760, height: 620),
+               to: out.appendingPathComponent("snap-onboarding-glass.png"))
+        render(OnboardingView().frame(width: 760, height: 620)
+                    .environment(\.compoteForceMaterialGlass, true),
+               to: out.appendingPathComponent("snap-onboarding.png"))
+
+        // Task 2 flow screens (material fallback path — ImageRenderer composites
+        // the QR bitmap + all text faithfully; the live window uses real glass).
+        let m2 = OnboardingModel(); m2.step = .localNetwork; m2.localNetworkGrant = .denied
+        render(OnboardingView().frame(width: 760, height: 760)
+                    .environment(\.compoteForceMaterialGlass, true)
+                    .environment(m2),
+               to: out.appendingPathComponent("task2-m2-localnet.png"))
+
+        let m3 = OnboardingModel(); m3.step = .showCode; m3.regenerate()
+        render(OnboardingView().frame(width: 760, height: 860)
+                    .environment(\.compoteForceMaterialGlass, true)
+                    .environment(m3),
+               to: out.appendingPathComponent("task2-m3-showcode.png"))
+
+        verifyQR(m3)
+
+        // Task 3 responder pairing screens. The PairingCoordinator is constructed directly in each
+        // target phase (the live app reaches them via the loopback initiator); ImageRenderer then
+        // composites the material-glass path faithfully.
+        renderPairing(.waitingForPeer(peer: "Pixel 8"), 760, 720,
+                      to: out.appendingPathComponent("task3-s1a-waiting.png"))
+        renderPairing(.awaitingLocalConfirm(sas: "822 646", peer: "Pixel 8"), 760, 720,
+                      to: out.appendingPathComponent("task3-s1b-confirm.png"))
+        renderPairing(.success(peer: "Pixel 8", fileVaultOff: true), 760, 720,
+                      to: out.appendingPathComponent("task3-m6-success.png"))
+        renderPairing(.identityChanged(peer: "Pixel 8"), 760, 640,
+                      to: out.appendingPathComponent("task3-mr2-identity.png"))
+        render(PairingBackdrop { FileVaultNoticeCard().compoteGlass(cornerRadius: 28) }
+                    .frame(width: 620, height: 340)
+                    .environment(\.compoteForceMaterialGlass, true),
+               to: out.appendingPathComponent("task3-m7-filevault.png"))
+
+        // (b) Faithful menu + indicator-legend renders.
+        render(MenuPreviewView(state: .connected, peer: "Pixel 8"),
+               to: out.appendingPathComponent("snap-menu.png"))
+        render(IndicatorLegendView(), to: out.appendingPathComponent("snap-indicator-legend.png"))
+
+        NSApp.terminate(nil)
+    }
+
+    /// Asserts the rendered M3 QR is a REAL code: regenerate → build a bitmap via
+    /// CoreImage → decode via CIDetector → round-trip through `QrToken.parse` and
+    /// confirm the decoded token/deviceID match what the model built.
+    @MainActor private static func verifyQR(_ model: OnboardingModel) {
+        guard let image = QRCodeView.generate(model.qrURI),
+              let decoded = QRCodeView.decode(image) else {
+            NSLog("COMPOTE_QR_VERIFY=FAIL could-not-decode uri=%@", model.qrURI)
+            return
+        }
+        do {
+            let parsed = try QrToken.parse(decoded)
+            let ok = decoded == model.qrURI
+                && parsed.token == model.token
+                && parsed.deviceID == (model.identity?.deviceID ?? "")
+            NSLog("COMPOTE_QR_VERIFY=%@ decoded=%@ id=%@ port=%d",
+                  ok ? "PASS" : "MISMATCH", decoded, parsed.deviceID, parsed.port)
+        } catch {
+            NSLog("COMPOTE_QR_VERIFY=FAIL parse-error=%@ decoded=%@",
+                  String(describing: error), decoded)
+        }
+    }
+
+    @MainActor private static func renderPairing(_ phase: PairingPhase, _ w: CGFloat, _ h: CGFloat, to url: URL) {
+        let coordinator = PairingCoordinator(phase: phase)
+        let view = PairingBackdrop { PairingView().environment(coordinator) }
+            .frame(width: w, height: h)
+            .environment(\.compoteForceMaterialGlass, true)
+            .environment(\.compoteSnapshotMode, true)
+        render(view, to: url)
+    }
+
+    @MainActor private static func render(_ view: some View, to url: URL) {
+        let renderer = ImageRenderer(content: view.environment(AppState()).environment(OnboardingModel()))
+        renderer.scale = 2
+        if let img = renderer.nsImage,
+           let tiff = img.tiffRepresentation,
+           let bmp = NSBitmapImageRep(data: tiff),
+           let png = bmp.representation(using: .png, properties: [:]) {
+            try? png.write(to: url)
+            NSLog("COMPOTE_SNAPSHOT_WROTE=%@", url.path)
+        }
+    }
+}
+
+/// The onboarding gradient backdrop, so glass surfaces composite against a real colourful field in
+/// snapshots (mirrors `OnboardingView`).
+private struct PairingBackdrop<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.36, green: 0.20, blue: 0.62),
+                         Color(red: 0.11, green: 0.42, blue: 0.66),
+                         Color(red: 0.16, green: 0.55, blue: 0.44)],
+                startPoint: .topLeading, endPoint: .bottomTrailing)
+            content.padding(40)
+        }
+    }
+}
+
+/// A faithful still of the MenuBarExtra menu contents for verification renders.
+private struct MenuPreviewView: View {
+    let state: ConnectionState
+    let peer: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row(Text(state.statusLine(peerName: peer)).foregroundStyle(.secondary))
+            Divider().padding(.vertical, 4)
+            row(Label("Open Compote", systemImage: "macwindow"))
+            row(Label("Send File…", systemImage: "doc.badge.arrow.up").foregroundStyle(.tertiary))
+            Divider().padding(.vertical, 4)
+            row(Label("Settings…", systemImage: "gearshape"))
+            row(Label("About Compote", systemImage: "info.circle"))
+            Divider().padding(.vertical, 4)
+            row(Label("Quit Compote", systemImage: "power"))
+        }
+        .font(.system(size: 13))
+        .padding(10)
+        .frame(width: 260, alignment: .leading)
+        .background(.regularMaterial, in: .rect(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.15)))
+        .padding(20)
+        .background(Color.black.opacity(0.85))
+    }
+
+    private func row(_ content: some View) -> some View {
+        HStack { content; Spacer(minLength: 0) }
+            .padding(.horizontal, 8).padding(.vertical, 5)
+    }
+}
+
+/// Evidences that the menu-bar glyph differs per connection state.
+private struct IndicatorLegendView: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("MenuBarExtra indicator — per-state glyph")
+                .font(.headline)
+            ForEach(ConnectionState.allCases, id: \.self) { s in
+                HStack(spacing: 14) {
+                    Image(systemName: s.symbolName)
+                        .font(.system(size: 22))
+                        .frame(width: 30)
+                    Text(s.indicatorLabel).frame(width: 150, alignment: .leading)
+                    Text(s.symbolName).font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 460, alignment: .leading)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+#endif

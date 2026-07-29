@@ -4,6 +4,10 @@ android/build/
 android/**/build/
 macos/**/.build/
 *.class
+# Xcode (user-specific state; DerivedData lives outside the repo)
+**/xcuserdata/
+**/*.xcuserstate
+DerivedData/
 # OS
 .DS_Store
 # Local SDK path (machine-specific)
