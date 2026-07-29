@@ -1,5 +1,9 @@
 package app.compote.pairing
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkAddress
+import android.net.NetworkCapabilities
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,21 +13,30 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import java.net.Inet4Address
 
 /** A1 — Welcome / pairing entry (pair before permission asks, §7.3). */
 @Composable
@@ -54,6 +67,7 @@ fun WelcomeScreen(vm: PairingViewModel) {
         }
         Spacer(Modifier.heightIn(min = 24.dp))
         TextButton(onClick = vm::onOpenSelfTest) { Text("Developer self-tests") }
+        TextButton(onClick = vm::onOpenScenarios) { Text("Developer: pairing scenarios") }
     }
 }
 
@@ -104,6 +118,12 @@ fun DiscoveringScreen(vm: PairingViewModel) {
                     Text("${device.subtitle} · Tap to pair", style = MaterialTheme.typography.bodyMedium)
                 }
             }
+        }
+        if (vm.showTroubleshooterEntry) {
+            TextButton(
+                onClick = vm::onOpenTroubleshooter,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("Can't see your Mac?") }
         }
         TextButton(onClick = vm::onBackToWelcome) { Text("Cancel") }
     }
@@ -172,7 +192,7 @@ fun WaitingScreen(vm: PairingViewModel) {
     }
 }
 
-/** Generic failure state. Task 2 refines this into F1 (expired) / FR (mismatch) / F3 (identity). */
+/** Generic failure state — unexpected protocol errors (COMMIT_FAILED / PROTOCOL_ERROR / etc.). */
 @Composable
 fun PairingFailedScreen(vm: PairingViewModel) {
     Column(
@@ -186,6 +206,217 @@ fun PairingFailedScreen(vm: PairingViewModel) {
         Button(onClick = vm::onRetryFromFailed, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Try again")
         }
+    }
+}
+
+/**
+ * FR — Mismatch / rejected. Reached when the user taps Reject on S1 or the peer rejects. No pin was
+ * written on either side. Copy per design §1 (F1/FR failure states).
+ */
+@Composable
+fun MismatchScreen(vm: PairingViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("The codes didn't match.", style = MaterialTheme.typography.headlineMedium,
+            textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+        Text(
+            "This can mean you're pairing with the wrong device — or, rarely, that someone else is " +
+                "on your network. If you're not sure, stop and try again in a place you trust.",
+            textAlign = TextAlign.Center,
+        )
+        Button(onClick = vm::onRetryFromFailed, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Try again")
+        }
+    }
+}
+
+/**
+ * F1 — Timeout / code expired. The visible countdown lives on the Mac (the displayer, §6-C); the
+ * phone's job here is just a clean retry. No pin was written.
+ */
+@Composable
+fun ExpiredScreen(vm: PairingViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("That code expired.", style = MaterialTheme.typography.headlineMedium,
+            textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+        Text(
+            "Codes are short-lived on purpose. Show a new code on your Mac, then try again.",
+            textAlign = TextAlign.Center,
+        )
+        Button(onClick = vm::onRetryFromFailed, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Try again")
+        }
+    }
+}
+
+/**
+ * F3 — This device's identity has changed. NEVER a silent re-TOFU and never a raw TLS error
+ * (design §5.3/§7.1). "Forget & pair again" is the ONLY action that mutates the trust store, and
+ * only by removing the stale pin before re-pairing.
+ */
+@Composable
+fun IdentityChangedScreen(vm: PairingViewModel) {
+    val name = vm.identityChangedName ?: "your Mac"
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("This device's identity has changed.", style = MaterialTheme.typography.headlineMedium,
+            textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+        Text("You paired with $name before.", textAlign = TextAlign.Center)
+        Text(
+            "This usually happens after the Mac app is reinstalled or the Mac was reset. Rarely, it " +
+                "can mean something is impersonating it. Compote won't reconnect automatically — you " +
+                "decide.",
+            textAlign = TextAlign.Center,
+        )
+        Button(
+            onClick = vm::onForgetAndPairAgain,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Forget and pair again") }
+        OutlinedButton(
+            onClick = vm::onBackToWelcome,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Not now") }
+    }
+}
+
+/** A phone-side network diagnosis for the troubleshooter — what the phone can detect about itself. */
+private data class NetDiagnosis(val subnet: String?, val vpnActive: Boolean)
+
+private fun diagnoseNetwork(context: Context): NetDiagnosis {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        ?: return NetDiagnosis(null, false)
+    val net = cm.activeNetwork ?: return NetDiagnosis(null, false)
+    val caps = cm.getNetworkCapabilities(net)
+    val vpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+    val props = cm.getLinkProperties(net)
+    val v4: LinkAddress? = props?.linkAddresses?.firstOrNull { it.address is Inet4Address }
+    val subnet = v4?.let {
+        val octets = it.address.hostAddress?.split(".") ?: return@let null
+        if (octets.size == 4) "${octets[0]}.${octets[1]}.${octets[2]}.x" else it.address.hostAddress
+    }
+    return NetDiagnosis(subnet, vpn)
+}
+
+/**
+ * T — Device-not-found troubleshooter. A progressive ladder of DETECTED conditions (§7.1 + the
+ * connection doctor §5.7): same-network (shows the phone's detected subnet), VPN detected (only when
+ * a VPN transport is up), AP/guest isolation (informational), and add-by-IP as the always-available
+ * last rung. QR short-circuits this entire ladder (a scanned endpoint needs no discovery).
+ */
+@Composable
+fun TroubleshooterScreen(vm: PairingViewModel) {
+    val context = LocalContext.current
+    val diag = remember { diagnoseNetwork(context) }
+    var ip by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("Can't see your Mac?", style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() })
+
+        // Rung 1 — same-network (auto, shows the detected subnet).
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Same Wi-Fi network", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    diag.subnet?.let {
+                        "You're on $it. Your Mac must be on the same Wi-Fi — not a different network " +
+                            "or Ethernet on another subnet."
+                    } ?: "Your phone and Mac must be on the same Wi-Fi network.",
+                )
+            }
+        }
+
+        // Rung 2 — VPN detected (auto, only when a VPN transport is up).
+        if (diag.vpnActive) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("A VPN is active", style = MaterialTheme.typography.titleMedium)
+                    Text("VPNs usually hide local devices. Turn it off on both devices and retry.")
+                    Button(onClick = vm::onTroubleshooterRetry, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Retry after disabling")
+                    }
+                }
+            }
+        }
+
+        // Rung 3 — AP / guest isolation (explain).
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Guest or public Wi-Fi", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Some networks — guest Wi-Fi, hotels, offices — stop devices from seeing each " +
+                        "other. Try a home network, or use the code from the same room.",
+                )
+            }
+        }
+
+        // Rung 4 — add by IP (last rung; always-available manual path §5.2/§5.5).
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Still stuck? Add by address", style = MaterialTheme.typography.titleMedium)
+                Text("Type your Mac's address (shown on the Mac's onboarding window).")
+                OutlinedTextField(
+                    value = ip,
+                    onValueChange = { ip = it },
+                    label = { Text("IP address[:port]") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = vm::onTroubleshooterRetry,
+                    enabled = ip.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text("Connect") }
+            }
+        }
+
+        Text("Tip: if you can scan the QR on your Mac, that skips all of this.",
+            style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = vm::onBackToWelcome) { Text("Back") }
+    }
+}
+
+/** DEBUG route: pick a loopback outcome to drive a specific failure/recovery path on-device. */
+@Composable
+fun DevScenariosScreen(vm: PairingViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Developer: pairing scenarios", style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() })
+        Text("Drives the in-process loopback responder into each failure/recovery path.",
+            style = MaterialTheme.typography.bodyMedium)
+        Button(
+            onClick = { vm.startScenario(LoopbackOutcome.REJECT) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Scenario: peer rejects (FR)") }
+        Button(
+            onClick = { vm.startScenario(LoopbackOutcome.TIMEOUT) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Scenario: timeout (F1)") }
+        Button(
+            onClick = { vm.startScenario(LoopbackOutcome.IDENTITY_CHANGED) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Scenario: identity changed (F3)") }
+        Button(
+            onClick = { vm.startScenario(LoopbackOutcome.NO_PEER) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Scenario: no peer (T)") }
+        TextButton(onClick = vm::onBackToWelcome) { Text("Back") }
     }
 }
 

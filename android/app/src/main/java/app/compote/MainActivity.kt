@@ -23,13 +23,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.compote.pairing.DevScenariosScreen
 import app.compote.pairing.DiscoveringScreen
+import app.compote.pairing.ExpiredScreen
+import app.compote.pairing.IdentityChangedScreen
+import app.compote.pairing.MismatchScreen
 import app.compote.pairing.PairedScreen
 import app.compote.pairing.PairingFailedScreen
 import app.compote.pairing.PairingScreen
 import app.compote.pairing.PairingViewModel
 import app.compote.pairing.QrStubScreen
 import app.compote.pairing.SasConfirmScreen
+import app.compote.pairing.TroubleshooterScreen
 import app.compote.pairing.WaitingScreen
 import app.compote.pairing.WelcomeScreen
 import kotlin.concurrent.thread
@@ -48,7 +53,12 @@ class MainActivity : ComponentActivity() {
                         PairingScreen.SAS_CONFIRM -> SasConfirmScreen(vm)
                         PairingScreen.WAITING -> WaitingScreen(vm)
                         PairingScreen.PAIRED -> PairedScreen(vm)
+                        PairingScreen.TROUBLESHOOTER -> TroubleshooterScreen(vm)
+                        PairingScreen.FAILED_MISMATCH -> MismatchScreen(vm)
+                        PairingScreen.FAILED_EXPIRED -> ExpiredScreen(vm)
+                        PairingScreen.FAILED_IDENTITY -> IdentityChangedScreen(vm)
                         PairingScreen.FAILED -> PairingFailedScreen(vm)
+                        PairingScreen.DEV_SCENARIOS -> DevScenariosScreen(vm)
                         PairingScreen.SELF_TEST -> SelfTestScreen(onBack = vm::onBackToWelcome)
                     }
                 }

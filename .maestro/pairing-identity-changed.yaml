@@ -1,0 +1,27 @@
+appId: app.compote
+---
+# F3 (identity changed) → "Forget & pair again" → successful re-pair.
+# The debug scenario pre-pins a stale cert under the peer's device_id, then presents a fresh cert.
+- launchApp:
+    clearState: true
+- assertVisible: "Connect your Mac."
+- tapOn: "Developer: pairing scenarios"
+- tapOn: "Scenario: identity changed (F3)"
+# D1 Discovering — tap the peer to dial.
+- assertVisible: "Looking for your Mac…"
+- tapOn: "MacBook Pro"
+# F3 — never a silent re-TOFU, never a raw TLS error.
+- extendedWaitUntil:
+    visible: "This device's identity has changed."
+    timeout: 30000
+# "Forget & pair again" clears the stale pin and restarts pairing against a fresh responder.
+- tapOn: "Forget and pair again"
+# Back to D1 with the pin removed → UNKNOWN → pairs cleanly.
+- assertVisible: "Looking for your Mac…"
+- tapOn: "MacBook Pro"
+- assertVisible: "Does this match the code on your Mac?"
+- tapOn: "Codes match — Confirm"
+# A7 Paired — the re-pair pinned the fresh cert (a real both-sided PINNED).
+- extendedWaitUntil:
+    visible: "Paired"
+    timeout: 30000
