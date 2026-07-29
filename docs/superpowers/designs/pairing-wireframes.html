@@ -1,0 +1,538 @@
+<style>
+  /* ============ Compote pairing wireframes — self-contained, no external refs ============ */
+  :root{
+    --paper:#ffffff; --bg:#f4f5f7; --card:#ffffff; --ink:#1a1c20; --muted:#5c6470;
+    --line:#c7ccd4; --line2:#dfe3e9; --frame:#3a3f47; --fill:#e9ecf1; --fill2:#f0f2f5;
+    --primary:#2f333a; --primaryink:#ffffff; --warn:#8a5a00; --warnbg:#fbf1dc;
+    --accentline:#9aa2ad; --qrink:#22252b; --qrpaper:#ffffff;
+    --note:#6b7280; --notebg:#eef0f3;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --paper:#15171b; --bg:#0e0f12; --card:#191b20; --ink:#e8eaee; --muted:#9aa1ac;
+      --line:#3a3f47; --line2:#2a2d33; --frame:#4a4f57; --fill:#232730; --fill2:#1e2128;
+      --primary:#e8eaee; --primaryink:#15171b; --warn:#e7c583; --warnbg:#2c2410;
+      --accentline:#5c636e; --qrink:#e8eaee; --qrpaper:#191b20;
+      --note:#9aa1ac; --notebg:#20232a;
+    }
+  }
+  *{box-sizing:border-box;}
+  body,.deck{margin:0;}
+  .deck{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--ink); background:var(--bg); line-height:1.45;
+    padding:clamp(16px,4vw,40px); max-width:1180px; margin:0 auto;
+    font-size:15px; -webkit-font-smoothing:antialiased;
+  }
+  .deck h1{font-size:clamp(22px,4vw,30px); margin:0 0 4px;}
+  .deck .sub{color:var(--muted); margin:0 0 6px; max-width:70ch;}
+  .legend{display:flex; flex-wrap:wrap; gap:8px 16px; margin:14px 0 8px; font-size:13px; color:var(--muted);}
+  .legend span{display:inline-flex; align-items:center; gap:6px;}
+  .swatch{width:22px; height:14px; border-radius:3px; border:1px solid var(--line); display:inline-block;}
+  .platform{border-top:2px solid var(--accentline); margin-top:34px; padding-top:10px;}
+  .platform h2{font-size:19px; margin:0 0 2px;}
+  .platform .pnote{color:var(--muted); font-size:13.5px; margin:0 0 8px; max-width:80ch;}
+  .flow{display:flex; flex-wrap:wrap; gap:22px; align-items:flex-start;}
+  .screen{display:flex; flex-direction:column; gap:8px; width:270px; max-width:100%;}
+  .screen.wide{width:360px;}
+  .caption{font-size:12.5px; font-weight:600; color:var(--muted); letter-spacing:.02em;}
+  .arrow{align-self:center; color:var(--muted); font-size:20px; padding:0 2px;}
+
+  /* device frames */
+  .phone{border:2px solid var(--frame); border-radius:26px; background:var(--paper);
+    padding:12px 12px 14px; position:relative; min-height:430px; display:flex; flex-direction:column;}
+  .phone::before{content:""; position:absolute; top:7px; left:50%; transform:translateX(-50%);
+    width:52px; height:5px; border-radius:3px; background:var(--line);}
+  .macwin{border:1.5px solid var(--frame); border-radius:12px; background:var(--paper);
+    overflow:hidden; min-height:360px; display:flex; flex-direction:column;}
+  .titlebar{background:var(--fill); border-bottom:1px solid var(--line2); padding:8px 10px;
+    display:flex; align-items:center; gap:6px;}
+  .dot{width:10px; height:10px; border-radius:50%; background:var(--line); display:inline-block;}
+  .titlebar .tt{margin-left:6px; font-size:12px; color:var(--muted);}
+  .scr{padding:14px; display:flex; flex-direction:column; gap:10px; flex:1;}
+  .phone .scr{padding:16px 12px 6px;}
+
+  /* primitives */
+  .kicker{font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted);}
+  .h{font-size:16px; font-weight:700; margin:0;}
+  .t{font-size:13px; color:var(--muted); margin:0;}
+  .hero{border:1.5px dashed var(--line); border-radius:10px; background:var(--fill2);
+    height:78px; display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:12px;}
+  .btn{border:1.5px solid var(--frame); border-radius:8px; padding:9px 10px; text-align:center;
+    font-size:13px; font-weight:600; background:var(--fill);}
+  .btn.primary{background:var(--primary); color:var(--primaryink); border-color:var(--primary);}
+  .btn.ghost{background:transparent; border:none; color:var(--muted); font-weight:600; padding:6px;}
+  .btn.disabled{background:var(--fill2); color:var(--muted); border-style:dashed; opacity:.7;}
+  .btnrow{display:flex; gap:8px;} .btnrow .btn{flex:1;}
+  .spacer{flex:1;}
+  .status{font-size:12.5px; color:var(--muted); display:flex; align-items:center; gap:8px;}
+  .spin{width:14px; height:14px; border:2px solid var(--line); border-top-color:var(--muted);
+    border-radius:50%; display:inline-block;}
+  .check{width:34px; height:34px; border-radius:50%; border:2px solid var(--frame);
+    display:flex; align-items:center; justify-content:center; font-weight:700; align-self:center;}
+
+  /* SAS code */
+  .code{font-variant-numeric:tabular-nums; font-weight:800; letter-spacing:.06em;
+    font-size:clamp(30px,7vw,40px); text-align:center; padding:8px 0;}
+  .code .grp{display:inline-block; margin:0 6px;}
+  .code.sm{font-size:22px;}
+  .sr{font-size:11px; color:var(--muted); text-align:center; font-style:italic;}
+
+  /* QR (pure CSS checker + finder squares) */
+  .qr{width:150px; height:150px; align-self:center; position:relative; padding:10px;
+    background:var(--qrpaper); border:1px solid var(--line);
+    background-image:repeating-conic-gradient(var(--qrink) 0 25%, var(--qrpaper) 0 50%);
+    background-size:11px 11px; background-position:10px 10px; background-clip:content-box;}
+  .qr i{position:absolute; width:34px; height:34px; background:var(--qrpaper);
+    border:6px solid var(--qrink);}
+  .qr i::after{content:""; position:absolute; inset:5px; background:var(--qrink);}
+  .qr i.tl{top:8px; left:8px;} .qr i.tr{top:8px; right:8px;} .qr i.bl{bottom:8px; left:8px;}
+
+  /* viewfinder */
+  .view{flex:1; border-radius:10px; background:var(--fill); position:relative;
+    display:flex; align-items:center; justify-content:center; min-height:150px; overflow:hidden;}
+  .reticle{width:120px; height:120px; border-radius:12px; position:relative;}
+  .reticle span{position:absolute; width:22px; height:22px; border:3px solid var(--ink);}
+  .reticle .a{top:0; left:0; border-right:0; border-bottom:0;}
+  .reticle .b{top:0; right:0; border-left:0; border-bottom:0;}
+  .reticle .c{bottom:0; left:0; border-right:0; border-top:0;}
+  .reticle .d{bottom:0; right:0; border-left:0; border-top:0;}
+
+  /* lists / rungs / rows */
+  .row{border:1px solid var(--line2); border-radius:8px; padding:9px 10px; display:flex;
+    align-items:center; justify-content:space-between; gap:8px; font-size:13px; background:var(--card);}
+  .row .r-main{display:flex; flex-direction:column; gap:1px;}
+  .row .r-sub{font-size:11.5px; color:var(--muted);}
+  .chip{font-size:11px; font-weight:600; padding:2px 7px; border-radius:20px; border:1px solid var(--line);
+    color:var(--muted); white-space:nowrap;}
+  .chip.ok{border-style:solid;} .chip.no{border-style:dashed;} .chip.rev{border-style:dotted;}
+  .rung{border:1px solid var(--line2); border-left:3px solid var(--accentline); border-radius:6px;
+    padding:8px 10px; font-size:12.5px;} .rung b{font-weight:700;}
+  .rung .rk{font-size:10.5px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted);}
+
+  /* banners / notices */
+  .banner{border:1px solid var(--warn); background:var(--warnbg); color:var(--warn);
+    border-radius:8px; padding:9px 10px; font-size:12.5px;}
+  .notice{border:1px dashed var(--line); background:var(--fill2); border-radius:8px; padding:9px 10px; font-size:12.5px; color:var(--ink);}
+  .field{border:1px solid var(--line); border-radius:7px; padding:8px 10px; font-size:12.5px; color:var(--muted); background:var(--card);}
+
+  /* annotation callout under each screen */
+  .annot{font-size:12px; color:var(--note); background:var(--notebg); border-radius:8px;
+    padding:8px 10px; border:1px solid var(--line2);}
+  .annot b{color:var(--ink);}
+  .a11y{border-left:3px solid var(--accentline);}
+
+  /* two-panel "what lives where" */
+  .split{display:flex; gap:8px;}
+  .split > div{flex:1; border:1px solid var(--line2); border-radius:8px; padding:8px; font-size:11.5px;}
+  .menubar{height:16px; border-radius:4px; background:var(--fill); border:1px solid var(--line2);
+    display:flex; align-items:center; justify-content:flex-end; padding-right:6px; gap:4px; margin-bottom:6px;}
+  .menubar b{width:9px; height:9px; border-radius:2px; background:var(--accentline); display:inline-block;}
+  .miniwin{height:26px; border:1px solid var(--line2); border-radius:4px; margin-bottom:6px; display:flex;}
+  .miniwin i{width:26px; border-right:1px solid var(--line2); background:var(--fill);}
+
+  .note-key{margin:18px 0 0; padding:12px 14px; border:1px solid var(--line2); border-radius:10px;
+    background:var(--card); font-size:12.5px; color:var(--muted);}
+  .note-key b{color:var(--ink);}
+
+  /* menu-bar extra depiction */
+  .mbbar{display:flex; align-items:center; justify-content:flex-end; gap:12px;
+    background:var(--fill); border:1px solid var(--line2); border-radius:8px;
+    padding:6px 12px; font-size:12px; color:var(--muted);}
+  .mbbar .app{display:inline-flex; align-items:center; gap:6px; color:var(--ink); font-weight:600;}
+  .ind{width:8px; height:8px; border-radius:50%; display:inline-block; background:var(--ink);
+    box-shadow:0 0 0 2px var(--paper);}
+  .menu{align-self:flex-end; width:250px; border:1px solid var(--line2); border-radius:12px;
+    background:var(--card); padding:6px; font-size:13px;
+    /* Liquid Glass stand-in: translucent, blurred, layered */
+    box-shadow:0 12px 34px rgba(0,0,0,.20);}
+  .menurow{padding:6px 10px; border-radius:6px; color:var(--ink); display:flex;
+    justify-content:space-between; gap:10px;}
+  .menurow.dim{color:var(--muted); font-size:12px;}
+  .menurow .k{color:var(--muted);}
+  .menusep{height:1px; background:var(--line2); margin:5px 8px;}
+  .indkey{display:flex; flex-wrap:wrap; gap:6px 14px; font-size:11.5px; color:var(--muted); margin-top:2px;}
+  .indkey b{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:5px;vertical-align:middle;}
+</style>
+
+<main class="deck">
+  <h1>Compote — Pairing Flow Wireframes</h1>
+  <p class="sub">Low-fidelity wireframes for review. Android (Jetpack Compose) is the <b>scanner / initiator</b>; macOS (SwiftUI menu-bar + onboarding window) is the <b>displayer / responder</b>. QR is primary, SAS is the fallback, never a code-less mode. Read top-to-bottom within each platform.</p>
+  <div class="legend">
+    <span><i class="swatch" style="background:var(--primary)"></i> primary action</span>
+    <span><i class="swatch" style="background:var(--fill)"></i> secondary action</span>
+    <span><i class="swatch" style="background:var(--fill2);border-style:dashed"></i> disabled / pending</span>
+    <span><i class="swatch" style="background:var(--warnbg);border-color:var(--warn)"></i> recovery / notice</span>
+    <span>&#9633; = wireframe box · these are grays &amp; labels, not final visuals</span>
+  </div>
+
+  <!-- ===================== ANDROID ===================== -->
+  <section class="platform">
+    <h2>Android — the scanner / initiator (Material 3)</h2>
+    <p class="pnote">First launch pairs <b>before</b> permission asks (§7.3). The only permission pairing needs is the camera, and only on the QR path — denying it routes to the SAS path, not a dead end.</p>
+
+    <div class="flow">
+      <!-- A1 -->
+      <div class="screen">
+        <div class="caption">A1 · Welcome / Pair entry</div>
+        <div class="phone"><div class="scr">
+          <div class="kicker">Compote</div>
+          <p class="h">Connect your Mac</p>
+          <p class="t">Point your phone at the code on your Mac to pair. Everything stays on your local network — no account, no cloud.</p>
+          <div class="hero">phone &#8646; Mac illustration</div>
+          <div class="spacer"></div>
+          <div class="btn primary">Scan QR code</div>
+          <div class="btn ghost">Enter code instead</div>
+        </div></div>
+        <div class="annot"><b>No scary grants here.</b> Notifications / SMS / contacts are grant-at-first-use later (A8). Value before asks.</div>
+      </div>
+
+      <div class="arrow">&#8594;</div>
+
+      <!-- A2 -->
+      <div class="screen">
+        <div class="caption">A2 · Camera priming (in-context)</div>
+        <div class="phone"><div class="scr">
+          <div class="hero" style="height:56px">&#128247; camera</div>
+          <p class="h">Scan the code on your Mac</p>
+          <p class="t">Compote needs your camera to read the pairing code. It's used only for this — nothing is recorded or uploaded.</p>
+          <div class="spacer"></div>
+          <div class="btn primary">Continue</div>
+          <div class="notice">Denied &#8594; we pair with a <b>code</b> instead (&#8594; D1).</div>
+        </div></div>
+        <div class="annot">Priming lifts grant rates. <b>Denial is a graceful fallback</b>, never a wall.</div>
+      </div>
+
+      <div class="arrow">&#8594;</div>
+
+      <!-- A3 -->
+      <div class="screen">
+        <div class="caption">A3 · QR scanner</div>
+        <div class="phone"><div class="scr">
+          <div class="view"><div class="reticle"><span class="a"></span><span class="b"></span><span class="c"></span><span class="d"></span></div></div>
+          <p class="t" style="text-align:center">Point at the QR code on your Mac</p>
+          <div class="btn ghost">Can't scan? Enter code instead</div>
+        </div></div>
+        <div class="annot a11y"><b>A11y:</b> scanner is unusable for blind users, so the <b>"Enter code instead" escape hatch is always focusable</b> and actively offered — SAS is the accessible path.</div>
+      </div>
+
+      <div class="arrow">&#8594;</div>
+
+      <!-- P -->
+      <div class="screen">
+        <div class="caption">P · Pairing in progress</div>
+        <div class="phone"><div class="scr" style="justify-content:center;align-items:center;text-align:center">
+          <div class="spin" style="width:26px;height:26px"></div>
+          <p class="h">Pairing with MacBook Pro…</p>
+          <p class="t">Verifying identity over TLS.</p>
+        </div></div>
+        <div class="annot">Valid QR &#8594; fingerprint match &#8594; here directly, <b>no digit compare</b> (§5.3). Pinned-cert mismatch &#8594; F3.</div>
+      </div>
+    </div>
+
+    <!-- SAS + discovery row -->
+    <div class="flow" style="margin-top:24px">
+      <!-- D1 -->
+      <div class="screen">
+        <div class="caption">D1 · Discovering your Mac (SAS path)</div>
+        <div class="phone"><div class="scr">
+          <p class="h">Looking for your Mac…</p>
+          <div class="status"><span class="spin"></span> Searching on <b>&nbsp;HomeNet</b></div>
+          <div class="row"><div class="r-main"><span>MacBook Pro</span><span class="r-sub">on this network</span></div><span class="chip">Tap to pair</span></div>
+          <p class="t">Make sure Compote is open on your Mac and it's showing a code.</p>
+          <div class="spacer"></div>
+          <div class="btn ghost">Can't see your Mac?  &#8594; troubleshooter</div>
+          <div class="btn ghost">Scan QR instead</div>
+        </div></div>
+        <div class="annot">Reached via "Enter code instead" or a denied camera. After <b>~10–15s empty</b> &#8594; troubleshooter entry appears.</div>
+      </div>
+
+      <div class="arrow">&#8594;</div>
+
+      <!-- T -->
+      <div class="screen">
+        <div class="caption">T · Device-not-found troubleshooter</div>
+        <div class="phone"><div class="scr" style="gap:8px">
+          <p class="h">Can't see your Mac?</p>
+          <div class="rung"><div class="rk">Same network</div>You're on <b>HomeNet (192.168.1.x)</b>. Your Mac must be on the same Wi-Fi.</div>
+          <div class="rung"><div class="rk">VPN detected</div>A VPN (<b>Tailscale</b>) is on — VPNs hide local devices. Turn it off on both.</div>
+          <div class="rung"><div class="rk">AP isolation</div>Guest / hotel Wi-Fi can block devices seeing each other.</div>
+          <div class="rung"><div class="rk">Add by IP · last resort</div><div class="field">192.168.1.__ : port</div></div>
+        </div></div>
+        <div class="annot"><b>Detected, not interrogated:</b> phone knows its subnet &amp; VPN state. Order = cheapest/most common first. <b>QR short-circuits all of this.</b></div>
+      </div>
+
+      <div class="arrow">&#8594;</div>
+
+      <!-- S1 -->
+      <div class="screen">
+        <div class="caption">S1 · SAS confirm — phone confirms FIRST</div>
+        <div class="phone"><div class="scr">
+          <p class="t" style="text-align:center">Does this match the code on your Mac?</p>
+          <div class="code"><span class="grp">822</span><span class="grp">646</span></div>
+          <p class="sr">VoiceOver reads: "8, 2, 2 … 6, 4, 6"</p>
+          <div class="spacer"></div>
+          <div class="btnrow"><div class="btn primary">Codes match — Confirm</div><div class="btn">Don't match — Reject</div></div>
+        </div></div>
+        <div class="annot a11y"><b>A11y:</b> code is the dominant element, grouped, spoken digit-by-digit; Confirm/Reject <b>equal weight</b>, both text-labeled — never color alone (§7.9).</div>
+      </div>
+
+      <div class="arrow">&#8594;</div>
+
+      <!-- S2 -->
+      <div class="screen">
+        <div class="caption">S2 · Waiting for your Mac</div>
+        <div class="phone"><div class="scr">
+          <div class="code sm"><span class="grp">822</span><span class="grp">646</span></div>
+          <div class="status" style="justify-content:center"><span class="spin"></span> Waiting for your Mac…</div>
+          <div class="notice">You confirmed on your phone. Now confirm on your <b>Mac</b> to finish.</div>
+          <div class="spacer"></div>
+          <div class="btn ghost">Cancel</div>
+        </div></div>
+        <div class="annot a11y"><b>The choreography half.</b> Commit-then-reveal means the phone can't finish alone. Live announcement tells the low-vision user <b>which device to move to next</b>.</div>
+      </div>
+    </div>
+
+    <!-- success + hub + failures -->
+    <div class="flow" style="margin-top:24px">
+      <!-- A7 -->
+      <div class="screen">
+        <div class="caption">A7 · Paired!</div>
+        <div class="phone"><div class="scr" style="justify-content:center;text-align:center">
+          <div class="check">&#10003;</div>
+          <p class="h">Paired with MacBook Pro</p>
+          <p class="t">From now on they reconnect automatically — you won't have to do this again.</p>
+          <div class="spacer"></div>
+          <div class="btn primary">Continue</div>
+        </div></div>
+        <div class="annot">Both paths (QR &amp; SAS) converge here.</div>
+      </div>
+
+      <div class="arrow">&#8594;</div>
+
+      <!-- A8 -->
+      <div class="screen">
+        <div class="caption">A8 · Permission status hub (resumable)</div>
+        <div class="phone"><div class="scr" style="gap:8px">
+          <p class="h">You're connected</p>
+          <p class="t">Turn on features when you want them.</p>
+          <div class="row"><div class="r-main"><span>Notifications on Mac</span><span class="r-sub">shown only on your paired Mac, LAN-only</span></div><span class="chip no">Not yet</span></div>
+          <div class="row"><div class="r-main"><span>Messages (SMS)</span><span class="r-sub">set up when first used</span></div><span class="chip no">Not yet</span></div>
+          <div class="row"><div class="r-main"><span>Battery &amp; ping</span></div><span class="chip ok">Granted</span></div>
+          <div class="row"><div class="r-main"><span>Reliability (battery-opt)</span></div><span class="chip rev">Optional</span></div>
+          <div class="spacer"></div>
+          <div class="btn ghost">Done for now</div>
+        </div></div>
+        <div class="annot"><b>A hub, not a gate.</b> Grant-at-first-use; skippable; reflects revocations. Also the target for the Mac's "Fix on phone" deep link (§7.8).</div>
+      </div>
+
+      <div class="arrow">&#8594;</div>
+
+      <!-- Failures stacked -->
+      <div class="screen">
+        <div class="caption">Failure states (Android)</div>
+        <div class="phone"><div class="scr" style="gap:9px">
+          <div class="notice"><b>F1 · Code expired</b><br>Codes are short-lived on purpose. <span style="color:var(--muted)">[Scan again]</span></div>
+          <div class="notice"><b>FR · Codes didn't match</b><br>Wrong device — or, rarely, someone on your network. Retry somewhere you trust. <span style="color:var(--muted)">[Try again]</span></div>
+          <div class="banner"><b>F3 · This device's identity has changed</b><br>Usually a reinstall/reset of "MacBook Pro"; rarely, impersonation.
+            <div class="btnrow" style="margin-top:6px"><div class="btn primary">Forget &amp; pair again</div><div class="btn">Not now</div></div></div>
+        </div></div>
+        <div class="annot">Identity-changed is <b>never</b> a silent retry or raw TLS error (§5.3). Mismatch &amp; reject share one screen — recovery is identical.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== macOS ===================== -->
+  <section class="platform">
+    <h2>macOS — the displayer / responder (SwiftUI + AppKit)</h2>
+    <p class="pnote">The menu-bar app is invisible on launch, so first-run opens a real onboarding window. Local-Network prompt is <b>primed before</b> discovery (§7.2). The Mac shows the QR (SAS + address beneath as the no-camera fallback) and, on the SAS path, confirms <b>second</b>. Every Mac surface here renders on <b>Liquid Glass</b> (macOS&nbsp;26 material) — translucent, layered — with contrast preserved on the SAS code and controls. After onboarding the Mac lives in the menu bar (screen&nbsp;MB).</p>
+
+    <div class="flow">
+      <!-- M1 -->
+      <div class="screen wide">
+        <div class="caption">M1 · Onboarding welcome</div>
+        <div class="macwin"><div class="titlebar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="tt">Compote — Setup</span></div>
+          <div class="scr">
+            <div class="kicker">Compote</div>
+            <p class="h">Welcome — let's connect your Android phone</p>
+            <p class="t">About a minute. Everything stays on your local network.</p>
+            <div class="hero">plan: pair &#8594; grant on phone &#8594; done</div>
+            <div class="spacer"></div>
+            <div class="btnrow"><div class="btn primary" style="flex:0 0 130px">Get started</div><div class="spacer"></div></div>
+          </div></div>
+        <div class="annot">A real window fixes "nothing happened but a tiny icon" (§7.3/§3.5).</div>
+      </div>
+
+      <div class="arrow">&#8594;</div>
+
+      <!-- M2 -->
+      <div class="screen wide">
+        <div class="caption">M2 · Local-Network priming (BEFORE discovery)</div>
+        <div class="macwin"><div class="titlebar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="tt">Compote — Setup</span></div>
+          <div class="scr">
+            <p class="h">macOS will ask about your local network</p>
+            <div class="notice">&#128274; <b>"Compote" would like to find devices on your local network.</b><br>
+              <span style="color:var(--muted)">Don't Allow&nbsp;&nbsp;&nbsp;·&nbsp;&nbsp;&nbsp;<b style="color:var(--ink)">Allow</b></span> &nbsp;<i>(mock of the system prompt)</i></div>
+            <p class="t"><b>Please choose Allow</b> — it's how your phone and Mac see each other. Compote never sends anything to the internet.</p>
+            <div class="spacer"></div>
+            <div class="btnrow"><div class="btn primary" style="flex:0 0 150px">Continue</div><div class="spacer"></div></div>
+          </div></div>
+        <div class="annot"><b>Make-or-break.</b> A reflexive Deny leaves discovery silently empty. Priming spends the "no cloud" trust asset to earn the Allow.</div>
+      </div>
+
+      <div class="arrow">&#8594;</div>
+
+      <!-- M3 -->
+      <div class="screen wide">
+        <div class="caption">M3 · Show the code (QR primary + SAS/address fallback)</div>
+        <div class="macwin"><div class="titlebar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="tt">Compote — Setup</span></div>
+          <div class="scr">
+            <p class="h" style="text-align:center">Scan this with your phone</p>
+            <div class="qr"><i class="tl"></i><i class="tr"></i><i class="bl"></i></div>
+            <div class="status" style="justify-content:center"><span class="spin"></span> Waiting for your phone… · new code in 4:58</div>
+            <div class="notice"><b>No camera? Use this code instead:</b>
+              <div class="code sm" style="padding:4px 0"><span class="grp">822</span><span class="grp">646</span></div>
+              This Mac: <b>MacBook Pro</b> · <b>192.168.1.42 : PORT</b></div>
+            <div class="btnrow"><div class="btn">Show a new code</div><div class="btn ghost">Phone not connecting?</div></div>
+          </div></div>
+        <div class="annot"><b>QR display = the Mac user's consent</b> (§6-B) — QR path needs no Mac confirm. Countdown lives here on the <b>displayer</b> (§6-C). Address shown so the phone's add-by-IP rung is completable (§6-F).</div>
+      </div>
+    </div>
+
+    <div class="flow" style="margin-top:24px">
+      <!-- S1' waiting -->
+      <div class="screen wide">
+        <div class="caption">S1&#8242;-a · Responder confirm — WAITING for phone</div>
+        <div class="macwin"><div class="titlebar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="tt">Compote — Pairing</span></div>
+          <div class="scr">
+            <p class="t" style="text-align:center">Same code should be on your phone</p>
+            <div class="code"><span class="grp">822</span><span class="grp">646</span></div>
+            <p class="sr">VoiceOver reads: "8, 2, 2 … 6, 4, 6"</p>
+            <div class="status" style="justify-content:center"><span class="spin"></span> <b>Confirm on your phone first…</b></div>
+            <div class="spacer"></div>
+            <div class="btnrow"><div class="btn disabled">Codes match — Confirm</div><div class="btn disabled">Don't match — Reject</div></div>
+          </div></div>
+        <div class="annot a11y"><b>Buttons gated on purpose.</b> The Mac can't confirm before the phone (commit-then-reveal). Disabled+announced so a VoiceOver user isn't hunting for a dead button.</div>
+      </div>
+
+      <div class="arrow">&#8594;</div>
+
+      <!-- S1' active -->
+      <div class="screen wide">
+        <div class="caption">S1&#8242;-b · Phone confirmed &#8594; Mac's turn</div>
+        <div class="macwin"><div class="titlebar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="tt">Compote — Pairing</span></div>
+          <div class="scr">
+            <p class="t" style="text-align:center">Your phone confirmed. Do these codes match?</p>
+            <div class="code"><span class="grp">822</span><span class="grp">646</span></div>
+            <div class="spacer"></div>
+            <div class="btnrow"><div class="btn primary">Codes match — Confirm</div><div class="btn">Don't match — Reject</div></div>
+          </div></div>
+        <div class="annot a11y"><b>Buttons enable</b> the instant the phone commits; live announcement "Your phone confirmed — now confirm on your Mac" and <b>focus moves to Confirm</b>. This rescues the two-screen low-vision case (§7.9).</div>
+      </div>
+
+      <div class="arrow">&#8594;</div>
+
+      <!-- T' -->
+      <div class="screen wide">
+        <div class="caption">T&#8242; · Connection doctor (Mac side, §5.7)</div>
+        <div class="macwin"><div class="titlebar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="tt">Compote — Diagnostics</span></div>
+          <div class="scr" style="gap:8px">
+            <p class="h">Phone not connecting?</p>
+            <div class="rung"><div class="rk">Port bind &#10003; · mDNS registered &#10003;</div>Compote is advertising on this network.</div>
+            <div class="rung"><div class="rk">Same network</div>This Mac: <b>HomeNet (192.168.1.42)</b>. Phone must match.</div>
+            <div class="rung"><div class="rk">VPN interface up</div>utun active — may block LAN discovery.</div>
+            <div class="rung"><div class="rk">Add by IP</div>Your phone can add this Mac: <b>192.168.1.42 : PORT</b></div>
+            <div class="btnrow"><div class="btn">Export diagnostics</div><div class="btn ghost">Back</div></div>
+          </div></div>
+        <div class="annot">Mirror of Android's T from the Mac's vantage, driven by the connection-doctor checks.</div>
+      </div>
+    </div>
+
+    <div class="flow" style="margin-top:24px">
+      <!-- M6 -->
+      <div class="screen wide">
+        <div class="caption">M6 · Success + "here's what lives where"</div>
+        <div class="macwin"><div class="titlebar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="tt">Compote</span></div>
+          <div class="scr">
+            <div class="check">&#10003;</div>
+            <p class="h" style="text-align:center">Paired with Pixel 8</p>
+            <div class="split">
+              <div><div class="menubar"><b></b></div><b>Menu bar</b><br>connection · battery · send a file · clipboard</div>
+              <div><div class="miniwin"><i></i></div><b>Main window</b><br>Messages · Photos · Files · Contacts</div>
+            </div>
+            <div class="spacer"></div>
+            <div class="btnrow"><div class="btn primary" style="flex:0 0 110px">Finish</div><div class="spacer"></div></div>
+          </div></div>
+        <div class="annot">Teaches the menu-bar vs window split up front; seeds the one-time "drop files on this icon" hint.</div>
+      </div>
+
+      <div class="arrow">&#8594;</div>
+
+      <!-- M7 -->
+      <div class="screen wide">
+        <div class="caption">M7 · FileVault-off notice (non-blocking)</div>
+        <div class="macwin"><div class="titlebar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="tt">Compote</span></div>
+          <div class="scr">
+            <p class="h">Encrypt your data at rest</p>
+            <p class="t">Compote stores a copy of your messages, contacts and photo thumbnails on this Mac. For these to be encrypted at rest, turn on <b>FileVault</b>. You can do this any time.</p>
+            <div class="spacer"></div>
+            <div class="btnrow"><div class="btn primary">Open FileVault settings</div><div class="btn">Later</div></div>
+          </div></div>
+        <div class="annot">Informational only (§5.3) — <b>never blocks pairing</b>.</div>
+      </div>
+
+      <div class="arrow">&#8594;</div>
+
+      <!-- Mac recovery -->
+      <div class="screen wide">
+        <div class="caption">Recovery states (Mac)</div>
+        <div class="macwin"><div class="titlebar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="tt">Compote</span></div>
+          <div class="scr" style="gap:9px">
+            <div class="banner"><b>MR1 · Local Network access is off</b><br>Compote can't find devices. Turn it on in System Settings ▸ Privacy &amp; Security ▸ Local Network.
+              <div class="btnrow" style="margin-top:6px"><div class="btn primary">Open Settings</div></div></div>
+            <div class="banner"><b>MR2 · This device's identity has changed</b><br>Usually a reinstall/reset of "Pixel 8"; rarely, impersonation.
+              <div class="btnrow" style="margin-top:6px"><div class="btn primary">Forget &amp; pair again</div><div class="btn">Not now</div></div></div>
+            <div class="notice"><b>MR · Codes didn't match</b> — Try again with a fresh code.</div>
+          </div></div>
+        <div class="annot">MR1 detects <code>PolicyDenied</code> (which can report <code>.ready</code> while blocked) and re-checks on window focus. MR2 mirrors Android F3 — never a silent re-TOFU.</div>
+      </div>
+    </div>
+
+    <!-- MenuBarExtra steady state -->
+    <div class="flow" style="margin-top:24px">
+      <div class="screen wide">
+        <div class="caption">MB · MenuBarExtra — the Mac's steady state (indicator + menu)</div>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div class="mbbar">
+            <span aria-hidden="true">&#9680;&nbsp;&#9636;&nbsp;&#9211;</span>
+            <span class="app">&#9670; Compote <span class="ind" title="connected"></span></span>
+            <span aria-hidden="true">&#128267;&nbsp;Wed&nbsp;3:14</span>
+          </div>
+          <div class="menu">
+            <div class="menurow dim"><span>&#9679;&nbsp; Connected to Pixel 8</span></div>
+            <div class="menusep"></div>
+            <div class="menurow"><span>Open Compote</span></div>
+            <div class="menurow"><span>Send File&#8230;</span></div>
+            <div class="menurow"><span>Clipboard History</span></div>
+            <div class="menusep"></div>
+            <div class="menurow"><span>Settings&#8230;</span><span class="k">&#8984;,</span></div>
+            <div class="menurow"><span>About Compote</span><span class="k">v0.0.1</span></div>
+            <div class="menusep"></div>
+            <div class="menurow"><span>Quit Compote</span><span class="k">&#8984;Q</span></div>
+          </div>
+          <div class="indkey">
+            <span><b style="background:var(--ink)"></b>connected</span>
+            <span><b style="background:var(--muted)"></b>paired · offline</span>
+            <span><b style="background:var(--accentline)"></b>connecting</span>
+            <span><b style="background:var(--warn)"></b>degraded</span>
+          </div>
+        </div>
+        <div class="annot"><b>The Mac's home after onboarding.</b> The menu-bar icon carries a live <b>connection indicator</b> (states above, from the <code>ConnectionState</code> machine §5.5). The menu reaches <b>Settings</b>, <b>About Compote (with version)</b>, and <b>Quit</b>, plus quick actions. Left-click glance vs right-click menu, if split, is backed by <code>NSStatusItem</code>; the indicator + Settings/About/Quit are required either way. Rendered on <b>Liquid Glass</b>.</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="note-key">
+    <b>The one protocol-imposed constraint, drawn explicitly:</b> in the SAS path the <b>initiator (phone) confirms first</b> (S1 &#8594; S2), then the <b>responder (Mac) confirms second</b> (S1&#8242;-a waiting &#8594; S1&#8242;-b enabled). This is inherent to commit-then-reveal — the screens are choreographed around it (the Mac's buttons stay disabled and announced until the phone commits), never assumed simultaneous. The QR path bypasses all digit comparison entirely: scan &#8594; fingerprint match &#8594; paired.
+  </div>
+</main>
