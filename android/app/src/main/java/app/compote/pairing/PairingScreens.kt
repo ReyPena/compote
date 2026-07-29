@@ -16,15 +16,20 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -45,6 +50,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -54,6 +61,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.compote.ui.theme.CompoteSasCodeStyle
+import app.compote.ui.theme.CompoteTheme
 import java.net.Inet4Address
 
 /** A1 — Welcome / pairing entry (pair before permission asks, §7.3). */
@@ -209,13 +218,9 @@ fun SasConfirmScreen(vm: PairingViewModel) {
             textAlign = TextAlign.Center,
             modifier = Modifier.semantics { heading() },
         )
-        // The dominant element: the grouped 6-digit code.
-        Text(
-            code,
-            style = MaterialTheme.typography.displayLarge,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.semantics { contentDescription = digitByDigit },
-        )
+        // The dominant element: the grouped 6-digit code on its own opaque, high-contrast
+        // container (§1.2 — trust UI stays flat and maximally readable; no brand tint, no Seam).
+        SasCodeCard(code = code, digitByDigit = digitByDigit)
         Text("This same code should be on your Mac's screen.", textAlign = TextAlign.Center)
         // Equal-weight, text-labeled actions (never color alone).
         Row(
@@ -246,7 +251,12 @@ fun WaitingScreen(vm: PairingViewModel) {
     ) {
         Text("Waiting for your Mac", style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.semantics { heading() })
-        vm.sasCode?.let { Text(it, style = MaterialTheme.typography.headlineMedium) }
+        vm.sasCode?.let { code ->
+            // Same opaque SAS treatment as S1, and the digit-by-digit contentDescription TalkBack
+            // needs: "8, 2, 2, 6, 4, 6" — spoken as digits, never as one big number.
+            val digitByDigit = code.filter { it.isDigit() }.map { it.toString() }.joinToString(", ")
+            SasCodeCard(code = code, digitByDigit = digitByDigit)
+        }
         CircularProgressIndicator()
         Text("You confirmed on your phone. Now confirm on your Mac to finish.",
             textAlign = TextAlign.Center)
@@ -502,12 +512,62 @@ fun PairedScreen(vm: PairingViewModel) {
     ) {
         Text("Paired", style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.semantics { heading() })
+        // The Blend Seam (design §0/§5): the union moment, and ONLY here — the phone's Mulberry and
+        // the Mac's Apricot fuse through the Coral seam. Restrained: a short accent, not a wash.
+        BlendSeam()
         Text("Paired with ${vm.pairedWith ?: "your Mac"}. From now on they'll reconnect " +
             "automatically — you won't have to do this again.", textAlign = TextAlign.Center)
         Button(onClick = vm::onContinueFromPaired, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Continue")
         }
     }
+}
+
+/**
+ * The SAS 6-digit code on its own OPAQUE, high-contrast container (design §1.2): brand color never
+ * tints it, the Seam is forbidden here, and text is `onSurface` (~15:1). Light uses
+ * `surfaceContainerLowest`, dark a raised opaque `surfaceContainerHigh`. JetBrains Mono tabular so
+ * the digits read byte-identical to the Mac during a compare.
+ */
+@Composable
+private fun SasCodeCard(code: String, digitByDigit: String) {
+    val scheme = MaterialTheme.colorScheme
+    val container = if (isSystemInDarkTheme()) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest
+    Surface(
+        color = container,
+        contentColor = scheme.onSurface,
+        shape = RoundedCornerShape(20.dp), // xl — the SAS/QR container radius (§3.1)
+    ) {
+        Text(
+            code,
+            style = CompoteSasCodeStyle,
+            color = scheme.onSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 24.dp)
+                .semantics { contentDescription = digitByDigit },
+        )
+    }
+}
+
+/**
+ * The Blend Seam signature (design §0). Two fruit hues meet and merge through Coral: Mulberry
+ * (`primary`, "your phone") → Coral (`seamCoral`) → Apricot (`secondary`, "your Mac"). Reserved
+ * for the union moment — used ONLY on the A7 "Paired" screen, as a restrained accent, never a
+ * background wash.
+ */
+@Composable
+private fun BlendSeam(modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val seam = CompoteTheme.colors.seamCoral
+    Box(
+        modifier = modifier
+            .width(128.dp)
+            .height(6.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(Brush.horizontalGradient(listOf(scheme.primary, seam, scheme.secondary)))
+            .semantics { contentDescription = "Your phone and Mac, joined." },
+    )
 }
 
 // ---- A8 permission status hub ------------------------------------------------------------------
