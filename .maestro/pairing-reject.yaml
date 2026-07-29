@@ -1,0 +1,22 @@
+appId: app.compote
+---
+# FR (codes didn't match) via the debug "peer rejects" scenario against the loopback responder.
+- launchApp:
+    clearState: true
+# A1 Welcome → debug scenarios route (NOT the normal user path).
+- assertVisible: "Connect your Mac."
+- tapOn: "Developer: pairing scenarios"
+- assertVisible: "Developer: pairing scenarios"
+- tapOn: "Scenario: peer rejects (FR)"
+# D1 Discovering — the loopback peer appears as a tappable row.
+- assertVisible: "Looking for your Mac…"
+- tapOn: "MacBook Pro"
+# S1 SAS confirm — real derived code; the phone confirms FIRST.
+- assertVisible: "Does this match the code on your Mac?"
+- tapOn: "Codes match — Confirm"
+# FR — the peer rejected, so no pin was written on either side.
+- extendedWaitUntil:
+    visible: "The codes didn't match."
+    timeout: 30000
+- tapOn: "Try again"
+- assertVisible: "Connect your Mac."

@@ -1,0 +1,19 @@
+appId: app.compote
+---
+# QR happy path (the PRIMARY path, §5.3) via the debug "QR happy path" scenario. A valid
+# compote://pair?... payload is built from the loopback responder's identity and fed to the SAME
+# parse -> dial path a real scan uses; the presented leaf's fingerprint matches the QR `fp`, so the
+# transport pins DIRECTLY — assert "Paired" WITHOUT any S1 digit-compare step.
+- launchApp:
+    clearState: true
+# A1 Welcome -> debug scenarios route (the on-device stand-in for a Mac QR to scan).
+- assertVisible: "Connect your Mac."
+- tapOn: "Developer: pairing scenarios"
+- assertVisible: "Developer: pairing scenarios"
+- tapOn: "Scenario: QR happy path"
+# P Pairing in progress — NO "Does this match the code on your Mac?" digit compare appears.
+- assertNotVisible: "Does this match the code on your Mac?"
+# A7 Paired — reached only on a real fingerprint-matched, both-sided PINNED result.
+- extendedWaitUntil:
+    visible: "Paired"
+    timeout: 30000

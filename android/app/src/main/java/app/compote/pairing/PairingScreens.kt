@@ -1,0 +1,697 @@
+package app.compote.pairing
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.LinkAddress
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.net.Inet4Address
+
+/** A1 — Welcome / pairing entry (pair before permission asks, §7.3). */
+@Composable
+fun WelcomeScreen(vm: PairingViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            "Connect your Mac.",
+            style = MaterialTheme.typography.headlineMedium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            "Point your phone at the code on your Mac to pair. Everything stays on your " +
+                "local network — no account, no cloud.",
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.heightIn(min = 8.dp))
+        Button(onClick = vm::onScanQr, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Scan QR code")
+        }
+        TextButton(onClick = vm::onEnterCodeInstead, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Enter code instead")
+        }
+        Spacer(Modifier.heightIn(min = 24.dp))
+        TextButton(onClick = vm::onOpenSelfTest) { Text("Developer self-tests") }
+        TextButton(onClick = vm::onOpenScenarios) { Text("Developer: pairing scenarios") }
+    }
+}
+
+/**
+ * A2 — Camera permission priming (in-context, immediately BEFORE the OS camera dialog). Explains why
+ * the camera is needed, then a single Continue fires the system prompt via [rememberLauncherForActivityResult].
+ * Grant → A3 scanner. Deny → [PairingViewModel.onCameraDenied] routes gracefully to the SAS path
+ * (D1) — never a wall (§7.3). If the permission is already granted, Continue skips straight to A3.
+ */
+@Composable
+fun CameraPrimingScreen(vm: PairingViewModel) {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.onCameraGranted() else vm.onCameraDenied()
+    }
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Scan the code on your Mac", style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+        Text(
+            "To scan the code on your Mac, Compote needs your camera. It's used only to read the " +
+                "pairing code — nothing is recorded or uploaded.",
+            textAlign = TextAlign.Center,
+        )
+        Button(
+            onClick = {
+                val already = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (already) vm.onCameraGranted() else launcher.launch(Manifest.permission.CAMERA)
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Continue") }
+        TextButton(
+            onClick = vm::onEnterCodeInstead,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Enter code instead") }
+        TextButton(onClick = vm::onBackToWelcome) { Text("Back") }
+    }
+}
+
+/** P — QR pairing in progress. Straight to A7 on success — the QR path has NO digit compare (§5.3). */
+@Composable
+fun QrPairingScreen(vm: PairingViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Pairing…", style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() })
+        CircularProgressIndicator()
+        Text("Matching your Mac's identity from the code you scanned.", textAlign = TextAlign.Center)
+    }
+}
+
+/** D1 — Discovering your Mac (SAS path). The loopback peer appears as a tappable row. */
+@Composable
+fun DiscoveringScreen(vm: PairingViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Looking for your Mac…", style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() })
+        if (vm.cameraDeniedNotice) {
+            // Graceful camera-denied fallback (A2 → D1, §7.3): a notice, not a wall.
+            Text(
+                "No camera access — we'll pair with a code instead.",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+            )
+        }
+        if (vm.foundDevices.isEmpty()) {
+            CircularProgressIndicator()
+            Text("Make sure Compote is open on your Mac and it's showing a code.",
+                textAlign = TextAlign.Center)
+        }
+        vm.foundDevices.forEach { device ->
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { vm.onDeviceTapped() }
+                    .semantics { contentDescription = "${device.name}, ${device.subtitle}. Tap to pair." },
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(device.name, style = MaterialTheme.typography.titleMedium)
+                    Text("${device.subtitle} · Tap to pair", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        if (vm.showTroubleshooterEntry) {
+            TextButton(
+                onClick = vm::onOpenTroubleshooter,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("Can't see your Mac?") }
+        }
+        TextButton(onClick = vm::onBackToWelcome) { Text("Cancel") }
+    }
+}
+
+/** S1 — SAS confirm (phone = initiator, confirms FIRST). §7.9 a11y treatment. */
+@Composable
+fun SasConfirmScreen(vm: PairingViewModel) {
+    val code = vm.sasCode ?: ""
+    // Digit-by-digit for TalkBack: "8, 2, 2, 6, 4, 6" — spoken as digits, never as a big number.
+    val digitByDigit = code.filter { it.isDigit() }.map { it.toString() }.joinToString(", ")
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            "Does this match the code on your Mac?",
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
+        )
+        // The dominant element: the grouped 6-digit code.
+        Text(
+            code,
+            style = MaterialTheme.typography.displayLarge,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { contentDescription = digitByDigit },
+        )
+        Text("This same code should be on your Mac's screen.", textAlign = TextAlign.Center)
+        // Equal-weight, text-labeled actions (never color alone).
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedButton(
+                onClick = vm::onReject,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .semantics { contentDescription = "Reject, the codes don't match" },
+            ) { Text("Don't match — Reject") }
+            Button(
+                onClick = vm::onConfirm,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .semantics { contentDescription = "Confirm, the codes match" },
+            ) { Text("Codes match — Confirm") }
+        }
+    }
+}
+
+/** S2 — Waiting for your Mac (the hand-off half of the choreography). */
+@Composable
+fun WaitingScreen(vm: PairingViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Waiting for your Mac", style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() })
+        vm.sasCode?.let { Text(it, style = MaterialTheme.typography.headlineMedium) }
+        CircularProgressIndicator()
+        Text("You confirmed on your phone. Now confirm on your Mac to finish.",
+            textAlign = TextAlign.Center)
+        TextButton(onClick = vm::onBackToWelcome) { Text("Cancel") }
+    }
+}
+
+/** Generic failure state — unexpected protocol errors (COMMIT_FAILED / PROTOCOL_ERROR / etc.). */
+@Composable
+fun PairingFailedScreen(vm: PairingViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Pairing failed", style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.semantics { heading() })
+        Text("Something went wrong while pairing. Try again.", textAlign = TextAlign.Center)
+        Button(onClick = vm::onRetryFromFailed, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Try again")
+        }
+    }
+}
+
+/**
+ * FR — Mismatch / rejected. Reached when the user taps Reject on S1 or the peer rejects. No pin was
+ * written on either side. Copy per design §1 (F1/FR failure states).
+ */
+@Composable
+fun MismatchScreen(vm: PairingViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("The codes didn't match.", style = MaterialTheme.typography.headlineMedium,
+            textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+        Text(
+            "This can mean you're pairing with the wrong device — or, rarely, that someone else is " +
+                "on your network. If you're not sure, stop and try again in a place you trust.",
+            textAlign = TextAlign.Center,
+        )
+        Button(onClick = vm::onRetryFromFailed, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Try again")
+        }
+    }
+}
+
+/**
+ * F1 — Timeout / code expired. The visible countdown lives on the Mac (the displayer, §6-C); the
+ * phone's job here is just a clean retry. No pin was written.
+ */
+@Composable
+fun ExpiredScreen(vm: PairingViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("That code expired.", style = MaterialTheme.typography.headlineMedium,
+            textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+        Text(
+            "Codes are short-lived on purpose. Show a new code on your Mac, then try again.",
+            textAlign = TextAlign.Center,
+        )
+        Button(onClick = vm::onRetryFromFailed, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Try again")
+        }
+    }
+}
+
+/**
+ * F3 — This device's identity has changed. NEVER a silent re-TOFU and never a raw TLS error
+ * (design §5.3/§7.1). "Forget & pair again" is the ONLY action that mutates the trust store, and
+ * only by removing the stale pin before re-pairing.
+ */
+@Composable
+fun IdentityChangedScreen(vm: PairingViewModel) {
+    val name = vm.identityChangedName ?: "your Mac"
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("This device's identity has changed.", style = MaterialTheme.typography.headlineMedium,
+            textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+        Text("You paired with $name before.", textAlign = TextAlign.Center)
+        Text(
+            "This usually happens after the Mac app is reinstalled or the Mac was reset. Rarely, it " +
+                "can mean something is impersonating it. Compote won't reconnect automatically — you " +
+                "decide.",
+            textAlign = TextAlign.Center,
+        )
+        Button(
+            onClick = vm::onForgetAndPairAgain,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Forget and pair again") }
+        OutlinedButton(
+            onClick = vm::onBackToWelcome,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Not now") }
+    }
+}
+
+/** A phone-side network diagnosis for the troubleshooter — what the phone can detect about itself. */
+private data class NetDiagnosis(val subnet: String?, val vpnActive: Boolean)
+
+private fun diagnoseNetwork(context: Context): NetDiagnosis {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        ?: return NetDiagnosis(null, false)
+    val net = cm.activeNetwork ?: return NetDiagnosis(null, false)
+    val caps = cm.getNetworkCapabilities(net)
+    val vpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+    val props = cm.getLinkProperties(net)
+    val v4: LinkAddress? = props?.linkAddresses?.firstOrNull { it.address is Inet4Address }
+    val subnet = v4?.let {
+        val octets = it.address.hostAddress?.split(".") ?: return@let null
+        if (octets.size == 4) "${octets[0]}.${octets[1]}.${octets[2]}.x" else it.address.hostAddress
+    }
+    return NetDiagnosis(subnet, vpn)
+}
+
+/**
+ * T — Device-not-found troubleshooter. A progressive ladder of DETECTED conditions (§7.1 + the
+ * connection doctor §5.7): same-network (shows the phone's detected subnet), VPN detected (only when
+ * a VPN transport is up), AP/guest isolation (informational), and add-by-IP as the always-available
+ * last rung. QR short-circuits this entire ladder (a scanned endpoint needs no discovery).
+ */
+@Composable
+fun TroubleshooterScreen(vm: PairingViewModel) {
+    val context = LocalContext.current
+    val diag = remember { diagnoseNetwork(context) }
+    var ip by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("Can't see your Mac?", style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() })
+
+        // Rung 1 — same-network (auto, shows the detected subnet).
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Same Wi-Fi network", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    diag.subnet?.let {
+                        "You're on $it. Your Mac must be on the same Wi-Fi — not a different network " +
+                            "or Ethernet on another subnet."
+                    } ?: "Your phone and Mac must be on the same Wi-Fi network.",
+                )
+            }
+        }
+
+        // Rung 2 — VPN detected (auto, only when a VPN transport is up).
+        if (diag.vpnActive) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("A VPN is active", style = MaterialTheme.typography.titleMedium)
+                    Text("VPNs usually hide local devices. Turn it off on both devices and retry.")
+                    Button(onClick = vm::onTroubleshooterRetry, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Retry after disabling")
+                    }
+                }
+            }
+        }
+
+        // Rung 3 — AP / guest isolation (explain).
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Guest or public Wi-Fi", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Some networks — guest Wi-Fi, hotels, offices — stop devices from seeing each " +
+                        "other. Try a home network, or use the code from the same room.",
+                )
+            }
+        }
+
+        // Rung 4 — add by IP (last rung; always-available manual path §5.2/§5.5).
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Still stuck? Add by address", style = MaterialTheme.typography.titleMedium)
+                Text("Type your Mac's address (shown on the Mac's onboarding window).")
+                OutlinedTextField(
+                    value = ip,
+                    onValueChange = { ip = it },
+                    label = { Text("IP address[:port]") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = vm::onTroubleshooterRetry,
+                    enabled = ip.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text("Connect") }
+            }
+        }
+
+        Text("Tip: if you can scan the QR on your Mac, that skips all of this.",
+            style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = vm::onBackToWelcome) { Text("Back") }
+    }
+}
+
+/** DEBUG route: pick a loopback outcome to drive a specific failure/recovery path on-device. */
+@Composable
+fun DevScenariosScreen(vm: PairingViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Developer: pairing scenarios", style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() })
+        Text("Drives the in-process loopback responder into each failure/recovery path.",
+            style = MaterialTheme.typography.bodyMedium)
+        // QR path scenarios: a valid `compote://pair?...` is built from the responder's identity and
+        // fed to the SAME parse→dial path as a real scan (only the camera bitmap decode is bypassed).
+        Button(
+            onClick = { vm.startQrScenario(mismatch = false) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Scenario: QR happy path") }
+        Button(
+            onClick = { vm.startQrScenario(mismatch = true) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Scenario: QR fingerprint mismatch") }
+        Button(
+            onClick = { vm.startScenario(LoopbackOutcome.REJECT) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Scenario: peer rejects (FR)") }
+        Button(
+            onClick = { vm.startScenario(LoopbackOutcome.TIMEOUT) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Scenario: timeout (F1)") }
+        Button(
+            onClick = { vm.startScenario(LoopbackOutcome.IDENTITY_CHANGED) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Scenario: identity changed (F3)") }
+        Button(
+            onClick = { vm.startScenario(LoopbackOutcome.NO_PEER) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Scenario: no peer (T)") }
+        TextButton(onClick = vm::onBackToWelcome) { Text("Back") }
+    }
+}
+
+/** A7 — Paired! */
+@Composable
+fun PairedScreen(vm: PairingViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Paired", style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.semantics { heading() })
+        Text("Paired with ${vm.pairedWith ?: "your Mac"}. From now on they'll reconnect " +
+            "automatically — you won't have to do this again.", textAlign = TextAlign.Center)
+        Button(onClick = vm::onContinueFromPaired, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Continue")
+        }
+    }
+}
+
+// ---- A8 permission status hub ------------------------------------------------------------------
+
+/** Live system read: are notifications (POST_NOTIFICATIONS on 13+) currently enabled for this app? */
+private fun notificationsEnabled(context: Context): Boolean =
+    NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+/** Live system read: is the app exempt from battery optimization (the "reliability" opt-in)? */
+private fun ignoringBatteryOptimizations(context: Context): Boolean {
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+    return pm.isIgnoringBatteryOptimizations(context.packageName)
+}
+
+/** Opens this app's system notification settings (pre-13, or to recover a revoked grant). */
+private fun openAppNotificationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    runCatching { context.startActivity(intent) }.onFailure { openAppDetails(context) }
+}
+
+/** Opens the battery-optimization settings list so the user can exempt Compote (optional, §7.4). */
+private fun openBatteryOptimizationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+    try {
+        context.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        openAppDetails(context)
+    }
+}
+
+private fun openAppDetails(context: Context) {
+    runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+        )
+    }
+}
+
+private fun statusLabel(status: PermStatus): String = when (status) {
+    PermStatus.GRANTED -> "Granted"
+    PermStatus.NOT_YET -> "Not yet"
+    PermStatus.OPTIONAL -> "Optional"
+    PermStatus.REVOKED -> "Revoked"
+}
+
+/** A text-labeled status chip (never color alone, §7.9): the label itself carries the meaning. */
+@Composable
+private fun StatusChip(status: PermStatus) {
+    val scheme = MaterialTheme.colorScheme
+    val (bg, fg) = when (status) {
+        PermStatus.GRANTED -> scheme.primaryContainer to scheme.onPrimaryContainer
+        PermStatus.REVOKED -> scheme.errorContainer to scheme.onErrorContainer
+        PermStatus.NOT_YET, PermStatus.OPTIONAL -> scheme.surfaceVariant to scheme.onSurfaceVariant
+    }
+    Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(50)) {
+        Text(
+            statusLabel(status),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+    }
+}
+
+/** One feature row: title, subtitle, live status chip, and (when actionable) a "Turn on" affordance. */
+@Composable
+private fun FeatureRow(
+    title: String,
+    subtitle: String,
+    status: PermStatus,
+    onAction: (() -> Unit)? = null,
+) {
+    Card(Modifier.fillMaxWidth().semantics { contentDescription = "$title, ${statusLabel(status)}" }) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                StatusChip(status)
+            }
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+            if (onAction != null && status != PermStatus.GRANTED) {
+                OutlinedButton(
+                    onClick = onAction,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Turn on") }
+            }
+        }
+    }
+}
+
+/**
+ * A8 — Permission status hub (resumable grant-at-first-use, §7.3/§7.4). A HUB, not a gate: everything
+ * is skippable ("Done for now"), and each row's chip reflects the LIVE system grant state — re-read
+ * on every ON_RESUME via [LocalLifecycleOwner], so a revoke made in system settings surfaces as
+ * REVOKED (or NOT_YET) the moment the user returns. Discipline: only the notifications row front-loads
+ * a real runtime ask; SMS is status-only (grant-at-first-use later); battery/ping is already granted;
+ * reliability is an optional deep-link. No scary permission is requested here that pairing didn't need.
+ */
+@Composable
+fun PermissionHubScreen(vm: PairingViewModel) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Live, re-checkable system state. Seeded now and refreshed on every ON_RESUME below.
+    var notifEnabled by remember { mutableStateOf(notificationsEnabled(context)) }
+    var batteryExempt by remember { mutableStateOf(ignoringBatteryOptimizations(context)) }
+
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        vm.noteNotificationsGranted(granted)
+        notifEnabled = notificationsEnabled(context)
+    }
+
+    // Re-check-on-resume: returning from a system-settings revoke/grant flips the chips live.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notifEnabled = notificationsEnabled(context)
+                batteryExempt = ignoringBatteryOptimizations(context)
+                // Sticky-remember an observed grant so a later revoke reads back as REVOKED, not NOT_YET.
+                vm.noteNotificationsGranted(notifEnabled)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val notifStatus = notificationStatus(notifEnabled, vm.notificationsEverGranted)
+    val batteryStatus = batteryOptStatus(batteryExempt)
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("You're connected", style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.semantics { heading() })
+        Text("Turn on features when you want them.", style = MaterialTheme.typography.bodyLarge)
+
+        // Notifications on Mac — the ONLY row that front-loads a real runtime ask (POST_NOTIFICATIONS,
+        // 13+). Revoked / pre-13 recovery routes to the app's notification settings instead.
+        FeatureRow(
+            title = "Notifications on Mac",
+            subtitle = "Shown only on your paired Mac, LAN-only.",
+            status = notifStatus,
+            onAction = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    notifStatus == PermStatus.NOT_YET
+                ) {
+                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    openAppNotificationSettings(context)
+                }
+            },
+        )
+
+        // Messages (SMS) — status-only. NOT requested here; it's grant-at-first-use later (§7.3).
+        FeatureRow(
+            title = "Messages (SMS)",
+            subtitle = "Set up when first used.",
+            status = PermStatus.NOT_YET,
+            onAction = null,
+        )
+
+        // Battery & ping — no runtime permission; always granted.
+        FeatureRow(
+            title = "Battery & ping",
+            subtitle = "See your phone's battery on the Mac. No extra permission needed.",
+            status = PermStatus.GRANTED,
+            onAction = null,
+        )
+
+        // Reliability (battery optimization) — optional deep-link; never blocks.
+        FeatureRow(
+            title = "Reliability",
+            subtitle = "Exempt Compote from battery optimization so it stays connected in the background.",
+            status = batteryStatus,
+            onAction = { openBatteryOptimizationSettings(context) },
+        )
+
+        Button(
+            onClick = vm::onDonePermissionHub,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Done for now") }
+    }
+}
