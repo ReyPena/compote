@@ -280,8 +280,8 @@ public nonisolated struct CompotePairingRequest: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// REQUIRED, exactly 32 random bytes; the initiator's SAS transcript nonce
-  public var pairingNonce: Data = Data()
+  /// REQUIRED, exactly 32 bytes = SHA-256(nonce_i); the COMMITMENT to the initiator's nonce (raw nonce revealed later, in PairingConfirm)
+  public var nonceCommit: Data = Data()
 
   /// QR path only: the 16-byte one-time token decoded from the QR; empty for the SAS path
   public var pairingToken: Data = Data()
@@ -291,14 +291,14 @@ public nonisolated struct CompotePairingRequest: Sendable {
   public init() {}
 }
 
-/// Step 2: sent by the responder. ACCEPT means "proceeding, here is my nonce";
+/// Step 2: sent by the responder. ACCEPT means "proceeding, here is my revealed nonce";
 /// REJECT (with reason) declines outright and ends the attempt.
 public nonisolated struct CompotePairingResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// REQUIRED when outcome=ACCEPT, exactly 32 random bytes; omitted on REJECT
+  /// REQUIRED and exactly 32 bytes when outcome=ACCEPT (nonce_r, revealed); omitted on REJECT
   public var pairingNonce: Data = Data()
 
   public var outcome: CompotePairingOutcome = .unspecified
@@ -313,6 +313,8 @@ public nonisolated struct CompotePairingResponse: Sendable {
 
 /// Steps 3 & 4: sent by BOTH sides after the nonce round-trip. Carries that
 /// side's final decision (a human's SAS confirmation, or the QR auto-confirm).
+/// The INITIATOR's confirm (step 3) additionally reveals nonce_i so the responder
+/// can verify SHA-256(nonce_i) == nonce_commit before deriving the SAS or pinning.
 public nonisolated struct CompotePairingConfirm: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -322,6 +324,9 @@ public nonisolated struct CompotePairingConfirm: Sendable {
 
   /// set iff outcome=REJECT
   public var rejectReason: CompotePairingRejectReason = .unspecified
+
+  /// initiator's confirm only: exactly 32 bytes = nonce_i; empty in the responder's confirm
+  public var nonceReveal: Data = Data()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -583,7 +588,7 @@ nonisolated extension CompoteIdentity: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
 nonisolated extension CompotePairingRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PairingRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pairing_nonce\0\u{3}pairing_token\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}nonce_commit\0\u{3}pairing_token\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -591,7 +596,7 @@ nonisolated extension CompotePairingRequest: SwiftProtobuf.Message, SwiftProtobu
       // allocates stack space for every case branch when no optimizations are
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
-      case 1: try { try decoder.decodeSingularBytesField(value: &self.pairingNonce) }()
+      case 1: try { try decoder.decodeSingularBytesField(value: &self.nonceCommit) }()
       case 2: try { try decoder.decodeSingularBytesField(value: &self.pairingToken) }()
       default: break
       }
@@ -599,8 +604,8 @@ nonisolated extension CompotePairingRequest: SwiftProtobuf.Message, SwiftProtobu
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    if !self.pairingNonce.isEmpty {
-      try visitor.visitSingularBytesField(value: self.pairingNonce, fieldNumber: 1)
+    if !self.nonceCommit.isEmpty {
+      try visitor.visitSingularBytesField(value: self.nonceCommit, fieldNumber: 1)
     }
     if !self.pairingToken.isEmpty {
       try visitor.visitSingularBytesField(value: self.pairingToken, fieldNumber: 2)
@@ -609,7 +614,7 @@ nonisolated extension CompotePairingRequest: SwiftProtobuf.Message, SwiftProtobu
   }
 
   public static func ==(lhs: CompotePairingRequest, rhs: CompotePairingRequest) -> Bool {
-    if lhs.pairingNonce != rhs.pairingNonce {return false}
+    if lhs.nonceCommit != rhs.nonceCommit {return false}
     if lhs.pairingToken != rhs.pairingToken {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
@@ -658,7 +663,7 @@ nonisolated extension CompotePairingResponse: SwiftProtobuf.Message, SwiftProtob
 
 nonisolated extension CompotePairingConfirm: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PairingConfirm"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}outcome\0\u{3}reject_reason\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}outcome\0\u{3}reject_reason\0\u{3}nonce_reveal\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -668,6 +673,7 @@ nonisolated extension CompotePairingConfirm: SwiftProtobuf.Message, SwiftProtobu
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularEnumField(value: &self.outcome) }()
       case 2: try { try decoder.decodeSingularEnumField(value: &self.rejectReason) }()
+      case 3: try { try decoder.decodeSingularBytesField(value: &self.nonceReveal) }()
       default: break
       }
     }
@@ -680,12 +686,16 @@ nonisolated extension CompotePairingConfirm: SwiftProtobuf.Message, SwiftProtobu
     if self.rejectReason != .unspecified {
       try visitor.visitSingularEnumField(value: self.rejectReason, fieldNumber: 2)
     }
+    if !self.nonceReveal.isEmpty {
+      try visitor.visitSingularBytesField(value: self.nonceReveal, fieldNumber: 3)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: CompotePairingConfirm, rhs: CompotePairingConfirm) -> Bool {
     if lhs.outcome != rhs.outcome {return false}
     if lhs.rejectReason != rhs.rejectReason {return false}
+    if lhs.nonceReveal != rhs.nonceReveal {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

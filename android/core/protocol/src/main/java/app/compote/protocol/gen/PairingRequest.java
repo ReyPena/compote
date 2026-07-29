@@ -19,46 +19,46 @@ public  final class PairingRequest extends
     // @@protoc_insertion_point(message_implements:compote.v1.PairingRequest)
     PairingRequestOrBuilder {
   private PairingRequest() {
-    pairingNonce_ = com.google.protobuf.ByteString.EMPTY;
+    nonceCommit_ = com.google.protobuf.ByteString.EMPTY;
     pairingToken_ = com.google.protobuf.ByteString.EMPTY;
   }
-  public static final int PAIRING_NONCE_FIELD_NUMBER = 1;
-  private com.google.protobuf.ByteString pairingNonce_;
+  public static final int NONCE_COMMIT_FIELD_NUMBER = 1;
+  private com.google.protobuf.ByteString nonceCommit_;
   /**
    * <pre>
-   * REQUIRED, exactly 32 random bytes; the initiator's SAS transcript nonce
+   * REQUIRED, exactly 32 bytes = SHA-256(nonce_i); the COMMITMENT to the initiator's nonce (raw nonce revealed later, in PairingConfirm)
    * </pre>
    *
-   * <code>bytes pairing_nonce = 1;</code>
-   * @return The pairingNonce.
+   * <code>bytes nonce_commit = 1;</code>
+   * @return The nonceCommit.
    */
   @java.lang.Override
-  public com.google.protobuf.ByteString getPairingNonce() {
-    return pairingNonce_;
+  public com.google.protobuf.ByteString getNonceCommit() {
+    return nonceCommit_;
   }
   /**
    * <pre>
-   * REQUIRED, exactly 32 random bytes; the initiator's SAS transcript nonce
+   * REQUIRED, exactly 32 bytes = SHA-256(nonce_i); the COMMITMENT to the initiator's nonce (raw nonce revealed later, in PairingConfirm)
    * </pre>
    *
-   * <code>bytes pairing_nonce = 1;</code>
-   * @param value The pairingNonce to set.
+   * <code>bytes nonce_commit = 1;</code>
+   * @param value The nonceCommit to set.
    */
-  private void setPairingNonce(com.google.protobuf.ByteString value) {
+  private void setNonceCommit(com.google.protobuf.ByteString value) {
     java.lang.Class<?> valueClass = value.getClass();
   
-    pairingNonce_ = value;
+    nonceCommit_ = value;
   }
   /**
    * <pre>
-   * REQUIRED, exactly 32 random bytes; the initiator's SAS transcript nonce
+   * REQUIRED, exactly 32 bytes = SHA-256(nonce_i); the COMMITMENT to the initiator's nonce (raw nonce revealed later, in PairingConfirm)
    * </pre>
    *
-   * <code>bytes pairing_nonce = 1;</code>
+   * <code>bytes nonce_commit = 1;</code>
    */
-  private void clearPairingNonce() {
+  private void clearNonceCommit() {
 
-    pairingNonce_ = getDefaultInstance().getPairingNonce();
+    nonceCommit_ = getDefaultInstance().getNonceCommit();
   }
 
   public static final int PAIRING_TOKEN_FIELD_NUMBER = 2;
@@ -203,41 +203,41 @@ public  final class PairingRequest extends
 
     /**
      * <pre>
-     * REQUIRED, exactly 32 random bytes; the initiator's SAS transcript nonce
+     * REQUIRED, exactly 32 bytes = SHA-256(nonce_i); the COMMITMENT to the initiator's nonce (raw nonce revealed later, in PairingConfirm)
      * </pre>
      *
-     * <code>bytes pairing_nonce = 1;</code>
-     * @return The pairingNonce.
+     * <code>bytes nonce_commit = 1;</code>
+     * @return The nonceCommit.
      */
     @java.lang.Override
-    public com.google.protobuf.ByteString getPairingNonce() {
-      return instance.getPairingNonce();
+    public com.google.protobuf.ByteString getNonceCommit() {
+      return instance.getNonceCommit();
     }
     /**
      * <pre>
-     * REQUIRED, exactly 32 random bytes; the initiator's SAS transcript nonce
+     * REQUIRED, exactly 32 bytes = SHA-256(nonce_i); the COMMITMENT to the initiator's nonce (raw nonce revealed later, in PairingConfirm)
      * </pre>
      *
-     * <code>bytes pairing_nonce = 1;</code>
-     * @param value The pairingNonce to set.
+     * <code>bytes nonce_commit = 1;</code>
+     * @param value The nonceCommit to set.
      * @return This builder for chaining.
      */
-    public Builder setPairingNonce(com.google.protobuf.ByteString value) {
+    public Builder setNonceCommit(com.google.protobuf.ByteString value) {
       copyOnWrite();
-      instance.setPairingNonce(value);
+      instance.setNonceCommit(value);
       return this;
     }
     /**
      * <pre>
-     * REQUIRED, exactly 32 random bytes; the initiator's SAS transcript nonce
+     * REQUIRED, exactly 32 bytes = SHA-256(nonce_i); the COMMITMENT to the initiator's nonce (raw nonce revealed later, in PairingConfirm)
      * </pre>
      *
-     * <code>bytes pairing_nonce = 1;</code>
+     * <code>bytes nonce_commit = 1;</code>
      * @return This builder for chaining.
      */
-    public Builder clearPairingNonce() {
+    public Builder clearNonceCommit() {
       copyOnWrite();
-      instance.clearPairingNonce();
+      instance.clearNonceCommit();
       return this;
     }
 
@@ -297,7 +297,7 @@ public  final class PairingRequest extends
       }
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
-            "pairingNonce_",
+            "nonceCommit_",
             "pairingToken_",
           };
           java.lang.String info =

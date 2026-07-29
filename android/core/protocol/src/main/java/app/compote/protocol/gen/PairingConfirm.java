@@ -9,6 +9,8 @@ package app.compote.protocol.gen;
  * <pre>
  * Steps 3 &amp; 4: sent by BOTH sides after the nonce round-trip. Carries that
  * side's final decision (a human's SAS confirmation, or the QR auto-confirm).
+ * The INITIATOR's confirm (step 3) additionally reveals nonce_i so the responder
+ * can verify SHA-256(nonce_i) == nonce_commit before deriving the SAS or pinning.
  * </pre>
  *
  * Protobuf type {@code compote.v1.PairingConfirm}
@@ -20,6 +22,7 @@ public  final class PairingConfirm extends
     // @@protoc_insertion_point(message_implements:compote.v1.PairingConfirm)
     PairingConfirmOrBuilder {
   private PairingConfirm() {
+    nonceReveal_ = com.google.protobuf.ByteString.EMPTY;
   }
   public static final int OUTCOME_FIELD_NUMBER = 1;
   private int outcome_;
@@ -127,6 +130,45 @@ public  final class PairingConfirm extends
     rejectReason_ = 0;
   }
 
+  public static final int NONCE_REVEAL_FIELD_NUMBER = 3;
+  private com.google.protobuf.ByteString nonceReveal_;
+  /**
+   * <pre>
+   * initiator's confirm only: exactly 32 bytes = nonce_i; empty in the responder's confirm
+   * </pre>
+   *
+   * <code>bytes nonce_reveal = 3;</code>
+   * @return The nonceReveal.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString getNonceReveal() {
+    return nonceReveal_;
+  }
+  /**
+   * <pre>
+   * initiator's confirm only: exactly 32 bytes = nonce_i; empty in the responder's confirm
+   * </pre>
+   *
+   * <code>bytes nonce_reveal = 3;</code>
+   * @param value The nonceReveal to set.
+   */
+  private void setNonceReveal(com.google.protobuf.ByteString value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  
+    nonceReveal_ = value;
+  }
+  /**
+   * <pre>
+   * initiator's confirm only: exactly 32 bytes = nonce_i; empty in the responder's confirm
+   * </pre>
+   *
+   * <code>bytes nonce_reveal = 3;</code>
+   */
+  private void clearNonceReveal() {
+
+    nonceReveal_ = getDefaultInstance().getNonceReveal();
+  }
+
   public static app.compote.protocol.gen.PairingConfirm parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -214,6 +256,8 @@ public  final class PairingConfirm extends
    * <pre>
    * Steps 3 &amp; 4: sent by BOTH sides after the nonce round-trip. Carries that
    * side's final decision (a human's SAS confirmation, or the QR auto-confirm).
+   * The INITIATOR's confirm (step 3) additionally reveals nonce_i so the responder
+   * can verify SHA-256(nonce_i) == nonce_commit before deriving the SAS or pinning.
    * </pre>
    *
    * Protobuf type {@code compote.v1.PairingConfirm}
@@ -343,6 +387,46 @@ public  final class PairingConfirm extends
       return this;
     }
 
+    /**
+     * <pre>
+     * initiator's confirm only: exactly 32 bytes = nonce_i; empty in the responder's confirm
+     * </pre>
+     *
+     * <code>bytes nonce_reveal = 3;</code>
+     * @return The nonceReveal.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString getNonceReveal() {
+      return instance.getNonceReveal();
+    }
+    /**
+     * <pre>
+     * initiator's confirm only: exactly 32 bytes = nonce_i; empty in the responder's confirm
+     * </pre>
+     *
+     * <code>bytes nonce_reveal = 3;</code>
+     * @param value The nonceReveal to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNonceReveal(com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setNonceReveal(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * initiator's confirm only: exactly 32 bytes = nonce_i; empty in the responder's confirm
+     * </pre>
+     *
+     * <code>bytes nonce_reveal = 3;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearNonceReveal() {
+      copyOnWrite();
+      instance.clearNonceReveal();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:compote.v1.PairingConfirm)
   }
   @java.lang.Override
@@ -361,9 +445,11 @@ public  final class PairingConfirm extends
           java.lang.Object[] objects = new java.lang.Object[] {
             "outcome_",
             "rejectReason_",
+            "nonceReveal_",
           };
           java.lang.String info =
-              "\u0000\u0002\u0000\u0000\u0001\u0002\u0002\u0000\u0000\u0000\u0001\f\u0002\f";
+              "\u0000\u0003\u0000\u0000\u0001\u0003\u0003\u0000\u0000\u0000\u0001\f\u0002\f\u0003" +
+              "\n";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

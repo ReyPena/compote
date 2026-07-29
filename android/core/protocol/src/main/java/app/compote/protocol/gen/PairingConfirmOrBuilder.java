@@ -39,4 +39,14 @@ public interface PairingConfirmOrBuilder extends
    * @return The rejectReason.
    */
   app.compote.protocol.gen.PairingRejectReason getRejectReason();
+
+  /**
+   * <pre>
+   * initiator's confirm only: exactly 32 bytes = nonce_i; empty in the responder's confirm
+   * </pre>
+   *
+   * <code>bytes nonce_reveal = 3;</code>
+   * @return The nonceReveal.
+   */
+  com.google.protobuf.ByteString getNonceReveal();
 }

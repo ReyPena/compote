@@ -12,13 +12,13 @@ public interface PairingRequestOrBuilder extends
 
   /**
    * <pre>
-   * REQUIRED, exactly 32 random bytes; the initiator's SAS transcript nonce
+   * REQUIRED, exactly 32 bytes = SHA-256(nonce_i); the COMMITMENT to the initiator's nonce (raw nonce revealed later, in PairingConfirm)
    * </pre>
    *
-   * <code>bytes pairing_nonce = 1;</code>
-   * @return The pairingNonce.
+   * <code>bytes nonce_commit = 1;</code>
+   * @return The nonceCommit.
    */
-  com.google.protobuf.ByteString getPairingNonce();
+  com.google.protobuf.ByteString getNonceCommit();
 
   /**
    * <pre>

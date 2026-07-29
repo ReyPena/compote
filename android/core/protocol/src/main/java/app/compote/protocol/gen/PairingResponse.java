@@ -7,7 +7,7 @@ package app.compote.protocol.gen;
 
 /**
  * <pre>
- * Step 2: sent by the responder. ACCEPT means "proceeding, here is my nonce";
+ * Step 2: sent by the responder. ACCEPT means "proceeding, here is my revealed nonce";
  * REJECT (with reason) declines outright and ends the attempt.
  * </pre>
  *
@@ -26,7 +26,7 @@ public  final class PairingResponse extends
   private com.google.protobuf.ByteString pairingNonce_;
   /**
    * <pre>
-   * REQUIRED when outcome=ACCEPT, exactly 32 random bytes; omitted on REJECT
+   * REQUIRED and exactly 32 bytes when outcome=ACCEPT (nonce_r, revealed); omitted on REJECT
    * </pre>
    *
    * <code>bytes pairing_nonce = 1;</code>
@@ -38,7 +38,7 @@ public  final class PairingResponse extends
   }
   /**
    * <pre>
-   * REQUIRED when outcome=ACCEPT, exactly 32 random bytes; omitted on REJECT
+   * REQUIRED and exactly 32 bytes when outcome=ACCEPT (nonce_r, revealed); omitted on REJECT
    * </pre>
    *
    * <code>bytes pairing_nonce = 1;</code>
@@ -51,7 +51,7 @@ public  final class PairingResponse extends
   }
   /**
    * <pre>
-   * REQUIRED when outcome=ACCEPT, exactly 32 random bytes; omitted on REJECT
+   * REQUIRED and exactly 32 bytes when outcome=ACCEPT (nonce_r, revealed); omitted on REJECT
    * </pre>
    *
    * <code>bytes pairing_nonce = 1;</code>
@@ -252,7 +252,7 @@ public  final class PairingResponse extends
 
   /**
    * <pre>
-   * Step 2: sent by the responder. ACCEPT means "proceeding, here is my nonce";
+   * Step 2: sent by the responder. ACCEPT means "proceeding, here is my revealed nonce";
    * REJECT (with reason) declines outright and ends the attempt.
    * </pre>
    *
@@ -271,7 +271,7 @@ public  final class PairingResponse extends
 
     /**
      * <pre>
-     * REQUIRED when outcome=ACCEPT, exactly 32 random bytes; omitted on REJECT
+     * REQUIRED and exactly 32 bytes when outcome=ACCEPT (nonce_r, revealed); omitted on REJECT
      * </pre>
      *
      * <code>bytes pairing_nonce = 1;</code>
@@ -283,7 +283,7 @@ public  final class PairingResponse extends
     }
     /**
      * <pre>
-     * REQUIRED when outcome=ACCEPT, exactly 32 random bytes; omitted on REJECT
+     * REQUIRED and exactly 32 bytes when outcome=ACCEPT (nonce_r, revealed); omitted on REJECT
      * </pre>
      *
      * <code>bytes pairing_nonce = 1;</code>
@@ -297,7 +297,7 @@ public  final class PairingResponse extends
     }
     /**
      * <pre>
-     * REQUIRED when outcome=ACCEPT, exactly 32 random bytes; omitted on REJECT
+     * REQUIRED and exactly 32 bytes when outcome=ACCEPT (nonce_r, revealed); omitted on REJECT
      * </pre>
      *
      * <code>bytes pairing_nonce = 1;</code>

@@ -12,7 +12,7 @@ public interface PairingResponseOrBuilder extends
 
   /**
    * <pre>
-   * REQUIRED when outcome=ACCEPT, exactly 32 random bytes; omitted on REJECT
+   * REQUIRED and exactly 32 bytes when outcome=ACCEPT (nonce_r, revealed); omitted on REJECT
    * </pre>
    *
    * <code>bytes pairing_nonce = 1;</code>
