@@ -1,9 +1,14 @@
 package app.compote.pairing
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.LinkAddress
 import android.net.NetworkCapabilities
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -71,22 +76,58 @@ fun WelcomeScreen(vm: PairingViewModel) {
     }
 }
 
-/** QR path stub — the scanner arrives in Task 3. */
+/**
+ * A2 — Camera permission priming (in-context, immediately BEFORE the OS camera dialog). Explains why
+ * the camera is needed, then a single Continue fires the system prompt via [rememberLauncherForActivityResult].
+ * Grant → A3 scanner. Deny → [PairingViewModel.onCameraDenied] routes gracefully to the SAS path
+ * (D1) — never a wall (§7.3). If the permission is already granted, Continue skips straight to A3.
+ */
 @Composable
-fun QrStubScreen(vm: PairingViewModel) {
+fun CameraPrimingScreen(vm: PairingViewModel) {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.onCameraGranted() else vm.onCameraDenied()
+    }
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("QR scanning", style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.semantics { heading() })
-        Text("The camera scanner is coming in Task 3. Use \"Enter code instead\" to pair now.",
-            textAlign = TextAlign.Center)
-        Button(onClick = vm::onEnterCodeInstead, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Enter code instead")
-        }
+        Text("Scan the code on your Mac", style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+        Text(
+            "To scan the code on your Mac, Compote needs your camera. It's used only to read the " +
+                "pairing code — nothing is recorded or uploaded.",
+            textAlign = TextAlign.Center,
+        )
+        Button(
+            onClick = {
+                val already = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (already) vm.onCameraGranted() else launcher.launch(Manifest.permission.CAMERA)
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Continue") }
+        TextButton(
+            onClick = vm::onEnterCodeInstead,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Enter code instead") }
         TextButton(onClick = vm::onBackToWelcome) { Text("Back") }
+    }
+}
+
+/** P — QR pairing in progress. Straight to A7 on success — the QR path has NO digit compare (§5.3). */
+@Composable
+fun QrPairingScreen(vm: PairingViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Pairing…", style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() })
+        CircularProgressIndicator()
+        Text("Matching your Mac's identity from the code you scanned.", textAlign = TextAlign.Center)
     }
 }
 
@@ -100,6 +141,14 @@ fun DiscoveringScreen(vm: PairingViewModel) {
     ) {
         Text("Looking for your Mac…", style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.semantics { heading() })
+        if (vm.cameraDeniedNotice) {
+            // Graceful camera-denied fallback (A2 → D1, §7.3): a notice, not a wall.
+            Text(
+                "No camera access — we'll pair with a code instead.",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+            )
+        }
         if (vm.foundDevices.isEmpty()) {
             CircularProgressIndicator()
             Text("Make sure Compote is open on your Mac and it's showing a code.",
@@ -400,6 +449,16 @@ fun DevScenariosScreen(vm: PairingViewModel) {
             modifier = Modifier.semantics { heading() })
         Text("Drives the in-process loopback responder into each failure/recovery path.",
             style = MaterialTheme.typography.bodyMedium)
+        // QR path scenarios: a valid `compote://pair?...` is built from the responder's identity and
+        // fed to the SAME parse→dial path as a real scan (only the camera bitmap decode is bypassed).
+        Button(
+            onClick = { vm.startQrScenario(mismatch = false) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Scenario: QR happy path") }
+        Button(
+            onClick = { vm.startQrScenario(mismatch = true) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Scenario: QR fingerprint mismatch") }
         Button(
             onClick = { vm.startScenario(LoopbackOutcome.REJECT) },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),

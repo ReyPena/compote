@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.compote.pairing.CameraPrimingScreen
 import app.compote.pairing.DevScenariosScreen
 import app.compote.pairing.DiscoveringScreen
 import app.compote.pairing.ExpiredScreen
@@ -32,7 +33,8 @@ import app.compote.pairing.PairedScreen
 import app.compote.pairing.PairingFailedScreen
 import app.compote.pairing.PairingScreen
 import app.compote.pairing.PairingViewModel
-import app.compote.pairing.QrStubScreen
+import app.compote.pairing.QrPairingScreen
+import app.compote.pairing.QrScannerScreen
 import app.compote.pairing.SasConfirmScreen
 import app.compote.pairing.TroubleshooterScreen
 import app.compote.pairing.WaitingScreen
@@ -48,7 +50,9 @@ class MainActivity : ComponentActivity() {
                     val vm: PairingViewModel = viewModel()
                     when (vm.screen) {
                         PairingScreen.WELCOME -> WelcomeScreen(vm)
-                        PairingScreen.QR_STUB -> QrStubScreen(vm)
+                        PairingScreen.CAMERA_PRIMING -> CameraPrimingScreen(vm)
+                        PairingScreen.QR_SCANNER -> QrScannerScreen(vm)
+                        PairingScreen.QR_PAIRING -> QrPairingScreen(vm)
                         PairingScreen.DISCOVERING -> DiscoveringScreen(vm)
                         PairingScreen.SAS_CONFIRM -> SasConfirmScreen(vm)
                         PairingScreen.WAITING -> WaitingScreen(vm)

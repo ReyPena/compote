@@ -34,5 +34,15 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
 
+    // QR scanner (A3): CameraX preview/analysis + ML Kit barcode. Both Apache-2.0 (no GPL).
+    // ML Kit bundled model (com.google.mlkit) is used rather than the Play-services thin variant so
+    // the scanner works on emulator images without Google Play services; tradeoff is APK size.
+    val cameraX = "1.4.2"
+    implementation("androidx.camera:camera-core:$cameraX")
+    implementation("androidx.camera:camera-camera2:$cameraX")
+    implementation("androidx.camera:camera-lifecycle:$cameraX")
+    implementation("androidx.camera:camera-view:$cameraX")
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+
     testImplementation("junit:junit:4.13.2")
 }

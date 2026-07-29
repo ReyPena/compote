@@ -10,6 +10,7 @@ import app.compote.transport.InMemoryTrustStore
 import app.compote.transport.Pairing
 import app.compote.transport.PairingResult
 import app.compote.transport.PendingPairing
+import app.compote.transport.QrToken
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -17,7 +18,9 @@ import kotlin.concurrent.thread
 /** The screens of the pairing flow (plus the debug routes). */
 enum class PairingScreen {
     WELCOME,
-    QR_STUB,
+    CAMERA_PRIMING, // A2 — in-context camera rationale before the OS permission dialog
+    QR_SCANNER, // A3 — CameraX + ML Kit scanner
+    QR_PAIRING, // P  — QR pairing in progress (no digit compare)
     DISCOVERING,
     SAS_CONFIRM,
     WAITING,
@@ -89,6 +92,14 @@ class PairingViewModel : ViewModel() {
     var showTroubleshooterEntry by mutableStateOf(false)
         private set
 
+    /** D1: set when the camera grant was denied so A2 falls back here with an inline notice (§7.3). */
+    var cameraDeniedNotice by mutableStateOf(false)
+        private set
+
+    /** A3: a transient "that's not a Compote code" message for an unreadable / foreign QR (§A3). */
+    var qrError by mutableStateOf<String?>(null)
+        private set
+
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "pairing-io").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
 
@@ -116,7 +127,27 @@ class PairingViewModel : ViewModel() {
 
     // ---- Entry points (production / happy path) ------------------------------------------------
 
-    fun onScanQr() { screen = PairingScreen.QR_STUB }
+    /** A1 "Scan QR code" → A2 camera priming (the PRIMARY path, §5.3). */
+    fun onScanQr() {
+        qrError = null
+        cameraDeniedNotice = false
+        screen = PairingScreen.CAMERA_PRIMING
+    }
+
+    /** A2 → OS camera dialog granted → A3 scanner. */
+    fun onCameraGranted() {
+        qrError = null
+        screen = PairingScreen.QR_SCANNER
+    }
+
+    /**
+     * A2 → OS camera dialog denied. NEVER a wall (§7.3): fall through gracefully to the SAS path
+     * (D1) with an inline notice, so a camera refusal still pairs — with a code instead.
+     */
+    fun onCameraDenied() {
+        cameraDeniedNotice = true
+        onEnterCodeInstead()
+    }
 
     /** Production SAS path: pristine happy-path outcome + production timeouts. */
     fun onEnterCodeInstead() {
@@ -124,6 +155,83 @@ class PairingViewModel : ViewModel() {
         discoveryTimeoutMs = DISCOVERY_TIMEOUT_MS_DEFAULT
         scenarioStore = InMemoryTrustStore()
         beginDiscovery(LoopbackOutcome.PIN)
+    }
+
+    // ---- QR path (initiator; PRIMARY per §5.3) -------------------------------------------------
+
+    /**
+     * Production QR entry: a decoded `compote://pair?...` URI (from the A3 scanner, or the dev
+     * inject feeding the SAME string). Parses it — an unreadable / foreign code sets [qrError] and
+     * stays on A3, never a crash — then dials the encoded endpoint with the scanned `token` + `fp`
+     * on the io thread. The transport verifies the presented leaf's fingerprint against `fp` and
+     * pins DIRECTLY on success (A7) with NO digit compare; a mismatch fails closed → FR (no pin).
+     */
+    fun onQrDecoded(uri: String) {
+        val parsed = runCatching { QrToken.parse(uri) }.getOrNull()
+        if (parsed == null) {
+            qrError = "That doesn't look like a Compote code."
+            return
+        }
+        qrError = null
+        val store = scenarioStore
+        screen = PairingScreen.QR_PAIRING
+        armPairingWatchdog(generation)
+        val gen = generation
+        val macName = loopback?.macName ?: parsed.deviceId
+        io.execute {
+            try {
+                val result = QrInitiator.dial(parsed, store)
+                onMainIfCurrent(gen) { resolveResult(result, macName) }
+            } catch (t: Throwable) {
+                onMainIfCurrent(gen) {
+                    cancelPairingWatchdog()
+                    screen = PairingScreen.FAILED
+                }
+            }
+        }
+    }
+
+    /**
+     * DEBUG only ("pairing scenarios" route): drive the QR path end-to-end against the loopback
+     * responder without a Mac to scan. Builds a valid `compote://pair?...` from the responder's
+     * identity (its leaf → `fp`, a fresh token its `TokenPolicy` accepts, the loopback endpoint) and
+     * feeds it to [onQrDecoded] — the SAME parse→dial path a real scan uses. [mismatch] encodes a
+     * WRONG `fp` so the transport fails closed (`FINGERPRINT_MISMATCH`) and pins nothing.
+     */
+    fun startQrScenario(mismatch: Boolean) {
+        cancelPairingWatchdog()
+        cancelDiscoveryWatchdog()
+        val prior = loopback
+        loopback = null
+        pending = null
+        generation++
+        val gen = generation
+        if (prior != null) thread(name = "pairing-teardown", isDaemon = true) { runCatching { prior.close() } }
+
+        pairingTimeoutMs = Pairing.PAIRING_TIMEOUT_MS
+        scenarioStore = InMemoryTrustStore()
+        sasCode = null
+        pairedWith = null
+        foundDevices = emptyList()
+        showTroubleshooterEntry = false
+        cameraDeniedNotice = false
+        qrError = null
+        screen = PairingScreen.QR_PAIRING
+
+        val outcome = if (mismatch) LoopbackOutcome.QR_FINGERPRINT_MISMATCH else LoopbackOutcome.QR_PIN
+        val harness = LoopbackPairing(outcome = outcome, initiatorStore = scenarioStore)
+        loopback = harness
+        lastPeerDeviceId = harness.peerDeviceId
+        io.execute {
+            try {
+                harness.startResponder()
+                val uri = harness.qrUri()
+                // Hand the built URI to the production decode path — camera bitmap decode bypassed.
+                onMainIfCurrent(gen) { onQrDecoded(uri) }
+            } catch (t: Throwable) {
+                onMainIfCurrent(gen) { screen = PairingScreen.FAILED }
+            }
+        }
     }
 
     // ---- Debug scenario affordance -------------------------------------------------------------
@@ -288,7 +396,7 @@ class PairingViewModel : ViewModel() {
 
     // ---- Cancels / navigation ------------------------------------------------------------------
 
-    /** Cancel from D1 / S2 / QR stub / troubleshooter: tear down after any in-flight work drains. */
+    /** Cancel from D1 / S2 / QR scanner / troubleshooter: tear down after any in-flight work drains. */
     fun onBackToWelcome() {
         cancelPairingWatchdog()
         cancelDiscoveryWatchdog()
@@ -312,6 +420,8 @@ class PairingViewModel : ViewModel() {
         identityChangedName = null
         foundDevices = emptyList()
         showTroubleshooterEntry = false
+        cameraDeniedNotice = false
+        qrError = null
         screen = PairingScreen.WELCOME
     }
 

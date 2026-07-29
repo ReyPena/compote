@@ -9,7 +9,10 @@ import app.compote.transport.InMemoryTrustStore
 import app.compote.transport.PairingResult
 import app.compote.transport.PendingPairing
 import app.compote.transport.PinningTrustManager
+import app.compote.transport.QrToken
+import app.compote.transport.QrTokenPolicy
 import app.compote.transport.Tls
+import java.security.SecureRandom
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLServerSocket
@@ -29,8 +32,14 @@ import kotlin.concurrent.thread
  *                        cert is presented → the initiator's pinning TLS layer rejects → F3.
  * - [NO_PEER]          — handled entirely by the ViewModel (no responder is ever started) so
  *                        discovery stays empty → the troubleshooter (T).
+ * - [QR_PIN]           — QR happy path: the responder runs a [QrTokenPolicy] that accepts the
+ *                        injected one-time token, and the injected `fp` matches the presented leaf →
+ *                        the initiator auto-pins with NO digit compare → A7.
+ * - [QR_FINGERPRINT_MISMATCH] — QR mismatch: the injected `fp` is a DIFFERENT cert's fingerprint, so
+ *                        the initiator fails closed (`FINGERPRINT_MISMATCH`) before sending anything;
+ *                        no pin is written on either side → FR.
  */
-enum class LoopbackOutcome { PIN, REJECT, TIMEOUT, IDENTITY_CHANGED, NO_PEER }
+enum class LoopbackOutcome { PIN, REJECT, TIMEOUT, IDENTITY_CHANGED, NO_PEER, QR_PIN, QR_FINGERPRINT_MISMATCH }
 
 /** Result of dialing the loopback responder: either a human decision is needed, or it resolved. */
 sealed interface ConnectOutcome {
@@ -64,6 +73,24 @@ class LoopbackPairing(
     private val initiator = DeviceIdentity.generate(deviceId = "compote-phone")
     private val responder = DeviceIdentity.generate(deviceId = "loopback-mac")
     private val responderStore = InMemoryTrustStore()
+
+    private val qrPath = outcome == LoopbackOutcome.QR_PIN || outcome == LoopbackOutcome.QR_FINGERPRINT_MISMATCH
+
+    /** The injected one-time QR token; the responder's [QrTokenPolicy] accepts exactly this token. */
+    private val qrToken: ByteArray = ByteArray(QrToken.TOKEN_LEN).also { SecureRandom().nextBytes(it) }
+
+    /**
+     * The cert DER whose SHA-256 the QR `fp` encodes. On [LoopbackOutcome.QR_PIN] it is the
+     * responder's real leaf (fp matches the presented cert → pins). On
+     * [LoopbackOutcome.QR_FINGERPRINT_MISMATCH] it is a DIFFERENT throwaway leaf (fp will NOT match
+     * the presented cert → the initiator fails closed with `FINGERPRINT_MISMATCH`).
+     */
+    private val qrFpCertDer: ByteArray =
+        if (outcome == LoopbackOutcome.QR_FINGERPRINT_MISMATCH) {
+            DeviceIdentity.generate(deviceId = "impostor").certificate.encoded
+        } else {
+            responder.certificate.encoded
+        }
 
     /** The responder's device_id — the key the initiator pins/unpins under. */
     val peerDeviceId: String get() = responder.deviceId
@@ -128,7 +155,13 @@ class LoopbackPairing(
                     return@thread
                 }
                 accepted.enabledProtocols = arrayOf("TLSv1.3")
-                when (val est = Connection.establishOrPair(accepted, responder, identity(responder), responderStore)) {
+                // QR modes: the responder validates the scanned one-time token via its TokenPolicy.
+                val policy = if (qrPath) QrTokenPolicy(qrToken, Long.MAX_VALUE) else null
+                when (
+                    val est = Connection.establishOrPair(
+                        accepted, responder, identity(responder), responderStore, tokenPolicy = policy,
+                    )
+                ) {
                     is Established.NeedsPairing -> {
                         // Available only after the initiator revealed (i.e. the phone confirmed).
                         responderSas.complete(est.pending.sasCode ?: "")
@@ -148,6 +181,17 @@ class LoopbackPairing(
             }
         }
     }
+
+    /**
+     * Builds the `compote://pair?...` URI a real Mac would render, from the running responder's
+     * identity + the bound loopback endpoint + the injected one-time token. [startResponder] MUST
+     * have been called first (the port is only known after the bind). This is the payload the dev
+     * inject feeds — unchanged — to the SAME `QrToken.parse` → dial path a real camera scan uses;
+     * only the camera bitmap decode is bypassed. The `fp` is derived from [qrFpCertDer], so the
+     * mismatch mode encodes a fingerprint that will NOT match the presented leaf.
+     */
+    fun qrUri(): String =
+        QrToken.build(host = "127.0.0.1", port = port, deviceId = responder.deviceId, certDer = qrFpCertDer, token = qrToken)
 
     /**
      * Dials the responder and runs the initiator half of the handshake up to the human decision.
