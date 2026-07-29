@@ -20,6 +20,7 @@ enum class PairingResult {
     REJECTED_LOCALLY,
     REJECTED_BY_PEER,
     IDENTITY_CHANGED,
+    FINGERPRINT_MISMATCH,
     INVALID_TOKEN,
     COMMIT_FAILED,
     RATE_LIMITED,
@@ -73,7 +74,10 @@ object Pairing {
 
     /**
      * Initiator role (dialer / TLS client). Sends the commitment, reveals its nonce, and drives the
-     * human decision. `token` present → QR path (auto-ACCEPT, no SAS shown).
+     * human decision. `token` present → QR path (auto-ACCEPT, no SAS shown); the QR path additionally
+     * REQUIRES `expectedFingerprint` (the `fp` from the scanned QR, §5.2) — the presented leaf cert's
+     * fingerprint must match it, checked constant-time before any auto-pin. A token without a
+     * fingerprint, or a mismatch, fails closed (`FINGERPRINT_MISMATCH`, no pin).
      */
     fun initiator(
         input: InputStream,
@@ -83,11 +87,23 @@ object Pairing {
         peerDeviceId: String,
         trustStore: TrustStore,
         token: ByteArray? = null,
+        expectedFingerprint: String? = null,
         random: SecureRandom = SecureRandom(),
     ): PendingPairing {
         val localCertDer: ByteArray = localDevice.certificate.encoded
         val peerCert = certFromDer(peerLeafDer)
         val qrPath = token != null
+
+        // Fail closed: never silently re-TOFU a changed identity (mirrors the responder guard, and
+        // is defense-in-depth over the TLS-layer PinningTrustManager rejection).
+        if (trustStore.evaluate(peerDeviceId, peerCert) == Trust.CHANGED) {
+            return resolved(PairingResult.IDENTITY_CHANGED)
+        }
+        // QR path has no human SAS fallback, so bind the auto-pin to the scanned fingerprint here —
+        // don't rely on the caller having checked. Missing fp (misuse) or a mismatch → no pin.
+        if (qrPath && (expectedFingerprint == null || !QrToken.verifyPresentedCert(peerLeafDer, expectedFingerprint))) {
+            return resolved(PairingResult.FINGERPRINT_MISMATCH)
+        }
 
         // Step 1: commit.
         val nonceI = ByteArray(NONCE_LEN).also { random.nextBytes(it) }

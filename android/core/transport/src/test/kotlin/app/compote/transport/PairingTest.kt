@@ -107,7 +107,10 @@ class PairingTest {
             val rp = Pairing.responder(w.respIn, w.respOut, respDev, initDer, "init", respStore, tokenPolicy = policy)
             rFut.complete(rp.sasCode to rp.result!!)
         }
-        val ip = Pairing.initiator(w.initIn, w.initOut, initDev, respDer, "resp", initStore, token = token)
+        val ip = Pairing.initiator(
+            w.initIn, w.initOut, initDev, respDer, "resp", initStore,
+            token = token, expectedFingerprint = QrToken.fingerprint(respDer),
+        )
         val (rSas, rRes) = rFut.get(5, TimeUnit.SECONDS)
         assertNull(ip.sasCode)
         assertNull(rSas)
@@ -115,6 +118,48 @@ class PairingTest {
         assertEquals(PairingResult.PINNED, rRes)
         assertNotNull(initStore.pinned("resp"))
         assertNotNull(respStore.pinned("init"))
+    }
+
+    // ---- QR path: presented cert fingerprint != scanned fp (MITM) -> abort, NO pin ----
+    @Test
+    fun qrFingerprintMismatchAbortsWithoutPin() {
+        val w = Wire()
+        val initStore = InMemoryTrustStore()
+        val token = ByteArray(16) { 7 }
+        // Scanned QR was for a DIFFERENT cert than the peer actually presents (respDer).
+        val decoyFingerprint = QrToken.fingerprint(DeviceIdentity.generate("x").certificate.encoded)
+        val ip = Pairing.initiator(
+            w.initIn, w.initOut, initDev, respDer, "resp", initStore,
+            token = token, expectedFingerprint = decoyFingerprint,
+        )
+        // Aborts immediately, before any wire traffic, so no responder is needed.
+        assertEquals(PairingResult.FINGERPRINT_MISMATCH, ip.result)
+        assertNull(initStore.pinned("resp"))
+    }
+
+    // ---- QR path misuse: token but no expected fingerprint -> fail closed, NO pin ----
+    @Test
+    fun qrTokenWithoutFingerprintFailsClosed() {
+        val w = Wire()
+        val initStore = InMemoryTrustStore()
+        val ip = Pairing.initiator(
+            w.initIn, w.initOut, initDev, respDer, "resp", initStore,
+            token = ByteArray(16) { 7 }, expectedFingerprint = null,
+        )
+        assertEquals(PairingResult.FINGERPRINT_MISMATCH, ip.result)
+        assertNull(initStore.pinned("resp"))
+    }
+
+    // ---- initiator role: peer deviceId pinned but presents a DIFFERENT DER -> no silent re-TOFU ----
+    @Test
+    fun initiatorPinnedDifferentDerIsIdentityChanged() {
+        val w = Wire()
+        val impostor = DeviceIdentity.generate(deviceId = "resp")
+        val initStore = InMemoryTrustStore().apply { pin("resp", impostor.certificate) }
+        val ip = Pairing.initiator(w.initIn, w.initOut, initDev, respDer, "resp", initStore)
+        // Fails closed before sending anything; the pinned cert is untouched.
+        assertEquals(PairingResult.IDENTITY_CHANGED, ip.result)
+        assertArrayEquals(impostor.certificate.encoded, initStore.pinned("resp")!!.encoded)
     }
 
     // ---- QR->SAS downgrade block: QR displayed, token-less request rejected ----

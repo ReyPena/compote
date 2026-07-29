@@ -49,7 +49,9 @@ object Connection {
      *   `pending.confirm()` / `pending.reject()`. The dialer (TLS client) is the pairing initiator,
      *   the accepter is the responder. An identity-changed responder rejects with `IDENTITY_CHANGED`.
      *
-     * `token` (QR path, initiator side), `tokenPolicy` (QR displayed, responder side) and
+     * `token` + `expectedFingerprint` (QR path, initiator side — the scanned token and `fp`;
+     * the fingerprint is verified against the presented leaf before any auto-pin),
+     * `tokenPolicy` (QR displayed, responder side) and
      * `rateLimiter` are forwarded to [Pairing]. `PAIRING_TIMEOUT` is applied as the socket read
      * timeout for the duration of the attempt.
      */
@@ -59,6 +61,7 @@ object Connection {
         localIdentity: Identity,
         trustStore: TrustStore,
         token: ByteArray? = null,
+        expectedFingerprint: String? = null,
         tokenPolicy: TokenPolicy? = null,
         rateLimiter: RateLimiter? = null,
     ): Established {
@@ -75,7 +78,7 @@ object Connection {
         val pending = if (socket.useClientMode) {
             Pairing.initiator(
                 socket.inputStream, socket.outputStream, localDevice, peerLeafDer, peer.deviceId,
-                trustStore, token = token,
+                trustStore, token = token, expectedFingerprint = expectedFingerprint,
             )
         } else {
             Pairing.responder(
