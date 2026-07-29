@@ -5,6 +5,7 @@ import SwiftUI
 /// genuinely translucent (and so screenshots show real compositing).
 struct OnboardingView: View {
     @Environment(OnboardingModel.self) private var onboarding
+    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
         ZStack {
@@ -21,6 +22,20 @@ struct OnboardingView: View {
                 case .welcome:      WelcomeView()
                 case .localNetwork: LocalNetworkPrimingView()
                 case .showCode:     ShowCodeView()
+                case .pairing:
+                    PairingView(
+                        onFinish: { dismissWindow(id: "onboarding") },
+                        onRetry: { onboarding.retryPairing() },
+                        onForgetAndPairAgain: { onboarding.forgetAndPairAgain() },
+                        onDismiss: { onboarding.dismissPairing() },
+                        onOpenDoctor: { onboarding.openDoctor() }
+                    )
+                    .environment(onboarding.pairing)
+                case .doctor:
+                    ConnectionDoctorView(
+                        deviceName: onboarding.deviceName,
+                        host: onboarding.host, port: onboarding.port,
+                        onBack: { onboarding.advance(to: .showCode) })
                 }
             }
             .padding(40)

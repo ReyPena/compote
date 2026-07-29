@@ -45,6 +45,14 @@ struct ShowCodeView: View {
                 .compoteGlassButton()
             }
             .padding(.top, 2)
+
+            Button("Phone not connecting?") { onboarding.openDoctor() }
+                .buttonStyle(.link)
+                .font(.callout)
+
+            #if DEBUG
+            debugScenarioEntry
+            #endif
         }
         .padding(36)
         .frame(maxWidth: 560)
@@ -99,6 +107,26 @@ struct ShowCodeView: View {
                 .accessibilityLabel(Text(onboarding.sasAccessibilityLabel))
         }
     }
+
+    #if DEBUG
+    // Debug scenario entry (mirrors Android's): stands up the in-process loopback initiator and
+    // drives the responder screens through each real outcome — no phone needed.
+    private var debugScenarioEntry: some View {
+        VStack(spacing: 6) {
+            Text("DEBUG — simulate a phone (loopback):")
+                .font(.caption2).foregroundStyle(.tertiary)
+            HStack(spacing: 8) {
+                Button("SAS pair") { onboarding.startLoopbackPairing(.pin) }
+                Button("QR pair") { onboarding.startLoopbackPairing(.qr) }
+                Button("Reject") { onboarding.startLoopbackPairing(.reject) }
+                Button("Identity changed") { onboarding.startLoopbackPairing(.identityChanged) }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.top, 4)
+    }
+    #endif
 
     private var addressBlock: some View {
         VStack(spacing: 2) {

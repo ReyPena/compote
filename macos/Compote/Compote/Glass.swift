@@ -15,10 +15,19 @@ import SwiftUI
 /// cannot composite content through the real `glassEffect`); production launches
 /// always use the real Liquid Glass path.
 private struct ForceMaterialGlassKey: EnvironmentKey { static let defaultValue = false }
+/// True only inside the offscreen `ImageRenderer` snapshot path. `@FocusState`/`.focused` bindings
+/// degenerate without a hosting window (they render as a stray bar), so the snapshot skips the
+/// focus-move modifiers — pure keyboard/VoiceOver behavior with no visual content, so nothing is
+/// lost in a still. The live app never sets this, so the §7.9 focus move always runs in production.
+private struct SnapshotModeKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     var compoteForceMaterialGlass: Bool {
         get { self[ForceMaterialGlassKey.self] }
         set { self[ForceMaterialGlassKey.self] = newValue }
+    }
+    var compoteSnapshotMode: Bool {
+        get { self[SnapshotModeKey.self] }
+        set { self[SnapshotModeKey.self] = newValue }
     }
 }
 

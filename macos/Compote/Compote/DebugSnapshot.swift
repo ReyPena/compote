@@ -56,6 +56,22 @@ enum DebugSnapshot {
 
         verifyQR(m3)
 
+        // Task 3 responder pairing screens. The PairingCoordinator is constructed directly in each
+        // target phase (the live app reaches them via the loopback initiator); ImageRenderer then
+        // composites the material-glass path faithfully.
+        renderPairing(.waitingForPeer(peer: "Pixel 8"), 760, 720,
+                      to: out.appendingPathComponent("task3-s1a-waiting.png"))
+        renderPairing(.awaitingLocalConfirm(sas: "822 646", peer: "Pixel 8"), 760, 720,
+                      to: out.appendingPathComponent("task3-s1b-confirm.png"))
+        renderPairing(.success(peer: "Pixel 8", fileVaultOff: true), 760, 720,
+                      to: out.appendingPathComponent("task3-m6-success.png"))
+        renderPairing(.identityChanged(peer: "Pixel 8"), 760, 640,
+                      to: out.appendingPathComponent("task3-mr2-identity.png"))
+        render(PairingBackdrop { FileVaultNoticeCard().compoteGlass(cornerRadius: 28) }
+                    .frame(width: 620, height: 340)
+                    .environment(\.compoteForceMaterialGlass, true),
+               to: out.appendingPathComponent("task3-m7-filevault.png"))
+
         // (b) Faithful menu + indicator-legend renders.
         render(MenuPreviewView(state: .connected, peer: "Pixel 8"),
                to: out.appendingPathComponent("snap-menu.png"))
@@ -86,6 +102,15 @@ enum DebugSnapshot {
         }
     }
 
+    @MainActor private static func renderPairing(_ phase: PairingPhase, _ w: CGFloat, _ h: CGFloat, to url: URL) {
+        let coordinator = PairingCoordinator(phase: phase)
+        let view = PairingBackdrop { PairingView().environment(coordinator) }
+            .frame(width: w, height: h)
+            .environment(\.compoteForceMaterialGlass, true)
+            .environment(\.compoteSnapshotMode, true)
+        render(view, to: url)
+    }
+
     @MainActor private static func render(_ view: some View, to url: URL) {
         let renderer = ImageRenderer(content: view.environment(AppModel()).environment(OnboardingModel()))
         renderer.scale = 2
@@ -95,6 +120,22 @@ enum DebugSnapshot {
            let png = bmp.representation(using: .png, properties: [:]) {
             try? png.write(to: url)
             NSLog("COMPOTE_SNAPSHOT_WROTE=%@", url.path)
+        }
+    }
+}
+
+/// The onboarding gradient backdrop, so glass surfaces composite against a real colourful field in
+/// snapshots (mirrors `OnboardingView`).
+private struct PairingBackdrop<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.36, green: 0.20, blue: 0.62),
+                         Color(red: 0.11, green: 0.42, blue: 0.66),
+                         Color(red: 0.16, green: 0.55, blue: 0.44)],
+                startPoint: .topLeading, endPoint: .bottomTrailing)
+            content.padding(40)
         }
     }
 }

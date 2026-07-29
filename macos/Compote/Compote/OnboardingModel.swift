@@ -8,6 +8,8 @@ enum OnboardingStep: Equatable {
     case welcome            // M1
     case localNetwork       // M2
     case showCode           // M3
+    case pairing            // S1′ / M5 / M6 / M7 / MR2 / MR-mismatch (driven by PairingCoordinator)
+    case doctor             // T′ connection doctor
 }
 
 /// UI model of the macOS Local-Network authorization, primed on M2. The real
@@ -67,12 +69,65 @@ final class OnboardingModel {
     /// The current one-time token bytes (single-use, TTL-bounded).
     private(set) var token: Data = Data()
 
+    // MARK: Responder pairing (S1′ → M6)
+
+    /// Drives the S1′/M5/M6/M7/MR2/MR-mismatch screens from the real protocol outcome.
+    let pairing = PairingCoordinator()
+
+    #if DEBUG
+    /// In-process loopback initiator (the Swift analogue of Android's LoopbackPairing) — the debug
+    /// scaffolding that lets the responder screens run against a real handshake with no phone.
+    @ObservationIgnored
+    private(set) lazy var loopback = LoopbackController(
+        appDevice: identity ?? ((try? DeviceIdentity.generate()) ?? loopbackFallbackIdentity()))
+
+    private func loopbackFallbackIdentity() -> DeviceIdentity {
+        // Unreachable in practice (generate never fails on a supported OS); keeps `lazy` total.
+        try! DeviceIdentity.generate()
+    }
+    #endif
+
     init() {
         self.deviceName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         self.host = ProcessInfo.processInfo.hostName
         self.identity = try? DeviceIdentity.generate()
         regenerate()
     }
+
+    // MARK: Pairing navigation
+
+    #if DEBUG
+    /// Debug scenario entry (mirrors Android's): drive the loopback into PIN / REJECT /
+    /// IDENTITY_CHANGED / QR so every responder screen is reachable for verification.
+    func startLoopbackPairing(_ scenario: LoopbackPairingSession.Scenario) {
+        step = .pairing
+        pairing.start(loopback.session(scenario))
+    }
+    #endif
+
+    /// MR2 "Forget & pair again": clear the stale pin, then re-pair fresh (never a silent re-TOFU).
+    func forgetAndPairAgain() {
+        #if DEBUG
+        pairing.forgetAndPairAgain(unpin: { self.loopback.unpinPeer() },
+                                   repair: { self.startLoopbackPairing(.pin) })
+        #else
+        step = .showCode
+        #endif
+    }
+
+    /// Retry after MR-mismatch / failure: cancel and go back to M3 for a fresh code.
+    func retryPairing() {
+        pairing.cancel()
+        advance(to: .showCode)
+    }
+
+    /// "Not now" from MR2 — abandon the attempt and return to M3.
+    func dismissPairing() {
+        pairing.cancel()
+        step = .showCode
+    }
+
+    func openDoctor() { step = .doctor }
 
     // MARK: Navigation
 

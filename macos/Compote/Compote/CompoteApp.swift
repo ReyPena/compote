@@ -10,6 +10,7 @@ struct CompoteApp: App {
     init() {
         #if DEBUG
         DebugSnapshot.runIfRequested()
+        LoopbackSelfTest.runIfRequested()
         #endif
     }
 
