@@ -73,5 +73,38 @@ public interface EnvelopeOrBuilder extends
    */
   app.compote.protocol.gen.Battery getBattery();
 
+  /**
+   * <code>.compote.v1.PairingRequest pairing_request = 19;</code>
+   * @return Whether the pairingRequest field is set.
+   */
+  boolean hasPairingRequest();
+  /**
+   * <code>.compote.v1.PairingRequest pairing_request = 19;</code>
+   * @return The pairingRequest.
+   */
+  app.compote.protocol.gen.PairingRequest getPairingRequest();
+
+  /**
+   * <code>.compote.v1.PairingResponse pairing_response = 20;</code>
+   * @return Whether the pairingResponse field is set.
+   */
+  boolean hasPairingResponse();
+  /**
+   * <code>.compote.v1.PairingResponse pairing_response = 20;</code>
+   * @return The pairingResponse.
+   */
+  app.compote.protocol.gen.PairingResponse getPairingResponse();
+
+  /**
+   * <code>.compote.v1.PairingConfirm pairing_confirm = 21;</code>
+   * @return Whether the pairingConfirm field is set.
+   */
+  boolean hasPairingConfirm();
+  /**
+   * <code>.compote.v1.PairingConfirm pairing_confirm = 21;</code>
+   * @return The pairingConfirm.
+   */
+  app.compote.protocol.gen.PairingConfirm getPairingConfirm();
+
   public app.compote.protocol.gen.Envelope.BodyCase getBodyCase();
 }

@@ -28,6 +28,9 @@ public  final class Envelope extends
     IDENTITY(16),
     PING(17),
     BATTERY(18),
+    PAIRING_REQUEST(19),
+    PAIRING_RESPONSE(20),
+    PAIRING_CONFIRM(21),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -46,6 +49,9 @@ public  final class Envelope extends
         case 16: return IDENTITY;
         case 17: return PING;
         case 18: return BATTERY;
+        case 19: return PAIRING_REQUEST;
+        case 20: return PAIRING_RESPONSE;
+        case 21: return PAIRING_CONFIRM;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -324,6 +330,162 @@ public  final class Envelope extends
    */
   private void clearBattery() {
     if (bodyCase_ == 18) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int PAIRING_REQUEST_FIELD_NUMBER = 19;
+  /**
+   * <code>.compote.v1.PairingRequest pairing_request = 19;</code>
+   */
+  @java.lang.Override
+  public boolean hasPairingRequest() {
+    return bodyCase_ == 19;
+  }
+  /**
+   * <code>.compote.v1.PairingRequest pairing_request = 19;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.PairingRequest getPairingRequest() {
+    if (bodyCase_ == 19) {
+       return (app.compote.protocol.gen.PairingRequest) body_;
+    }
+    return app.compote.protocol.gen.PairingRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.PairingRequest pairing_request = 19;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setPairingRequest(app.compote.protocol.gen.PairingRequest value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 19;
+  }
+  /**
+   * <code>.compote.v1.PairingRequest pairing_request = 19;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergePairingRequest(app.compote.protocol.gen.PairingRequest value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 19 &&
+        body_ != app.compote.protocol.gen.PairingRequest.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.PairingRequest.newBuilder((app.compote.protocol.gen.PairingRequest) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 19;
+  }
+  /**
+   * <code>.compote.v1.PairingRequest pairing_request = 19;</code>
+   */
+  private void clearPairingRequest() {
+    if (bodyCase_ == 19) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int PAIRING_RESPONSE_FIELD_NUMBER = 20;
+  /**
+   * <code>.compote.v1.PairingResponse pairing_response = 20;</code>
+   */
+  @java.lang.Override
+  public boolean hasPairingResponse() {
+    return bodyCase_ == 20;
+  }
+  /**
+   * <code>.compote.v1.PairingResponse pairing_response = 20;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.PairingResponse getPairingResponse() {
+    if (bodyCase_ == 20) {
+       return (app.compote.protocol.gen.PairingResponse) body_;
+    }
+    return app.compote.protocol.gen.PairingResponse.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.PairingResponse pairing_response = 20;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setPairingResponse(app.compote.protocol.gen.PairingResponse value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 20;
+  }
+  /**
+   * <code>.compote.v1.PairingResponse pairing_response = 20;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergePairingResponse(app.compote.protocol.gen.PairingResponse value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 20 &&
+        body_ != app.compote.protocol.gen.PairingResponse.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.PairingResponse.newBuilder((app.compote.protocol.gen.PairingResponse) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 20;
+  }
+  /**
+   * <code>.compote.v1.PairingResponse pairing_response = 20;</code>
+   */
+  private void clearPairingResponse() {
+    if (bodyCase_ == 20) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int PAIRING_CONFIRM_FIELD_NUMBER = 21;
+  /**
+   * <code>.compote.v1.PairingConfirm pairing_confirm = 21;</code>
+   */
+  @java.lang.Override
+  public boolean hasPairingConfirm() {
+    return bodyCase_ == 21;
+  }
+  /**
+   * <code>.compote.v1.PairingConfirm pairing_confirm = 21;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.PairingConfirm getPairingConfirm() {
+    if (bodyCase_ == 21) {
+       return (app.compote.protocol.gen.PairingConfirm) body_;
+    }
+    return app.compote.protocol.gen.PairingConfirm.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.PairingConfirm pairing_confirm = 21;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setPairingConfirm(app.compote.protocol.gen.PairingConfirm value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 21;
+  }
+  /**
+   * <code>.compote.v1.PairingConfirm pairing_confirm = 21;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergePairingConfirm(app.compote.protocol.gen.PairingConfirm value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 21 &&
+        body_ != app.compote.protocol.gen.PairingConfirm.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.PairingConfirm.newBuilder((app.compote.protocol.gen.PairingConfirm) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 21;
+  }
+  /**
+   * <code>.compote.v1.PairingConfirm pairing_confirm = 21;</code>
+   */
+  private void clearPairingConfirm() {
+    if (bodyCase_ == 21) {
       bodyCase_ = 0;
       body_ = null;
     }
@@ -695,6 +857,150 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <code>.compote.v1.PairingRequest pairing_request = 19;</code>
+     */
+    @java.lang.Override
+    public boolean hasPairingRequest() {
+      return instance.hasPairingRequest();
+    }
+    /**
+     * <code>.compote.v1.PairingRequest pairing_request = 19;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.PairingRequest getPairingRequest() {
+      return instance.getPairingRequest();
+    }
+    /**
+     * <code>.compote.v1.PairingRequest pairing_request = 19;</code>
+     */
+    public Builder setPairingRequest(app.compote.protocol.gen.PairingRequest value) {
+      copyOnWrite();
+      instance.setPairingRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PairingRequest pairing_request = 19;</code>
+     */
+    public Builder setPairingRequest(
+        app.compote.protocol.gen.PairingRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPairingRequest(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PairingRequest pairing_request = 19;</code>
+     */
+    public Builder mergePairingRequest(app.compote.protocol.gen.PairingRequest value) {
+      copyOnWrite();
+      instance.mergePairingRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PairingRequest pairing_request = 19;</code>
+     */
+    public Builder clearPairingRequest() {
+      copyOnWrite();
+      instance.clearPairingRequest();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.PairingResponse pairing_response = 20;</code>
+     */
+    @java.lang.Override
+    public boolean hasPairingResponse() {
+      return instance.hasPairingResponse();
+    }
+    /**
+     * <code>.compote.v1.PairingResponse pairing_response = 20;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.PairingResponse getPairingResponse() {
+      return instance.getPairingResponse();
+    }
+    /**
+     * <code>.compote.v1.PairingResponse pairing_response = 20;</code>
+     */
+    public Builder setPairingResponse(app.compote.protocol.gen.PairingResponse value) {
+      copyOnWrite();
+      instance.setPairingResponse(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PairingResponse pairing_response = 20;</code>
+     */
+    public Builder setPairingResponse(
+        app.compote.protocol.gen.PairingResponse.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPairingResponse(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PairingResponse pairing_response = 20;</code>
+     */
+    public Builder mergePairingResponse(app.compote.protocol.gen.PairingResponse value) {
+      copyOnWrite();
+      instance.mergePairingResponse(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PairingResponse pairing_response = 20;</code>
+     */
+    public Builder clearPairingResponse() {
+      copyOnWrite();
+      instance.clearPairingResponse();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.PairingConfirm pairing_confirm = 21;</code>
+     */
+    @java.lang.Override
+    public boolean hasPairingConfirm() {
+      return instance.hasPairingConfirm();
+    }
+    /**
+     * <code>.compote.v1.PairingConfirm pairing_confirm = 21;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.PairingConfirm getPairingConfirm() {
+      return instance.getPairingConfirm();
+    }
+    /**
+     * <code>.compote.v1.PairingConfirm pairing_confirm = 21;</code>
+     */
+    public Builder setPairingConfirm(app.compote.protocol.gen.PairingConfirm value) {
+      copyOnWrite();
+      instance.setPairingConfirm(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PairingConfirm pairing_confirm = 21;</code>
+     */
+    public Builder setPairingConfirm(
+        app.compote.protocol.gen.PairingConfirm.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPairingConfirm(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PairingConfirm pairing_confirm = 21;</code>
+     */
+    public Builder mergePairingConfirm(app.compote.protocol.gen.PairingConfirm value) {
+      copyOnWrite();
+      instance.mergePairingConfirm(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PairingConfirm pairing_confirm = 21;</code>
+     */
+    public Builder clearPairingConfirm() {
+      copyOnWrite();
+      instance.clearPairingConfirm();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:compote.v1.Envelope)
   }
   @java.lang.Override
@@ -718,10 +1024,13 @@ public  final class Envelope extends
             app.compote.protocol.gen.Identity.class,
             app.compote.protocol.gen.Ping.class,
             app.compote.protocol.gen.Battery.class,
+            app.compote.protocol.gen.PairingRequest.class,
+            app.compote.protocol.gen.PairingResponse.class,
+            app.compote.protocol.gen.PairingConfirm.class,
           };
           java.lang.String info =
-              "\u0000\u0005\u0001\u0000\u0001\u0012\u0005\u0000\u0000\u0000\u0001\u000b\u0002\u0208" +
-              "\u0010<\u0000\u0011<\u0000\u0012<\u0000";
+              "\u0000\b\u0001\u0000\u0001\u0015\b\u0000\u0000\u0000\u0001\u000b\u0002\u0208\u0010" +
+              "<\u0000\u0011<\u0000\u0012<\u0000\u0013<\u0000\u0014<\u0000\u0015<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

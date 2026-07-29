@@ -1,28 +1,24 @@
 #!/usr/bin/env bash
 #
-# JVM <-> Swift cross-language mutual-TLS 1.3 interop harness.
+# JVM <-> Swift cross-language interop harness — the M1 acceptance gate.
 #
 # Proves the independently-built Kotlin (:core:transport) and Swift (CompoteTransport) stacks
-# genuinely interoperate: a JVM `Tls` mutual-TLS server and a Swift `TlsEndpoint`/`NetworkConnection`
-# client complete a TLS 1.3 handshake over 127.0.0.1, exchange `Identity` envelopes, and each
-# reaches a TRUSTED `Session` with byte-identical (pinned == on-wire) certificate DER.
+# genuinely interoperate over 127.0.0.1, from the raw mutual-TLS handshake all the way up the stack
+# through the full pairing + session sequence:
 #
-# Direction proven: JVM server  <->  Swift client.
+#   Phase A  raw mutual-TLS 1.3 + Identity exchange + pinned==on-wire DER parity (both directions).
+#   Phase B  discover -> SAS pair (live commit-then-reveal, cross-language SAS parity) -> reconnect
+#            (no re-pairing) -> capability exchange + ping/battery round-trip.
+#   Phase C  QR-token pairing: fingerprint match -> pin directly, no SAS shown.
 #
-# Coordination is entirely file-based in a temp workdir (see below); startup is coordinated by a
-# readiness signal (the JVM writes jvm-port.txt ONLY once it is listening and has pinned the peer
-# cert; the Swift side polls for it with a timeout).
+# Direction: JVM plays the mutual-TLS SERVER (Phase B/C: pairing responder / QR displayer); the real
+# Swift stack plays the CLIENT (Phase B/C: pairing initiator / QR scanner).
 #
-# Coordination files (all written via temp-file + atomic rename):
-#   swift-cert.der    Swift client's own cert DER          (written by Swift, pinned by JVM)
-#   jvm-cert.der      JVM server's own cert DER            (written by JVM, pinned by Swift)
-#   jvm-port.txt      JVM bound port + readiness signal    (written by JVM, last)
-#   jvm-saw-swift.der client cert DER the JVM saw on wire  (written by JVM)  -> == swift-cert.der
-#   swift-saw-jvm.der server cert DER Swift saw on wire    (written by Swift) -> == jvm-cert.der
-#   jvm-result.txt    JVM trust verdict / negotiated caps
-#   swift-result.txt  Swift trust verdict / negotiated caps
+# Coordination is entirely file-based in a per-phase temp workdir, written via temp-file + atomic
+# rename; readiness is signalled by the JVM writing its endpoint file LAST (once listening + pinned
+# / beacon-proven). See each gated test for the per-file contract.
 #
-# Exit 0 = PASS (both sides TRUSTED + DER parity in both directions), non-zero = FAIL.
+# Exit 0 = PASS (ALL phases green), non-zero = FAIL.
 
 set -u
 
@@ -30,84 +26,187 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ANDROID_DIR="$REPO_ROOT/android"
 SWIFT_DIR="$REPO_ROOT/macos/CompoteProtocol"
 
-WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/compote-interop.XXXXXX")"
-JVM_LOG="$WORKDIR/jvm.log"
-SWIFT_LOG="$WORKDIR/swift.log"
-
-echo "== Compote JVM<->Swift mutual-TLS interop harness =="
-echo "workdir: $WORKDIR"
-echo
-
+JVM_PIDS=()
 cleanup() {
-    [ -n "${JVM_PID:-}" ] && kill "$JVM_PID" 2>/dev/null
-    wait "${JVM_PID:-}" 2>/dev/null
+    for pid in "${JVM_PIDS[@]:-}"; do
+        [ -n "$pid" ] && kill "$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+    done
 }
 trap cleanup EXIT
 
-fail() {
+echo "== Compote JVM<->Swift interop harness (M1 acceptance gate) =="
+echo
+
+FAILED=0
+
+# fail_phase <phase> <message> <jvm-log> <swift-log>
+fail_phase() {
     echo
-    echo "RESULT: FAIL - $1"
-    echo "--- JVM log (tail) ---";   tail -40 "$JVM_LOG"   2>/dev/null
-    echo "--- Swift log (tail) ---"; tail -60 "$SWIFT_LOG" 2>/dev/null
-    exit 1
+    echo "RESULT: FAIL [$1] - $2"
+    echo "--- JVM log (tail) ---";   tail -40 "$3" 2>/dev/null
+    echo "--- Swift log (tail) ---"; tail -60 "$4" 2>/dev/null
+    FAILED=1
 }
 
-# --- Launch the JVM mutual-TLS server (gated interop test) in the background --------------------
-echo "[1/3] starting JVM :core:transport interop server ..."
-(
-    cd "$ANDROID_DIR" && \
-    COMPOTE_INTEROP_DIR="$WORKDIR" ./gradlew --console=plain --rerun-tasks \
-        :core:transport:test --tests "app.compote.transport.InteropServerTest"
-) >"$JVM_LOG" 2>&1 &
-JVM_PID=$!
+# run_scenario <workdir> <jvm-gradle-test> <swift-filter> <jvm-log> <swift-log>
+# Launches the JVM gated test in the background, runs the Swift gated test in the foreground, then
+# waits for the JVM side. Sets SCENARIO_JVM_RC and SCENARIO_SWIFT_RC.
+run_scenario() {
+    local workdir="$1" jvm_test="$2" swift_filter="$3" jvm_log="$4" swift_log="$5"
+    (
+        cd "$ANDROID_DIR" && \
+        COMPOTE_INTEROP_DIR="$workdir" ./gradlew --console=plain --rerun-tasks \
+            :core:transport:test --tests "$jvm_test"
+    ) >"$jvm_log" 2>&1 &
+    local jvm_pid=$!
+    JVM_PIDS+=("$jvm_pid")
 
-# --- Run the Swift mutual-TLS client (gated interop test) --------------------------------------
-echo "[2/3] running Swift CompoteTransport interop client ..."
-(
-    cd "$SWIFT_DIR" && \
-    COMPOTE_INTEROP_DIR="$WORKDIR" swift test \
-        --filter "InteropClientTests.testSwiftClientCompletesMutualTlsWithJvmServer"
-) >"$SWIFT_LOG" 2>&1
-SWIFT_RC=$?
+    (
+        cd "$SWIFT_DIR" && \
+        COMPOTE_INTEROP_DIR="$workdir" swift test --filter "$swift_filter"
+    ) >"$swift_log" 2>&1
+    SCENARIO_SWIFT_RC=$?
 
-# Let the JVM side finish writing its result files and exit.
-wait "$JVM_PID"
-JVM_RC=$?
+    wait "$jvm_pid"
+    SCENARIO_JVM_RC=$?
+}
 
-# --- Verify ------------------------------------------------------------------------------------
-echo "[3/3] verifying both sides reported TRUSTED and DER parity holds ..."
+# =================================================================================================
+# Phase A — raw mutual TLS 1.3 + Identity + DER parity (the original harness assertions, unchanged).
+# =================================================================================================
+A_DIR="$(mktemp -d "${TMPDIR:-/tmp}/compote-interop-tls.XXXXXX")"
+A_JVM_LOG="$A_DIR/jvm.log"; A_SWIFT_LOG="$A_DIR/swift.log"
+echo "[Phase A] raw mutual-TLS + Identity + DER parity ..."
+echo "  workdir: $A_DIR"
+run_scenario "$A_DIR" \
+    "app.compote.transport.InteropServerTest" \
+    "InteropClientTests.testSwiftClientCompletesMutualTlsWithJvmServer" \
+    "$A_JVM_LOG" "$A_SWIFT_LOG"
+
+phase_a() {
+    [ "$SCENARIO_SWIFT_RC" -eq 0 ] || { fail_phase A "Swift client test exited non-zero ($SCENARIO_SWIFT_RC)" "$A_JVM_LOG" "$A_SWIFT_LOG"; return; }
+    [ "$SCENARIO_JVM_RC"   -eq 0 ] || { fail_phase A "JVM server test exited non-zero ($SCENARIO_JVM_RC)" "$A_JVM_LOG" "$A_SWIFT_LOG"; return; }
+    local f
+    for f in jvm-result.txt swift-result.txt jvm-cert.der swift-cert.der jvm-saw-swift.der swift-saw-jvm.der; do
+        [ -s "$A_DIR/$f" ] || { fail_phase A "missing/empty coordination file: $f" "$A_JVM_LOG" "$A_SWIFT_LOG"; return; }
+    done
+    grep -q "^trust=TRUSTED"  "$A_DIR/jvm-result.txt"   || { fail_phase A "JVM did not report TRUSTED" "$A_JVM_LOG" "$A_SWIFT_LOG"; return; }
+    grep -q "^trust=trusted"  "$A_DIR/swift-result.txt" || { fail_phase A "Swift did not report trusted" "$A_JVM_LOG" "$A_SWIFT_LOG"; return; }
+    cmp -s "$A_DIR/jvm-cert.der" "$A_DIR/swift-saw-jvm.der" \
+        || { fail_phase A "DER parity broken: JVM cert != cert Swift saw" "$A_JVM_LOG" "$A_SWIFT_LOG"; return; }
+    cmp -s "$A_DIR/swift-cert.der" "$A_DIR/jvm-saw-swift.der" \
+        || { fail_phase A "DER parity broken: Swift cert != cert JVM saw" "$A_JVM_LOG" "$A_SWIFT_LOG"; return; }
+    echo "  A1 TLS 1.3 mutual handshake across runtimes ............... PASS"
+    echo "  A2 Identity envelopes exchanged (peer id + caps) ......... PASS"
+    echo "  A3 both sides evaluated the peer TRUSTED ................. PASS"
+    echo "  A4 pinned DER == on-wire DER (both directions) ........... PASS"
+}
+phase_a
 echo
 
-[ "$SWIFT_RC" -eq 0 ] || fail "Swift client test exited non-zero ($SWIFT_RC)"
-[ "$JVM_RC"   -eq 0 ] || fail "JVM server test exited non-zero ($JVM_RC)"
+# =================================================================================================
+# Phase B — discover -> SAS pair -> reconnect -> capability exchange + ping/battery.
+# =================================================================================================
+B_DIR="$(mktemp -d "${TMPDIR:-/tmp}/compote-interop-sas.XXXXXX")"
+B_JVM_LOG="$B_DIR/jvm.log"; B_SWIFT_LOG="$B_DIR/swift.log"
+echo "[Phase B] discover -> SAS pair -> reconnect -> cap+ping/battery ..."
+echo "  workdir: $B_DIR"
+run_scenario "$B_DIR" \
+    "app.compote.transport.InteropPairingServerTest" \
+    "InteropPairingClientTests" \
+    "$B_JVM_LOG" "$B_SWIFT_LOG"
 
-for f in jvm-result.txt swift-result.txt jvm-cert.der swift-cert.der jvm-saw-swift.der swift-saw-jvm.der; do
-    [ -s "$WORKDIR/$f" ] || fail "missing/empty coordination file: $f"
-done
+phase_b() {
+    [ "$SCENARIO_SWIFT_RC" -eq 0 ] || { fail_phase B "Swift pairing test exited non-zero ($SCENARIO_SWIFT_RC)" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    [ "$SCENARIO_JVM_RC"   -eq 0 ] || { fail_phase B "JVM pairing test exited non-zero ($SCENARIO_JVM_RC)" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    local f
+    for f in discovery.txt jvm-sas.txt swift-sas.txt jvm-result.txt swift-result.txt; do
+        [ -s "$B_DIR/$f" ] || { fail_phase B "missing/empty coordination file: $f" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    done
 
-echo "--- jvm-result.txt ---";   cat "$WORKDIR/jvm-result.txt"
-echo "--- swift-result.txt ---"; cat "$WORKDIR/swift-result.txt"
+    # discover
+    grep -q "^jvm-pair-server:127.0.0.1:" "$B_DIR/discovery.txt" \
+        || { fail_phase B "discovery endpoint malformed" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    echo "  B1 discover (UdpBeacon round-trip + endpoint handoff) .... PASS"
+
+    # SAS parity — THE interop proof.
+    local jvm_sas swift_sas
+    jvm_sas="$(tr -d '[:space:]' < "$B_DIR/jvm-sas.txt")"
+    swift_sas="$(tr -d '[:space:]' < "$B_DIR/swift-sas.txt")"
+    if [ "$jvm_sas" != "$swift_sas" ]; then
+        fail_phase B "SAS MISMATCH: jvm='$jvm_sas' swift='$swift_sas'" "$B_JVM_LOG" "$B_SWIFT_LOG"; return
+    fi
+    grep -q "^sas-pair=PINNED"  "$B_DIR/jvm-result.txt"   || { fail_phase B "JVM did not PIN via SAS" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    grep -q "^sas-pair=pinned"  "$B_DIR/swift-result.txt" || { fail_phase B "Swift did not PIN via SAS" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    echo "  B2 SAS pair — JVM-derived SAS == Swift-derived SAS ...... PASS  ('$jvm_sas' both sides)"
+    echo "     both sides confirmed and PINNED the peer"
+
+    # reconnect
+    grep -q "^reconnect-trust=TRUSTED" "$B_DIR/jvm-result.txt"   || { fail_phase B "JVM reconnect not TRUSTED" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    grep -q "^reconnect-trust=trusted" "$B_DIR/swift-result.txt" || { fail_phase B "Swift reconnect not trusted" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    echo "  B3 reconnect over pinned certs — Ready/TRUSTED, no pair .. PASS"
+
+    # capability exchange + ping/battery
+    grep -q "^negotiated=battery,ping" "$B_DIR/jvm-result.txt"   || { fail_phase B "JVM capability set wrong" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    grep -q "^negotiated=battery,ping" "$B_DIR/swift-result.txt" || { fail_phase B "Swift capability set wrong" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    grep -q "^ping-recv=compote-interop-ping" "$B_DIR/jvm-result.txt" || { fail_phase B "JVM did not receive the Ping" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    grep -q "^battery-recv=77/true"           "$B_DIR/swift-result.txt" || { fail_phase B "Swift did not receive the Battery" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    echo "  B4 capability exchange + ping/battery round-trip ........ PASS"
+    B_SAS="$jvm_sas"
+}
+phase_b
 echo
 
-grep -q "^trust=TRUSTED"  "$WORKDIR/jvm-result.txt"   || fail "JVM did not report TRUSTED"
-grep -q "^trust=trusted"  "$WORKDIR/swift-result.txt" || fail "Swift did not report trusted"
+# =================================================================================================
+# Phase C — QR-token pairing (fingerprint match -> pin, no SAS).
+# =================================================================================================
+C_DIR="$(mktemp -d "${TMPDIR:-/tmp}/compote-interop-qr.XXXXXX")"
+C_JVM_LOG="$C_DIR/jvm.log"; C_SWIFT_LOG="$C_DIR/swift.log"
+echo "[Phase C] QR-token pairing (fingerprint match -> pin, no SAS) ..."
+echo "  workdir: $C_DIR"
+run_scenario "$C_DIR" \
+    "app.compote.transport.InteropQrServerTest" \
+    "InteropQrClientTests" \
+    "$C_JVM_LOG" "$C_SWIFT_LOG"
 
-# Assertion 4, forward: the JVM server DER Swift pinned == what Swift saw on the wire == jvm-cert.der
-cmp -s "$WORKDIR/jvm-cert.der" "$WORKDIR/swift-saw-jvm.der" \
-    || fail "DER parity broken: JVM's own cert != cert Swift saw on the wire"
-# Assertion 4, reverse: the Swift client DER JVM pinned == what JVM saw on the wire == swift-cert.der
-cmp -s "$WORKDIR/swift-cert.der" "$WORKDIR/jvm-saw-swift.der" \
-    || fail "DER parity broken: Swift's own cert != cert JVM saw on the wire"
-
-JVM_CERT_SHA=$(shasum -a 256 "$WORKDIR/jvm-cert.der"   | awk '{print $1}')
-SWIFT_CERT_SHA=$(shasum -a 256 "$WORKDIR/swift-cert.der" | awk '{print $1}')
-
-echo "assertion 1 - TLS 1.3 mutual handshake completed across runtimes ...... PASS"
-echo "assertion 2 - Identity envelopes exchanged (peer id + caps negotiated) . PASS"
-echo "assertion 3 - both sides evaluated the peer TRUSTED .................... PASS"
-echo "assertion 4 - pinned DER == on-wire DER (both directions) .............. PASS"
-echo "              jvm   cert sha256: $JVM_CERT_SHA"
-echo "              swift cert sha256: $SWIFT_CERT_SHA"
+phase_c() {
+    [ "$SCENARIO_SWIFT_RC" -eq 0 ] || { fail_phase C "Swift QR test exited non-zero ($SCENARIO_SWIFT_RC)" "$C_JVM_LOG" "$C_SWIFT_LOG"; return; }
+    [ "$SCENARIO_JVM_RC"   -eq 0 ] || { fail_phase C "JVM QR test exited non-zero ($SCENARIO_JVM_RC)" "$C_JVM_LOG" "$C_SWIFT_LOG"; return; }
+    local f
+    for f in qr.txt jvm-result.txt swift-result.txt; do
+        [ -s "$C_DIR/$f" ] || { fail_phase C "missing/empty coordination file: $f" "$C_JVM_LOG" "$C_SWIFT_LOG"; return; }
+    done
+    grep -q "^compote://pair?" "$C_DIR/qr.txt" || { fail_phase C "QR URI malformed" "$C_JVM_LOG" "$C_SWIFT_LOG"; return; }
+    grep -q "^qr-pair=PINNED" "$C_DIR/jvm-result.txt"   || { fail_phase C "JVM did not PIN via QR" "$C_JVM_LOG" "$C_SWIFT_LOG"; return; }
+    grep -q "^qr-pair=pinned" "$C_DIR/swift-result.txt" || { fail_phase C "Swift did not PIN via QR" "$C_JVM_LOG" "$C_SWIFT_LOG"; return; }
+    grep -q "^sas-shown=none" "$C_DIR/jvm-result.txt"   || { fail_phase C "JVM showed a SAS on the QR path" "$C_JVM_LOG" "$C_SWIFT_LOG"; return; }
+    grep -q "^sas-shown=none" "$C_DIR/swift-result.txt" || { fail_phase C "Swift showed a SAS on the QR path" "$C_JVM_LOG" "$C_SWIFT_LOG"; return; }
+    # Both sides pinned the SAME peer cert -> fingerprints on both result files must match.
+    local jvm_fp swift_fp
+    jvm_fp="$(grep '^fingerprint=' "$C_DIR/jvm-result.txt" | head -1)"
+    swift_fp="$(grep '^fingerprint=' "$C_DIR/swift-result.txt" | head -1)"
+    [ -n "$jvm_fp" ] && [ "$jvm_fp" = "$swift_fp" ] \
+        || { fail_phase C "QR fingerprint mismatch: '$jvm_fp' vs '$swift_fp'" "$C_JVM_LOG" "$C_SWIFT_LOG"; return; }
+    echo "  C1 QR fingerprint match -> both pinned, no SAS shown ..... PASS"
+}
+phase_c
 echo
-echo "RESULT: PASS (JVM server <-> Swift client)"
-exit 0
+
+# =================================================================================================
+# Summary
+# =================================================================================================
+echo "== summary =="
+if [ "$FAILED" -eq 0 ]; then
+    echo "Phase A (raw mutual TLS + DER parity) .................. PASS"
+    echo "Phase B (discover / SAS pair / reconnect / session) ... PASS"
+    echo "         live SAS (byte-identical both stacks): ${B_SAS:-?}"
+    echo "Phase C (QR-token pairing) ............................ PASS"
+    echo
+    echo "RESULT: PASS — JVM <-> Swift complete the full M1 sequence over localhost"
+    exit 0
+else
+    echo
+    echo "RESULT: FAIL — see phase failures above"
+    exit 1
+fi

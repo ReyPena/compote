@@ -42,7 +42,273 @@ Any behavior an implementation relies on that is not stated here must be added h
 - `Identity` is exchanged immediately after the TLS handshake. `display_name` is only sent
   post-TLS; pre-TLS discovery advertises only an opaque `device_id`.
 
-## 5. Conformance
+## 5. Pairing (first-contact trust establishment)
+
+Pairing is the user-approved decision that turns an unknown peer certificate into a
+**pinned** one. It runs on a single mutual-TLS connection (§4) over a peer whose
+`device_id` is **not yet pinned**. Two verification paths exist — **QR** (primary, §5.3
+of the design spec) and **SAS** (fallback). There is **no third, code-less path** (§5.4).
+
+Concrete defaults (normative unless a later profile overrides them):
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PAIRING_TIMEOUT` | 120 s | From `PairingRequest` to the peer's `PairingConfirm`; exceeded → `TIMEOUT`, connection dropped. |
+| `UNPAIRED_IDLE_TIMEOUT` | 30 s | An unpaired connection that sends no pairing progress is closed. |
+| `PAIRING_RATE_LIMIT` | 5 attempts / 10 min | Per peer `device_id` **and** per source IP; beyond → `RATE_LIMITED`. |
+| `QR_TOKEN_TTL` | 120 s | One-time token validity from QR generation; also single-use. |
+| `PAIRING_NONCE_LEN` | 32 bytes | Exact length of a revealed nonce (`nonce_r`, `nonce_reveal`) when present; any other length → `PROTOCOL_INCOMPATIBLE`. |
+| `NONCE_COMMIT_LEN` | 32 bytes | Exact length of `nonce_commit` (a SHA-256 digest); any other length → `PROTOCOL_INCOMPATIBLE`. |
+| `PAIRING_TOKEN_LEN` | 16 bytes | Exact length of `pairing_token`. |
+
+### 5.1 Message flow (both paths, uniform) — commit-then-reveal
+
+The SAS nonce exchange is **ZRTP-style commit-then-reveal**: each side must fix its nonce
+contribution *before* it learns the peer's contribution, which is what makes the short SAS
+actually channel-binding (see §5.5 for the attack this closes). The initiator commits first
+(it sends a hash of its nonce), the responder then reveals its nonce, and only then does the
+initiator reveal its own.
+
+The **initiator** is the dialer / TLS client (§4). After the TLS handshake and the
+`Identity` exchange (§4), if the peer `device_id` is unpinned the connection enters the
+pairing state machine (§6). The message order below is **normative and fixed** — an
+implementation MUST send/expect exactly this sequence:
+
+1. **initiator → responder** `PairingRequest{ nonce_commit, [pairing_token] }`.
+   The initiator picks a fresh 32-byte `nonce_i`, keeps it secret, and sends
+   `nonce_commit = SHA-256(nonce_i)` (exactly 32 bytes). `pairing_token` is present **iff**
+   this is a QR attempt (the token decoded from the scanned QR; §5.2).
+2. **responder → initiator** `PairingResponse{ pairing_nonce, outcome, [reject_reason] }`.
+   - The responder may decline immediately with `outcome=REJECT` + a reason
+     (`RATE_LIMITED`, `IDENTITY_CHANGED`, `INVALID_TOKEN`, `PROTOCOL_INCOMPATIBLE`); the
+     attempt ends and no cert is pinned.
+   - Otherwise `outcome=ACCEPT` and `pairing_nonce` = `nonce_r`, a fresh 32-byte value the
+     responder now **reveals**. (The responder is safe to reveal because the initiator has
+     already committed and can no longer choose `nonce_i` to force a match.) The initiator can
+     now compute the SAS (it holds `nonce_i`, `nonce_r`, and both leaf certs); the responder
+     cannot yet (it lacks `nonce_i`).
+3. **initiator → responder** `PairingConfirm{ outcome, [reject_reason], nonce_reveal = nonce_i }`.
+   The initiator **reveals** `nonce_i` (exactly 32 bytes) and sets `outcome` to its **final**
+   decision (SAS path: the human's confirm/reject of the code the initiator now displays;
+   QR path: auto-`ACCEPT`). On receipt the responder MUST verify
+   `SHA-256(nonce_reveal) == nonce_commit` **before** deriving the SAS or pinning; mismatch →
+   `PairingResponse`-less hard stop: reply `PairingConfirm{REJECT, PROTOCOL_INCOMPATIBLE}` and
+   drop, **no pin**. Only after a successful verify does the responder derive the SAS and (SAS
+   path) display it to its user.
+4. **responder → initiator** `PairingConfirm{ outcome, [reject_reason] }` — the responder's
+   **final** decision (SAS path: its human's confirm/reject; QR path: auto-`ACCEPT`).
+   `nonce_reveal` is empty in the responder's confirm.
+
+Because the responder can only display the SAS after step 3, the **initiator's** user
+necessarily confirms first and the **responder's** user second; this ordering is inherent to
+commit-then-reveal and is normative. (This is a minor UX sequencing, not a security ordering:
+neither side pins until both `ACCEPT`.)
+
+**Pinning rule (critical, identical on both sides):** a side pins the peer's presented
+leaf cert under the peer's `device_id` **iff** its own decision is ACCEPT **and** it has
+received the peer's `PairingConfirm{ACCEPT}` (and, on the responder, only after the commit
+verified). Any REJECT (from either side), any commit-verify failure, any timeout, or a
+dropped connection → **no pin**. This makes pinning strictly two-sided.
+
+### 5.2 QR path (primary — stronger than SAS)
+
+The displaying device (per the design spec, the Mac) generates a 16-byte one-time token and
+renders a QR encoding this canonical URI:
+
+```
+compote://pair?v=1&ep=<host>:<port>&id=<device_id>&fp=<cert_fingerprint>&tk=<token_b64url>
+```
+
+- `v` — QR-format version, integer, currently `1`.
+- `ep` — endpoint `host:port` the scanner should dial. IPv6 hosts are bracketed (`[::1]:5220`).
+- `id` — the displaying device's `device_id` (percent-encoded).
+- `fp` — the displaying device's **cert fingerprint** = **lowercase hex of `SHA-256(leaf cert DER)`**,
+  exactly 64 hex chars. (Hex, not base64: case-insensitive, unambiguous, trivial to compare.)
+- `tk` — the 16-byte one-time token, **base64url without padding** (22 chars).
+
+All query values are percent-encoded per RFC 3986 where required.
+
+**Verify rule (scanner side):** the scanner dials `ep`, completes mutual TLS, then computes
+lowercase-hex `SHA-256` of the **presented TLS leaf cert DER** and compares it, constant-time,
+to `fp`. **Match → the scanner may pin the displaying device's cert directly (no digit
+comparison).** **Mismatch → hard abort: never pin, surface "identity mismatch".** The scanner
+then runs the normal §5.1 sequence as initiator, i.e. its `PairingRequest` carries
+`nonce_commit` **and** `pairing_token = decode(tk)`.
+
+**Verify rule (displayer side):** the displayer validates the presented `pairing_token`:
+it must exist, be unexpired (`QR_TOKEN_TTL`), and be unused. On success it marks the token
+**used** (single-use) and proceeds; possession of the token proves the peer physically saw
+the screen, so the displayer trusts the peer's identity without a digit comparison. On
+failure → `PairingResponse{REJECT, INVALID_TOKEN}`.
+
+**No QR→SAS downgrade (normative).** A MITM must not be able to strip `pairing_token` to
+force the weaker SAS path. Therefore: **a responder that displayed a QR for the current
+pairing session MUST reject a token-less (SAS-path) `PairingRequest` for that session** with
+`PairingResponse{REJECT, INVALID_TOKEN}`. The SAS path is valid **only** for sessions in
+which the responder displayed **no** QR (the explicit no-camera / manual-code mode). A
+pairing session is the responder's current pairing UI activation; while a QR with a live
+token is outstanding, only token-bearing requests are accepted.
+
+In the QR path both sides therefore reach a verified decision without human digit entry, and
+emit `PairingConfirm{ACCEPT}` automatically. The nonces are still committed/revealed and
+hashed (they add transcript freshness and keep the §5.1 sequence uniform), but the SAS code
+is not shown.
+
+Rationale: the QR carries the displayer→scanner authentication (fingerprint) and the
+scanner→displayer authentication (one-time token) in a single physically-witnessed artifact,
+which is why the design spec calls it *stronger* than a compared code.
+
+### 5.3 SAS short-code derivation (interop-critical — byte-exact)
+
+The SAS is a 6-digit decimal code both users compare. It is derived **only** from the two
+leaf certs and the two nonces actually seen on this connection, so a man-in-the-middle that
+presents different certs to each side produces **different** codes on the two screens — the
+human comparison then fails. This channel-binding is the entire security argument; implement
+the bytes exactly.
+
+**Inputs.** `cert_i`, `cert_r` = the initiator's and responder's TLS **leaf cert DER** bytes
+**as observed on THIS TLS connection, never re-encoded** — the exact stored/received bytes
+that `X509Certificate.getEncoded()` (JSSE) and `SecCertificateCopyData` (Security.framework)
+return for the peer/self leaf certificate. An implementation MUST NOT parse-and-re-serialize
+the certificate before hashing (re-encoding can change DER byte-for-byte and would break
+cross-language agreement). `nonce_i` = `PairingConfirm.nonce_reveal` (the initiator's revealed
+nonce, after the responder has verified `SHA-256(nonce_i) == PairingRequest.nonce_commit`);
+`nonce_r` = `PairingResponse.pairing_nonce` (the responder's revealed nonce). Both are exactly
+32 bytes — **an `ACCEPT` `PairingResponse` or a `PairingConfirm` reveal whose nonce field is
+not exactly 32 bytes MUST be rejected** (`PROTOCOL_INCOMPATIBLE`), before any hashing. Each
+nonce is bound to its owner's cert: `(cert_i, nonce_i)` and `(cert_r, nonce_r)`.
+
+**Canonical ordering.** Compare `cert_i` and `cert_r` as **unsigned byte strings,
+lexicographically** (compare byte-by-byte; if one is a prefix of the other, the shorter is
+smaller). Label the smaller-cert pair `(cert_lo, nonce_lo)` and the other `(cert_hi, nonce_hi)`.
+`nonce_lo` is the nonce belonging to the owner of `cert_lo` (they travel together), **not**
+the lexicographically smaller nonce. If the two cert DERs are byte-identical, abort (distinct
+devices always have distinct keys; equality means a collision/attack).
+
+**Hash input layout.** With `LP(b) = uint32_be(len(b)) || b` (a 4-byte big-endian unsigned
+length prefix), the SHA-256 pre-image is the exact concatenation:
+
+```
+"compote-sas-v1"                         (14 ASCII bytes, no NUL terminator)
+|| LP(cert_lo) || LP(nonce_lo)
+|| LP(cert_hi) || LP(nonce_hi)
+```
+
+`digest = SHA-256(pre-image)`. Length prefixes make the concatenation unambiguous (no
+`cert || nonce` boundary ambiguity); the `compote-sas-v1` label is domain separation and
+versions the derivation (a future change ships as `compote-sas-v2`).
+
+**Digit extraction.** Take `digest[0..3]` (the first 4 bytes), read them as a **32-bit
+big-endian unsigned** integer `x`, and compute `code = x mod 1_000_000`. Render `code`
+zero-padded to exactly **6 digits**, displayed grouped as `"NNN NNN"` (two groups of three,
+single ASCII space). (Modulo bias from 2³² mod 10⁶ is ≈0.02% — negligible for a single
+human-verified code inside the connection lifetime cap.)
+
+**Known-answer vector** (self-check; DER blobs are placeholders):
+
+```
+cert_i  = 01020304            (hex)          nonce_i = AA × 32 bytes
+cert_r  = 01020305            (hex)          nonce_r = BB × 32 bytes
+  -> cert_lo = 01020304 (nonce_lo = AA×32), cert_hi = 01020305 (nonce_hi = BB×32)
+pre-image (hex) =
+  636f6d706f74652d7361732d763100000004010203040000002 0 aa…aa(32)
+  000000040102030500000020 bb…bb(32)
+  (exactly: 636f6d706f74652d7361732d7631 00000004 01020304 00000020 <32×aa>
+            00000004 01020305 00000020 <32×bb>)
+digest  = d51376f67905f82fba9220c01142a690ec93141fe1020ae968c80fb33795284f
+x       = 0xD51376F6 = 3574822646
+code    = 3574822646 mod 1000000 = 822646
+SAS     = "822 646"
+```
+
+The SAS derivation is unchanged by commit-then-reveal (the commitment only authenticates the
+nonce *exchange*, not the SAS input), so this vector remains valid.
+
+**Commitment known-answer vector** (for the §5.1 step-1 / step-3 check):
+
+```
+nonce_i      = AA × 32 bytes
+nonce_commit = SHA-256(nonce_i)
+             = e0e77a507412b120f6ede61f62295b1a7b2ff19d3dcc8f7253e51663470c888e
+```
+
+### 5.4 Replay / downgrade / error semantics
+
+- **Replay:** each attempt uses fresh 32-byte nonces, so the SAS transcript is unique per
+  connection; a captured pairing exchange replayed later yields a different SAS (or fails).
+- **Nonce grinding (commit-then-reveal):** see §5.5.
+- **One-time token:** single-use and `QR_TOKEN_TTL`-bounded; a replayed, expired, or unknown
+  token → `PairingResponse{REJECT, INVALID_TOKEN}`.
+- **No code-less downgrade:** every `PairingRequest` MUST carry a 32-byte `nonce_commit`
+  (enabling SAS) and MAY additionally carry a token (QR). There is **no** message that
+  requests pairing without a verification path, so downgrade-to-code-less is *unrepresentable*
+  on the wire. A request with an absent/empty/wrong-length `nonce_commit` → `PROTOCOL_INCOMPATIBLE`.
+- **No QR→SAS downgrade:** see §5.2 (a QR-displaying responder rejects token-less requests).
+- **Reason triggers** (`PairingRejectReason`): `USER_REJECTED` — a human declined the SAS;
+  `IDENTITY_CHANGED` — see §6; `RATE_LIMITED` — `PAIRING_RATE_LIMIT` exceeded;
+  `PROTOCOL_INCOMPATIBLE` — `protocol_version` outside the supported window (§3) or a malformed
+  pairing field (e.g. bad nonce length); `TIMEOUT` — `PAIRING_TIMEOUT` elapsed;
+  `INVALID_TOKEN` — QR token unknown/expired/already used.
+
+### 5.5 Why commit-then-reveal (the grinding attack it closes)
+
+Without a commitment, a man-in-the-middle that terminates both TLS legs learns both leaf certs
+and both nonces and gets to **choose** the nonce it forwards on each leg. Because the SAS is a
+short (6-digit) hash over those attacker-controlled nonces, the MITM can **grind offline** —
+try ~10⁶ candidate forwarded-nonces (a fraction of a second of SHA-256, well inside
+`PAIRING_TIMEOUT`) until the code it forces onto the initiator's screen equals the code it
+forces onto the responder's screen. Both humans then see matching codes and confirm a
+man-in-the-middled channel. `PAIRING_RATE_LIMIT` does not help — the grinding is entirely local
+to the attacker. A short hash over attacker-chosen input is therefore **not** channel binding.
+
+Commit-then-reveal removes the attacker's freedom: the initiator publishes `SHA-256(nonce_i)`
+in step 1, fixing `nonce_i` before anyone reveals a raw nonce. The responder reveals `nonce_r`
+in step 2 already bound to that commitment; it cannot grind `nonce_r` because it does not yet
+know `nonce_i`. The initiator reveals `nonce_i` in step 3, and the responder verifies it
+against the commitment before deriving the SAS — so the initiator cannot substitute a ground
+`nonce_i` either. Neither side (nor a MITM in the middle) can choose a nonce *after* seeing the
+peer's, which is exactly the property a short SAS needs.
+
+## 6. Pairing state machine & trust rules
+
+The design spec's connection lifecycle is
+`discovered → pairing → paired-offline → connecting → connected → degraded → offline`.
+Pairing occupies the **`pairing`** state; the rules below govern what a connection may do
+before it is trusted.
+
+- **Unpaired connections are pairing-only.** After TLS + `Identity`, a connection whose peer
+  `device_id` is not pinned is in `pairing`. It MUST accept **only** `Identity` and the three
+  pairing bodies (`PairingRequest` / `PairingResponse` / `PairingConfirm`). Any other `body`
+  case (`ping`, `battery`, future features) received before pinning is a protocol violation →
+  drop the connection. (This is stricter than §2's forward-compat "ignore unknown body": the
+  ignore rule applies to *paired* connections; an *unpaired* connection is a bare pairing
+  channel.)
+- **Trust evaluation on `Identity`** (keyed by `device_id`, using the presented leaf cert):
+  - *unknown* `device_id` → enter the pairing flow (§5).
+  - *pinned and cert DER matches* → trusted; proceed toward `connecting`/`connected` (the
+    existing reconnect path — no pairing).
+  - *pinned but cert DER differs* → **identity-changed**: respond
+    `PairingResponse{REJECT, IDENTITY_CHANGED}` (or refuse the transition), drop, and surface
+    the design spec's "This device's identity has changed / Forget and pair again" flow
+    (§7.1). This is a **distinct rejected state — never a silent re-TOFU.**
+- **Half-open pairing recovery (normative).** The final `PairingConfirm{ACCEPT}` (§5.1 step 4,
+  or step 3 as seen by the responder) can be lost in transit, leaving **one side pinned and
+  the other not**. The unpinned side will re-initiate pairing on the next connection, so the
+  already-pinned side MUST handle it: **a `PairingRequest` arriving from a peer whose
+  `device_id` is already pinned AND whose presented leaf DER *matches* the pin MUST be treated
+  as a re-pair — accept it and re-run the §5.1 confirm flow — NOT as an unpaired-only-surface
+  violation.** Re-pinning the identical cert is idempotent, so this is safe. This applies
+  **only** when the DER matches the existing pin; a pinned `device_id` presenting a *different*
+  DER is `IDENTITY_CHANGED` (the hard reject above), never a re-pair.
+- **Pin only after confirm.** The cert is written to the trust store **only** when the §5.1
+  pinning rule is satisfied (SAS-confirm on both sides, or QR fingerprint-match + valid token
+  on the respective sides). Never on an unconfirmed `UNKNOWN`; never on `CHANGED`.
+- **Abuse bounds.** Pairing attempts are rate-limited (`PAIRING_RATE_LIMIT`); an unpaired
+  connection is closed at `UNPAIRED_IDLE_TIMEOUT` of no progress and at `PAIRING_TIMEOUT`
+  overall. Pre-TLS discovery advertises only the opaque `device_id` (design spec §5.3); the
+  human `display_name` is exchanged only post-TLS, inside `Identity`.
+
+## 7. Conformance
 - The `fixtures/valid/*.bin` are canonical framed Envelopes; a conforming decoder MUST
   decode each and re-encode to identical bytes, consuming the whole buffer with no trailing
   bytes.

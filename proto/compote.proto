@@ -15,6 +15,9 @@ message Envelope {
     Identity identity = 16;
     Ping ping = 17;
     Battery battery = 18;
+    PairingRequest pairing_request = 19;
+    PairingResponse pairing_response = 20;
+    PairingConfirm pairing_confirm = 21;
   }
 }
 
@@ -34,6 +37,59 @@ message Identity {
   repeated string outgoing_capabilities = 6;
   uint32 tcp_port = 7;                      // advertised listener port
   string app_version = 8;
+}
+
+// ---- Pairing (first-contact trust establishment) ----
+// Pairing runs on a single mutual-TLS connection over an as-yet-unpinned peer.
+// Exactly one verification path is possible per attempt; there is no code-less
+// mode (see PROTOCOL.md §5.4). The SAS nonce exchange is ZRTP-style
+// commit-then-reveal: the initiator commits to its nonce (a hash) BEFORE the
+// responder reveals its nonce, which closes the offline nonce-grinding MITM.
+// Flow (both paths, 4 messages — see PROTOCOL.md §5.1):
+//   1. initiator -> responder: PairingRequest  (nonce_commit = SHA-256(nonce_i) [+ QR token])
+//   2. responder -> initiator: PairingResponse (nonce_r revealed; ACCEPT=proceed / REJECT=decline)
+//   3. initiator -> responder: PairingConfirm  (reveals nonce_i + initiator's final ACCEPT/REJECT)
+//   4. responder -> initiator: PairingConfirm  (responder's final ACCEPT/REJECT, after verifying the commit)
+// A side pins the peer cert ONLY after its own ACCEPT and the peer's PairingConfirm{ACCEPT}.
+
+enum PairingOutcome {
+  PAIRING_OUTCOME_UNSPECIFIED = 0;
+  PAIRING_OUTCOME_ACCEPT = 1;
+  PAIRING_OUTCOME_REJECT = 2;
+}
+
+enum PairingRejectReason {
+  PAIRING_REJECT_REASON_UNSPECIFIED = 0;
+  PAIRING_REJECT_REASON_USER_REJECTED = 1;          // a human declined the SAS comparison
+  PAIRING_REJECT_REASON_IDENTITY_CHANGED = 2;       // peer device_id pinned but presented cert DER differs
+  PAIRING_REJECT_REASON_RATE_LIMITED = 3;           // too many pairing attempts (see §5 defaults)
+  PAIRING_REJECT_REASON_PROTOCOL_INCOMPATIBLE = 4;  // version out of window, or malformed pairing fields
+  PAIRING_REJECT_REASON_TIMEOUT = 5;                // pairing not completed within the timeout
+  PAIRING_REJECT_REASON_INVALID_TOKEN = 6;          // QR one-time token unknown/expired/already used
+}
+
+// Step 1: sent by the initiator (the dialer / TLS client).
+message PairingRequest {
+  bytes nonce_commit = 1;    // REQUIRED, exactly 32 bytes = SHA-256(nonce_i); the COMMITMENT to the initiator's nonce (raw nonce revealed later, in PairingConfirm)
+  bytes pairing_token = 2;   // QR path only: the 16-byte one-time token decoded from the QR; empty for the SAS path
+}
+
+// Step 2: sent by the responder. ACCEPT means "proceeding, here is my revealed nonce";
+// REJECT (with reason) declines outright and ends the attempt.
+message PairingResponse {
+  bytes pairing_nonce = 1;                  // REQUIRED and exactly 32 bytes when outcome=ACCEPT (nonce_r, revealed); omitted on REJECT
+  PairingOutcome outcome = 2;
+  PairingRejectReason reject_reason = 3;    // set iff outcome=REJECT
+}
+
+// Steps 3 & 4: sent by BOTH sides after the nonce round-trip. Carries that
+// side's final decision (a human's SAS confirmation, or the QR auto-confirm).
+// The INITIATOR's confirm (step 3) additionally reveals nonce_i so the responder
+// can verify SHA-256(nonce_i) == nonce_commit before deriving the SAS or pinning.
+message PairingConfirm {
+  PairingOutcome outcome = 1;
+  PairingRejectReason reject_reason = 2;    // set iff outcome=REJECT
+  bytes nonce_reveal = 3;                   // initiator's confirm only: exactly 32 bytes = nonce_i; empty in the responder's confirm
 }
 
 message Ping {

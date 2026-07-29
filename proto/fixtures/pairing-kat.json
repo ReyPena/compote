@@ -1,0 +1,81 @@
+{
+  "description": "Compote pairing known-answer vectors (PROTOCOL.md \u00a75). Shared, language-agnostic; the JVM (:core:transport) and Swift (CompoteTransport) implementations MUST both reproduce every vector byte-for-byte. All byte fields are lowercase hex unless noted.",
+  "sas": {
+    "algorithm": {
+      "label": "compote-sas-v1 (14 ASCII bytes, no NUL)",
+      "canonical_order": "compare cert_i vs cert_r as unsigned byte strings lexicographically (prefix sorts first); label the smaller-cert (cert,nonce) pair lo, the other hi. The nonce travels with its owner's cert.",
+      "length_prefix": "LP(b) = uint32_be(len(b)) || b",
+      "preimage": "label || LP(cert_lo) || LP(nonce_lo) || LP(cert_hi) || LP(nonce_hi)",
+      "digest": "SHA-256(preimage)",
+      "digit_extraction": "x = uint32_be(digest[0..3]); code = x mod 1000000; zero-pad to 6; group as 'NNN NNN'",
+      "abort": "cert_i == cert_r (byte-identical) MUST abort; nonces MUST be exactly 32 bytes"
+    },
+    "vectors": [
+      {
+        "name": "primary",
+        "cert_i": "01020304",
+        "nonce_i": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "cert_r": "01020305",
+        "nonce_r": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "preimage_sha256": "d51376f67905f82fba9220c01142a690ec93141fe1020ae968c80fb33795284f",
+        "code": "822 646"
+      },
+      {
+        "name": "reversed-order-same-code",
+        "cert_i": "01020305",
+        "nonce_i": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "cert_r": "01020304",
+        "nonce_r": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "preimage_sha256": "d51376f67905f82fba9220c01142a690ec93141fe1020ae968c80fb33795284f",
+        "code": "822 646"
+      },
+      {
+        "name": "prefix-ordering",
+        "cert_i": "0102",
+        "nonce_i": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "cert_r": "010203",
+        "nonce_r": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "preimage_sha256": "20e304a60915f7dd48a90b18135e9b61d773feafebf423abcceb402fa99bd60b",
+        "code": "748 774"
+      }
+    ]
+  },
+  "commit": {
+    "algorithm": "nonce_commit = SHA-256(nonce_i); nonce is exactly 32 bytes",
+    "vectors": [
+      {
+        "name": "aa-x32",
+        "nonce": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "commit": "e0e77a507412b120f6ede61f62295b1a7b2ff19d3dcc8f7253e51663470c888e"
+      },
+      {
+        "name": "zero-x32",
+        "nonce": "0000000000000000000000000000000000000000000000000000000000000000",
+        "commit": "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925"
+      },
+      {
+        "name": "ff-x32",
+        "nonce": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "commit": "af9613760f72635fbdb44a5a0a63c39f12af30f950a6ee5c971be188e89c4051"
+      }
+    ]
+  },
+  "qr": {
+    "fingerprint_algorithm": "lowercase-hex SHA-256(leaf cert DER), 64 chars",
+    "token_encoding": "16 bytes, base64url without padding (22 chars)",
+    "uri_template": "compote://pair?v=1&ep=<host>:<port>&id=<device_id>&fp=<fingerprint>&tk=<token_b64url> (query values percent-encoded per RFC 3986; IPv6 hosts bracketed)",
+    "vectors": [
+      {
+        "name": "sample",
+        "cert_der": "3082beef0102",
+        "fingerprint": "a2e7408dbd58a8d3e70e6c1dfae48cc3758d116c3bd0459ef6548e1551743282",
+        "token": "000102030405060708090a0b0c0d0e0f",
+        "token_b64url": "AAECAwQFBgcICQoLDA0ODw",
+        "endpoint_host": "192.168.1.5",
+        "endpoint_port": 5220,
+        "device_id": "dev-abc",
+        "uri": "compote://pair?v=1&ep=192.168.1.5%3A5220&id=dev-abc&fp=a2e7408dbd58a8d3e70e6c1dfae48cc3758d116c3bd0459ef6548e1551743282&tk=AAECAwQFBgcICQoLDA0ODw"
+      }
+    ]
+  }
+}
