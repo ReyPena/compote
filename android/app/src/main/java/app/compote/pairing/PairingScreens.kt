@@ -172,6 +172,23 @@ fun WaitingScreen(vm: PairingViewModel) {
     }
 }
 
+/** Generic failure state. Task 2 refines this into F1 (expired) / FR (mismatch) / F3 (identity). */
+@Composable
+fun PairingFailedScreen(vm: PairingViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Pairing failed", style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.semantics { heading() })
+        Text("Something went wrong while pairing. Try again.", textAlign = TextAlign.Center)
+        Button(onClick = vm::onRetryFromFailed, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Try again")
+        }
+    }
+}
+
 /** A7 — Paired! */
 @Composable
 fun PairedScreen(vm: PairingViewModel) {

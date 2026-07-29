@@ -40,4 +40,30 @@ class LoopbackPairingTest {
             harness.close()
         }
     }
+
+    /**
+     * Fix 1: cancelling mid-pairing (close before confirm) must terminate the responder thread and
+     * close its accepted socket — no orphaned thread/socket accumulation across repeated
+     * D1 -> tap -> cancel -> retry cycles.
+     */
+    @Test
+    fun closeAfterCancelLeavesNoLingeringResponderThreads() {
+        fun liveResponderThreads() =
+            Thread.getAllStackTraces().keys.count { it.name == "loopback-responder" && it.isAlive }
+
+        val baseline = liveResponderThreads()
+        repeat(5) {
+            val harness = LoopbackPairing()
+            harness.startResponder()
+            harness.connectInitiator() // reach S1 (SAS available) but DO NOT confirm
+            harness.close()            // simulate Cancel: close() must join the responder thread
+        }
+        // close() joins with a 2s bound; give any tail a brief grace, then assert no accumulation.
+        val deadline = System.currentTimeMillis() + 3_000
+        while (liveResponderThreads() > baseline && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50)
+        }
+        assertEquals("responder threads must not accumulate across cancel/retry",
+            baseline, liveResponderThreads())
+    }
 }

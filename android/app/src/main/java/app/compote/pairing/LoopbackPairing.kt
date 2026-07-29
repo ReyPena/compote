@@ -11,6 +11,7 @@ import app.compote.transport.PendingPairing
 import app.compote.transport.PinningTrustManager
 import app.compote.transport.Tls
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
@@ -36,8 +37,11 @@ class LoopbackPairing(val macName: String = "MacBook Pro") {
     private val responderStore = InMemoryTrustStore()
 
     private var serverSocket: SSLServerSocket? = null
-    private var initiatorSocket: SSLSocket? = null
+    @Volatile private var initiatorSocket: SSLSocket? = null
+    @Volatile private var acceptedSocket: SSLSocket? = null
+    @Volatile private var responderThread: Thread? = null
     private var port: Int = 0
+    private val closed = AtomicBoolean(false)
 
     /** The responder's (Mac's) independently-derived SAS; completes once the initiator has revealed. */
     val responderSas: CompletableFuture<String> = CompletableFuture()
@@ -71,9 +75,10 @@ class LoopbackPairing(val macName: String = "MacBook Pro") {
         }
         serverSocket = ss
         port = ss.localPort
-        thread(name = "loopback-responder", isDaemon = true) {
+        responderThread = thread(name = "loopback-responder", isDaemon = true) {
             try {
                 val accepted = (ss.accept() as SSLSocket).apply { enabledProtocols = arrayOf("TLSv1.3") }
+                acceptedSocket = accepted // stored so close() can tear it down on every path
                 when (val est = Connection.establishOrPair(accepted, responder, identity(responder), responderStore)) {
                     is Established.NeedsPairing -> {
                         // Available only after the initiator revealed (i.e. the phone confirmed).
@@ -105,8 +110,18 @@ class LoopbackPairing(val macName: String = "MacBook Pro") {
         return (est as Established.NeedsPairing).pending
     }
 
+    /**
+     * Idempotent teardown. Closes the initiator socket, the accepted responder socket, and the
+     * server socket (closing the server unblocks a pending `accept()`; closing the accepted socket
+     * unblocks the responder's `establishOrPair` read), then joins the responder thread with a
+     * bounded timeout so threads/sockets don't accumulate across cancel/retry cycles.
+     */
     fun close() {
+        if (!closed.compareAndSet(false, true)) return
         runCatching { initiatorSocket?.close() }
+        runCatching { acceptedSocket?.close() }
         runCatching { serverSocket?.close() }
+        responderThread?.let { t -> runCatching { t.join(2000) } }
+        responderThread = null
     }
 }

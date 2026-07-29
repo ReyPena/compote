@@ -22,8 +22,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import app.compote.pairing.DiscoveringScreen
 import app.compote.pairing.PairedScreen
+import app.compote.pairing.PairingFailedScreen
 import app.compote.pairing.PairingScreen
 import app.compote.pairing.PairingViewModel
 import app.compote.pairing.QrStubScreen
@@ -38,7 +40,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    val vm = remember { PairingViewModel() }
+                    val vm: PairingViewModel = viewModel()
                     when (vm.screen) {
                         PairingScreen.WELCOME -> WelcomeScreen(vm)
                         PairingScreen.QR_STUB -> QrStubScreen(vm)
@@ -46,6 +48,7 @@ class MainActivity : ComponentActivity() {
                         PairingScreen.SAS_CONFIRM -> SasConfirmScreen(vm)
                         PairingScreen.WAITING -> WaitingScreen(vm)
                         PairingScreen.PAIRED -> PairedScreen(vm)
+                        PairingScreen.FAILED -> PairingFailedScreen(vm)
                         PairingScreen.SELF_TEST -> SelfTestScreen(onBack = vm::onBackToWelcome)
                     }
                 }
