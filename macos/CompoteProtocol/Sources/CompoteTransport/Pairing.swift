@@ -8,6 +8,7 @@ public enum PairingResult: Sendable, Equatable {
     case rejectedLocally
     case rejectedByPeer
     case identityChanged
+    case fingerprintMismatch
     case invalidToken
     case commitFailed
     case rateLimited
@@ -78,7 +79,10 @@ public enum Pairing {
     public static let pairingTimeout: TimeInterval = 120
 
     /// Initiator role (dialer / TLS client). Sends the commitment, reveals its nonce, and drives the
-    /// human decision. `token` present → QR path (auto-ACCEPT, no SAS shown).
+    /// human decision. `token` present → QR path (auto-ACCEPT, no SAS shown); the QR path additionally
+    /// REQUIRES `expectedFingerprint` (the `fp` from the scanned QR, §5.2) — the presented leaf cert's
+    /// fingerprint must match it, checked constant-time before any auto-pin. A token without a
+    /// fingerprint, or a mismatch, fails closed (`.fingerprintMismatch`, no pin).
     public static func initiator(
         transport: FrameTransport,
         localDevice: DeviceIdentity,
@@ -86,11 +90,23 @@ public enum Pairing {
         peerDeviceID: String,
         trustStore: TrustStore,
         token: Data? = nil,
+        expectedFingerprint: String? = nil,
         randomNonce: @escaping @Sendable () -> Data = { Pairing.randomBytes(Pairing.nonceLen) }
     ) -> PendingPairing {
         let localCertDER = Data(localDevice.certificateDER)
         let peerDER = Data(peerLeafDER)
         let qrPath = token != nil
+
+        // Fail closed: never silently re-TOFU a changed identity (mirrors the responder guard, and
+        // is defense-in-depth over the TLS-layer pinning rejection). No wire traffic.
+        if trustStore.evaluate(deviceID: peerDeviceID, presentedDER: peerLeafDER) == .changed {
+            return resolved(.identityChanged)
+        }
+        // QR path has no human SAS fallback, so bind the auto-pin to the scanned fingerprint here —
+        // don't rely on the caller having checked. Missing fp (misuse) or a mismatch → no pin.
+        if qrPath, expectedFingerprint == nil || !QrToken.verifyPresentedCert(peerDER, expectedFingerprint!) {
+            return resolved(.fingerprintMismatch)
+        }
 
         let nonceI = randomNonce()
 

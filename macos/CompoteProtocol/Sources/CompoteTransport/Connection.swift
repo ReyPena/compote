@@ -25,8 +25,10 @@ public enum Connection {
     ///   the accepter is the responder. An identity-changed responder rejects with `IDENTITY_CHANGED`.
     ///
     /// `presentedLeafDER` is the peer's leaf cert DER exactly as observed on this TLS connection
-    /// (the caller supplies it from the TLS layer). `token` (QR path, initiator side),
-    /// `tokenPolicy` (QR displayed, responder side) and `rateLimiter` are forwarded to `Pairing`.
+    /// (the caller supplies it from the TLS layer). `token` + `expectedFingerprint` (QR path,
+    /// initiator side — the scanned token and `fp`; the fingerprint is verified against the
+    /// presented leaf before any auto-pin), `tokenPolicy` (QR displayed, responder side) and
+    /// `rateLimiter` are forwarded to `Pairing`.
     public static func establishOrPair(
         transport: FrameTransport,
         localDevice: DeviceIdentity,
@@ -35,6 +37,7 @@ public enum Connection {
         trustStore: TrustStore,
         isInitiator: Bool,
         token: Data? = nil,
+        expectedFingerprint: String? = nil,
         tokenPolicy: TokenPolicy? = nil,
         rateLimiter: RateLimiter? = nil
     ) throws -> Established {
@@ -65,7 +68,8 @@ public enum Connection {
                 peerLeafDER: presentedLeafDER,
                 peerDeviceID: peer.deviceID,
                 trustStore: trustStore,
-                token: token
+                token: token,
+                expectedFingerprint: expectedFingerprint
             )
         } else {
             pending = Pairing.responder(

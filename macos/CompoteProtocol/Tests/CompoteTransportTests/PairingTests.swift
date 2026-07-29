@@ -91,7 +91,8 @@ final class PairingTests: XCTestCase {
             let rp = Pairing.responder(transport: respT2, localDevice: respDev, peerLeafDER: initDER, peerDeviceID: "init", trustStore: respStore2, tokenPolicy: policy)
             return (rp.sasCode, rp.result!)
         }
-        let ip = Pairing.initiator(transport: initT, localDevice: initDev, peerLeafDER: respDER, peerDeviceID: "resp", trustStore: initStore, token: token)
+        let fp = QrToken.fingerprint(Data(respDER))
+        let ip = Pairing.initiator(transport: initT, localDevice: initDev, peerLeafDER: respDER, peerDeviceID: "resp", trustStore: initStore, token: token, expectedFingerprint: fp)
         XCTAssertEqual(.success, sem.wait(timeout: .now() + 5))
         let (rSas, rRes) = box.value!
         XCTAssertNil(ip.sasCode)
@@ -100,6 +101,36 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(.pinned, rRes)
         XCTAssertNotNil(initStore.pinned(deviceID: "resp"))
         XCTAssertNotNil(respStore.pinned(deviceID: "init"))
+    }
+
+    func testQrFingerprintMismatchAbortsWithoutPin() throws {
+        let (initT, _) = PipeFrameTransport.pair()
+        let initStore = InMemoryTrustStore()
+        // Scanned QR was for a DIFFERENT cert than the peer actually presents (respDER).
+        let decoy = QrToken.fingerprint(Data(try DeviceIdentity.generate(deviceID: "x").certificateDER))
+        let ip = Pairing.initiator(transport: initT, localDevice: initDev, peerLeafDER: respDER, peerDeviceID: "resp", trustStore: initStore, token: Data(repeating: 7, count: 16), expectedFingerprint: decoy)
+        // Aborts immediately, before any wire traffic, so no responder is needed.
+        XCTAssertEqual(.fingerprintMismatch, ip.result)
+        XCTAssertNil(initStore.pinned(deviceID: "resp"))
+    }
+
+    func testQrTokenWithoutFingerprintFailsClosed() throws {
+        let (initT, _) = PipeFrameTransport.pair()
+        let initStore = InMemoryTrustStore()
+        let ip = Pairing.initiator(transport: initT, localDevice: initDev, peerLeafDER: respDER, peerDeviceID: "resp", trustStore: initStore, token: Data(repeating: 7, count: 16), expectedFingerprint: nil)
+        XCTAssertEqual(.fingerprintMismatch, ip.result)
+        XCTAssertNil(initStore.pinned(deviceID: "resp"))
+    }
+
+    func testInitiatorPinnedDifferentDerIsIdentityChanged() throws {
+        let (initT, _) = PipeFrameTransport.pair()
+        let impostor = try DeviceIdentity.generate(deviceID: "resp")
+        let initStore = InMemoryTrustStore()
+        try initStore.pin(deviceID: "resp", certificateDER: impostor.certificateDER)
+        let ip = Pairing.initiator(transport: initT, localDevice: initDev, peerLeafDER: respDER, peerDeviceID: "resp", trustStore: initStore)
+        // Fails closed before sending anything; the pinned cert is untouched.
+        XCTAssertEqual(.identityChanged, ip.result)
+        XCTAssertEqual(impostor.certificateDER, initStore.pinned(deviceID: "resp"))
     }
 
     func testQrDisplayedRejectsTokenlessRequest() throws {
