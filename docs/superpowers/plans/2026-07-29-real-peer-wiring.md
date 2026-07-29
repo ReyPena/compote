@@ -57,3 +57,5 @@ Tracked follow-ups:
 - Persistent identity uses a file-protected fallback under ad-hoc signing (macOS) — real Developer-ID signing enables Keychain.
 - Dial in-flight UI indicator (phone stays on prior screen until SAS resolves); friendly device name (mDNS TXT) instead of "your Mac"; NsdManager.resolveService API-34 deprecation.
 - Release-gating: move loopback/dev/self-test source to debug source sets (currently BuildConfig.DEBUG/#if DEBUG guarded).
+- **MR2 "Forget & pair again" is a no-op on the REAL path (should-fix before release):** macOS release branch just navigates to showCode without unpinning; Android's `lastPeerDeviceId` is only set on DEBUG loopback paths, never on a real dial — so a real identity-changed peer can't be recovered without wiping the trust store. Fail-safe (no false pin) but the advertised recovery does nothing. Wire the real peerDeviceId through the dial + call the real unpin/re-pair.
+- **Interim UX honesty:** relabel macOS + Android onboarding so QR isn't presented as the working primary path until QR-token responder mode is wired (currently SAS/add-by-address is the wired e2e path).
