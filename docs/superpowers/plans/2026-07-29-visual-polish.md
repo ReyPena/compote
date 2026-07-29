@@ -24,3 +24,10 @@ font licenses (OFL/Apache) vendored with license files, no regressions. Merge `-
 ## Out of scope
 Real-peer wiring; further motion/animation beyond the Seam; icon/app-icon design (note if the app icon
 should be a follow-up).
+
+## Tracked follow-ups (from whole-branch review — none blocked merge)
+- **Live macOS visual pass:** the ImageRenderer snapshots show button/glass/SF-Symbol washouts (offscreen
+  limitation, not live-app defects). Do one on-device visual confirmation when Screen Recording is available.
+- **Font subsetting:** both apps ship full variable TTFs (~680 KB Android / Fraunces+JBMono macOS). Subset/
+  static-weight pass to trim APK/bundle before release (not urgent).
+- **App icon:** still the platform default — design the Compote app icon (Mulberry/Seam motif) as a follow-up.
