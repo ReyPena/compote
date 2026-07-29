@@ -208,3 +208,15 @@ status. It adopts the glass look the user wants without throwing away brand reco
 preview for comparison, but reads generic. Verify all pairings against a WCAG AA checker once the
 final composited surface alphas are locked — the §3 values are tuned for AA on the surfaces in the
 preview.
+
+---
+
+## DECISION (user, 2026-07-29): FULLY-NEUTRAL glass + green/gray/amber/red + Light/Dark/System
+
+This supersedes the warm-jewel palette in `compote-design-system.md` for surfaces + brand color.
+- **Surfaces:** neutral frosted glass (white-frost + gray-frost), light + dark, per this doc's tokens. Trust surfaces (SAS/QR) stay OPAQUE.
+- **Brand/CTA:** NEUTRAL slate/ink — **drop Mulberry entirely** (light CTA ~`#2B3440` on-white; pick a contrast-checked light-slate CTA for dark mode). No Mulberry anywhere.
+- **Status:** green=connected, gray=offline/inactive, amber=connecting/degraded, red=errors only — reinforced with icon/shape + label (never color-alone).
+- **Drop the Blend Seam** (it was the Mulberry/coral jewel signature; not part of this direction).
+- **Type system KEPT:** Fraunces display + Hanken Grotesk / SF Pro body + JetBrains Mono SAS (unchanged; flag later if Fraunces feels too editorial on neutral glass).
+- **Theme preference:** Light / Dark / System, System default, override in Settings (both apps).
