@@ -7,6 +7,10 @@ struct CompoteApp: App {
     @State private var model: AppState
     @State private var onboarding: OnboardingModel
 
+    /// Light / Dark / System theme preference (Settings › Appearance). Read here so
+    /// changing it in Settings re-applies `.preferredColorScheme` to every scene live.
+    @AppStorage("appearance") private var appearance: Appearance = .system
+
     init() {
         // Register the bundled OFL display/code faces (Fraunces, JetBrains Mono)
         // before any view resolves a font, and log the family names that resolved.
@@ -40,15 +44,17 @@ struct CompoteApp: App {
             OnboardingView()
                 .environment(model)
                 .environment(onboarding)
-                .tint(Compote.Palette.mulberry)   // brand enters via the accent tint (§1.4)
+                .tint(Compote.Palette.cta)   // neutral slate accent enters via .tint
+                .preferredColorScheme(appearance.colorScheme)
         }
         .windowResizability(.contentSize)
 
-        // Menu-bar home base. Icon reflects the (stubbed) connection state.
+        // Menu-bar home base. Icon reflects the connection state.
         MenuBarExtra {
             MenuBarContent()
                 .environment(model)
-                .tint(Compote.Palette.mulberry)
+                .tint(Compote.Palette.cta)
+                .preferredColorScheme(appearance.colorScheme)
         } label: {
             Image(systemName: model.connectionState.symbolName)
                 .accessibilityLabel(Text("Compote — \(model.connectionState.indicatorLabel)"))
@@ -59,7 +65,8 @@ struct CompoteApp: App {
         Settings {
             SettingsView()
                 .environment(model)
-                .tint(Compote.Palette.mulberry)
+                .tint(Compote.Palette.cta)
+                .preferredColorScheme(appearance.colorScheme)
         }
     }
 }

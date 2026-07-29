@@ -119,8 +119,8 @@ struct ConnectionDoctorView: View {
     private func color(_ s: Status) -> Color {
         switch s {
         case .informational: return .secondary
-        case .ok:            return Compote.Palette.success
-        case .warn:          return Compote.Palette.warning
+        case .ok:            return Compote.Palette.statusConnected
+        case .warn:          return Compote.Palette.statusAmber
         }
     }
 

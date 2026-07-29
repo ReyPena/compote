@@ -27,10 +27,10 @@ enum DebugSnapshot {
         }
     }
 
-    /// Task B (visual polish) deliverable renders: onboarding M1, show-code M3,
-    /// S1′ confirm, M6 success (with the Blend Seam), and the menu — each in BOTH
+    /// Visual-polish deliverable renders: onboarding M1, show-code M3, S1′ confirm,
+    /// M6 success (seam-less), the menu, and Settings › Appearance — each in BOTH
     /// light and dark. Uses the `.regularMaterial` glass fallback (ImageRenderer
-    /// composites it faithfully) and snapshot mode (static Seam, no focus bar).
+    /// composites it faithfully) and snapshot mode (no focus bar).
     @MainActor private static func performPolish() {
         let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         NSLog("COMPOTE_POLISH_DIR=%@", out.path)
@@ -53,14 +53,20 @@ enum DebugSnapshot {
                                 760, 720, scheme,
                                 to: out.appendingPathComponent("task-b-macos-s1-confirm-\(tag).png"))
 
-            // M6 — pairing success WITH the Blend Seam.
+            // M6 — pairing success (seam-less; green check + neutral glass).
             renderPolishPairing(.success(peer: "Pixel 8", fileVaultOff: false),
                                 760, 720, scheme,
                                 to: out.appendingPathComponent("task-b-macos-m6-success-\(tag).png"))
 
-            // MenuBarExtra menu (Connected, with the Seam accent).
+            // MenuBarExtra menu (Connected).
             renderPolish(MenuPreviewView(state: .connected, peer: "Pixel 8"), 320, 300, scheme,
                          to: out.appendingPathComponent("task-b-macos-menu-\(tag).png"))
+
+            // Settings › Appearance (Light / Dark / System control). A faithful still
+            // of the settings content — the live `Form(.grouped)` needs a hosting
+            // window and does not composite through the offscreen ImageRenderer.
+            renderPolish(SettingsPreviewView(appearance: .system), 520, 380, scheme,
+                         to: out.appendingPathComponent("task-b-macos-settings-\(tag).png"))
         }
         NSApp.terminate(nil)
     }
@@ -82,7 +88,7 @@ enum DebugSnapshot {
             .environment(\.compoteForceMaterialGlass, true)
             .environment(\.compoteSnapshotMode, true)
             .environment(\.colorScheme, scheme)
-            .tint(Compote.Palette.mulberry)
+            .tint(Compote.Palette.cta)
         render(composed, to: url)
     }
 
@@ -209,15 +215,11 @@ private struct MenuPreviewView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if state == .connected {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(state.statusLine(peerName: peer)).foregroundStyle(.secondary)
-                    ConnectedSeamAccent(width: 96)
-                }
-                .padding(.horizontal, 8).padding(.vertical, 5)
-            } else {
-                row(Text(state.statusLine(peerName: peer)).foregroundStyle(.secondary))
-            }
+            row(Label {
+                Text(state.statusLine(peerName: peer)).foregroundStyle(.secondary)
+            } icon: {
+                Image(systemName: state.symbolName).foregroundStyle(state.tint)
+            })
             Divider().padding(.vertical, 4)
             row(Label("Open Compote", systemImage: "macwindow"))
             row(Label("Send File…", systemImage: "doc.badge.arrow.up").foregroundStyle(.tertiary))
@@ -239,6 +241,67 @@ private struct MenuPreviewView: View {
     private func row(_ content: some View) -> some View {
         HStack { content; Spacer(minLength: 0) }
             .padding(.horizontal, 8).padding(.vertical, 5)
+    }
+}
+
+/// A faithful still of the Settings content (Appearance segmented control + status
+/// rows) for verification renders. Mirrors `SettingsView`; used because the live
+/// `Form(.grouped)` needs a hosting window and won't composite offscreen.
+private struct SettingsPreviewView: View {
+    let appearance: Appearance
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            groupCard(title: "Appearance") {
+                HStack {
+                    Text("Theme")
+                    Spacer(minLength: 0)
+                    // Faux segmented control: NSSegmentedControl (the real .segmented
+                    // Picker) needs a hosting window and won't composite offscreen, so
+                    // the still draws equivalent capsule segments (System selected).
+                    HStack(spacing: 0) {
+                        ForEach(Appearance.allCases) { option in
+                            Text(option.label)
+                                .font(.system(size: 12, weight: option == appearance ? .semibold : .regular))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 4)
+                                .background {
+                                    if option == appearance {
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .fill(Color(nsColor: .controlColor))
+                                            .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
+                                    }
+                                }
+                        }
+                    }
+                    .padding(2)
+                    .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
+                    .frame(width: 230)
+                }
+            }
+            groupCard(title: "Connection") {
+                HStack {
+                    Text("Status"); Spacer(minLength: 0)
+                    Label("Connected", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(Compote.Palette.statusConnected)
+                }
+                Divider()
+                HStack { Text("Paired device"); Spacer(minLength: 0); Text("Pixel 8").foregroundStyle(.secondary) }
+            }
+        }
+        .padding(24)
+        .frame(width: 460, alignment: .leading)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    @ViewBuilder private func groupCard<C: View>(title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            VStack(alignment: .leading, spacing: 8) { content() }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 10))
+        }
     }
 }
 

@@ -169,7 +169,7 @@ private struct SasConfirmView: View {
                 Text("Confirm on your phone first. Waiting for \(peer)…")
                     .foregroundStyle(.secondary)
             } else {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(Compote.Palette.success)
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Compote.Palette.statusConnected)
                 Text("Your phone confirmed — now confirm on your Mac.")
                     .foregroundStyle(.primary)
             }
@@ -214,18 +214,12 @@ private struct SuccessView: View {
         VStack(spacing: 20) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 52))
-                .foregroundStyle(Compote.Palette.success)
+                .foregroundStyle(Compote.Palette.statusConnected)
                 .accessibilityHidden(true)
 
             Text("You're paired with \(peer)")
                 .font(.compoteDisplay(32))
                 .multilineTextAlignment(.center)
-
-            // THE Blend Seam — the signature union moment (§0, §5). Your phone
-            // (Mulberry) and your Mac (Apricot) travel together and fuse through the
-            // Coral seam. Reserved to this screen + the Connected accent; nowhere else.
-            BlendSeamView()
-                .padding(.vertical, 2)
 
             Text("Compote lives in your menu bar — click the icon any time. Open the full window for messages, photos and files.")
                 .font(.title3)
@@ -333,7 +327,7 @@ private struct MismatchView: View {
     var onRetry: () -> Void
     var body: some View {
         RecoveryCard(
-            symbol: "exclamationmark.triangle.fill", tint: Compote.Palette.warning,
+            symbol: "exclamationmark.triangle.fill", tint: Compote.Palette.statusAmber,
             title: "The codes didn't match",
             message: "This can mean you're pairing with the wrong device — or, rarely, that someone else is on your network. If you're not sure, stop and try again in a place you trust.",
             primaryLabel: "Try again", primaryAction: onRetry)
@@ -348,7 +342,7 @@ private struct IdentityChangedView: View {
     var onDismiss: () -> Void
     var body: some View {
         RecoveryCard(
-            symbol: "person.crop.circle.badge.exclamationmark", tint: Compote.Palette.warning,
+            symbol: "person.crop.circle.badge.exclamationmark", tint: Compote.Palette.statusError,
             title: "This device's identity has changed",
             message: "You paired with \(peer) before. This usually happens after the app is reinstalled or the phone was reset. Rarely, it can mean something is impersonating it.",
             primaryLabel: "Forget and pair again", primaryAction: onForgetAndPairAgain,
@@ -363,7 +357,7 @@ private struct FailureView: View {
     var onRetry: () -> Void
     var body: some View {
         RecoveryCard(
-            symbol: "wifi.exclamationmark", tint: Compote.Palette.warning,
+            symbol: "wifi.exclamationmark", tint: Compote.Palette.statusAmber,
             title: "Pairing didn't finish",
             message: reason,
             primaryLabel: "Try again", primaryAction: onRetry)

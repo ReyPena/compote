@@ -94,7 +94,7 @@ struct LocalNetworkPrimingView: View {
     private var policyDeniedBanner: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(Compote.Palette.warning)
+                .foregroundStyle(Compote.Palette.statusAmber)
                 .font(.title3)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Compote can't find devices — Local Network access is off.")
@@ -110,8 +110,8 @@ struct LocalNetworkPrimingView: View {
         }
         .padding(14)
         .frame(maxWidth: 480, alignment: .leading)
-        .background(Compote.Palette.warning.opacity(0.12), in: .rect(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Compote.Palette.warning.opacity(0.4)))
+        .background(Compote.Palette.statusAmber.opacity(0.12), in: .rect(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Compote.Palette.statusAmber.opacity(0.4)))
         .accessibilityElement(children: .combine)
     }
 
