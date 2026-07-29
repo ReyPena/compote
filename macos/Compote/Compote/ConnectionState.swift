@@ -32,6 +32,18 @@ enum ConnectionState: String, CaseIterable, Sendable {
         }
     }
 
+    /// Status color for the glyph + label (green/gray/amber/red). Color is redundant
+    /// reinforcement of the distinct `symbolName` + `indicatorLabel`, never the sole
+    /// signal (§3 "never color-alone"). Offline/unpaired are neutral gray — a merely-
+    /// away or not-yet-paired device is not an error.
+    var tint: Color {
+        switch self {
+        case .connected:                  return Compote.Palette.statusConnected
+        case .pairedOffline, .unpaired:   return Compote.Palette.statusOffline
+        case .connecting, .degraded:      return Compote.Palette.statusAmber
+        }
+    }
+
     /// Accessibility / tooltip label for the glyph.
     var indicatorLabel: String {
         switch self {

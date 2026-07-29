@@ -2,37 +2,68 @@ import SwiftUI
 import CoreText
 import os
 
-// MARK: - Compote visual identity (design system §1, §2)
+// MARK: - Compote visual identity (fully-neutral glass direction)
 //
-// The warm-jewel palette and the three type roles live here so views never
-// hardcode hexes or font names. Colors come from the asset catalog (light+dark
-// appearances, §1.4); the app follows the system appearance automatically.
-// Body/UI text keeps SF Pro (native, expected on macOS); Fraunces is reserved
-// for display/heading titles and JetBrains Mono for the SAS code specifically.
+// Per docs/superpowers/designs/compote-glass-direction.md — DECISION (2026-07-29):
+// fully-neutral frosted glass, a neutral slate CTA (no Mulberry), and a
+// green/gray/amber/red status language. The palette + the type roles live here so
+// views never hardcode hexes or font names. Colors come from the asset catalog
+// (Light/Dark appearances); the app follows the effective appearance automatically.
+// Body/UI text keeps SF Pro (native, expected on macOS); Fraunces is reserved for
+// display/heading titles and JetBrains Mono for the SAS code specifically.
 
 enum Compote {
-    /// Named brand + semantic tokens, each resolving to an asset-catalog color set
-    /// with Light/Dark values (§1.4). Referenced by name so both appearances follow
-    /// the system automatically.
+    /// Named neutral-glass + status tokens, each resolving to an asset-catalog color
+    /// set with Light/Dark values. Referenced by name so both appearances follow the
+    /// effective appearance automatically. No Mulberry, no Seam — the CTA is a
+    /// neutral slate and surfaces are untinted frosted glass.
     enum Palette {
-        /// Primary brand — "your phone", app tint, primary actions.
-        static let mulberry = Color("BrandMulberry")
-        /// Secondary brand — "your Mac", the Apricot side of the seam.
-        static let apricot = Color("BrandApricot")
-        /// Signature only — the blend/union moment. Never a status color.
-        static let seam = Color("SeamCoral")
-        /// Quiet berry-mauve accent (chips, highlights).
-        static let fig = Color("AccentFig")
-        /// Success (Basil) — connected / done.
-        static let success = Color("SemSuccess")
-        /// Warning (Honey) — degraded / caution.
-        static let warning = Color("SemWarning")
-        /// Danger (Chili) — errors, destructive.
-        static let danger = Color("SemDanger")
-        /// Opaque container base (QR / SAS backers).
-        static let surface = Color("SurfaceBase")
-        /// Fallback ink where `.primary` isn't right.
-        static let ink = Color("InkPrimary")
+        /// Neutral slate CTA / app `.tint` — dark slate on light, light slate on dark.
+        static let cta = Color("BrandSlate")
+        /// Window base behind the frosted glass (soft cool neutral / near-black).
+        static let pageBackground = Color("PageBackground")
+        /// 1px translucent-white glass hairline border.
+        static let glassStroke = Color("GlassStroke")
+        /// Opaque container base for trust surfaces (QR / SAS backers) — never glass.
+        static let trustBacker = Color("TrustBacker")
+
+        /// Status — connected (active / synced). Icon + label, never color-alone.
+        static let statusConnected = Color("StatusConnected")
+        /// Status — paired but idle/offline. Not an error.
+        static let statusOffline = Color("StatusOffline")
+        /// Status — connecting / degraded (the in-between / caution state).
+        static let statusAmber = Color("StatusAmber")
+        /// Status — real errors only (pairing failure, identity changed).
+        static let statusError = Color("StatusError")
+    }
+}
+
+// MARK: - Appearance preference (Light / Dark / System)
+
+/// User-facing theme preference, persisted via `@AppStorage("appearance")` and
+/// applied with `.preferredColorScheme` at every scene root. `.system` maps to a
+/// `nil` color scheme so the app follows the OS appearance.
+enum Appearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    var id: String { rawValue }
+
+    /// Segmented-control label.
+    var label: String {
+        switch self {
+        case .system: return "System"
+        case .light:  return "Light"
+        case .dark:   return "Dark"
+        }
+    }
+
+    /// The color scheme to force, or `nil` to follow the system appearance.
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light:  return .light
+        case .dark:   return .dark
+        }
     }
 }
 

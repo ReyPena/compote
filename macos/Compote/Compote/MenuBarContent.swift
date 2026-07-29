@@ -11,17 +11,10 @@ struct MenuBarContent: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        // Status line (non-interactive) — reflects the LIVE session state. When
-        // connected, a thin coral Seam accent echoes the union moment (§0, §5) — the
-        // only place the Seam appears outside pairing success.
-        if model.connectionState == .connected {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(model.statusLine)
-                ConnectedSeamAccent(width: 96)
-            }
-        } else {
-            Text(model.statusLine)
-        }
+        // Status line (non-interactive) — reflects the LIVE session state. The
+        // per-state SF Symbol reinforces the status (green/gray/amber/red) without
+        // relying on color alone; the menu-bar glyph itself already varies by state.
+        Label(model.statusLine, systemImage: model.connectionState.symbolName)
 
         Divider()
 

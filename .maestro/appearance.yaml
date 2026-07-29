@@ -1,0 +1,21 @@
+appId: app.compote
+---
+# Appearance preference (Light / Dark / System) — reachable from Welcome, applies immediately.
+- launchApp:
+    clearState: true
+# A1 Welcome
+- assertVisible: "Connect your Mac."
+- tapOn: "Settings"
+# Settings › Appearance — System is the default selection.
+- assertVisible: "Appearance"
+- assertVisible:
+    text: "System default"
+    checked: true
+# Switch to Dark — persists + applies immediately; the Dark radio becomes selected.
+- tapOn: "Dark"
+- assertVisible:
+    text: "Dark"
+    checked: true
+# Back returns to Welcome with the theme applied.
+- tapOn: "Back"
+- assertVisible: "Connect your Mac."

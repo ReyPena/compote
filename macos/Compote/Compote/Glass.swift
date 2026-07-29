@@ -48,7 +48,7 @@ private struct CompoteGlassModifier: ViewModifier {
                 .background(.regularMaterial, in: .rect(cornerRadius: cornerRadius))
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius)
-                        .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
+                        .strokeBorder(Compote.Palette.glassStroke, lineWidth: 0.5)
                 )
         }
     }

@@ -16,20 +16,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -50,8 +48,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -68,7 +71,7 @@ import java.net.Inet4Address
 
 /** A1 — Welcome / pairing entry (pair before permission asks, §7.3). */
 @Composable
-fun WelcomeScreen(vm: PairingViewModel) {
+fun WelcomeScreen(vm: PairingViewModel, onOpenSettings: () -> Unit = {}) {
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
@@ -92,6 +95,9 @@ fun WelcomeScreen(vm: PairingViewModel) {
         }
         TextButton(onClick = vm::onEnterCodeInstead, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text("Enter code instead")
+        }
+        TextButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Settings")
         }
         // Developer affordances ship in DEBUG builds only (loopback + dev scenarios are DEBUG-gated).
         if (BuildConfig.DEBUG) {
@@ -278,6 +284,7 @@ fun PairingFailedScreen(vm: PairingViewModel) {
     ) {
         Text("Pairing failed", style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.semantics { heading() })
+        StatusIndicator(kind = StatusKind.ERROR, label = "Error")
         Text("Something went wrong while pairing. Try again.", textAlign = TextAlign.Center)
         Button(onClick = vm::onRetryFromFailed, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Try again")
@@ -298,6 +305,7 @@ fun MismatchScreen(vm: PairingViewModel) {
     ) {
         Text("The codes didn't match.", style = MaterialTheme.typography.headlineMedium,
             textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+        StatusIndicator(kind = StatusKind.ERROR, label = "Didn't match")
         Text(
             "This can mean you're pairing with the wrong device — or, rarely, that someone else is " +
                 "on your network. If you're not sure, stop and try again in a place you trust.",
@@ -322,6 +330,8 @@ fun ExpiredScreen(vm: PairingViewModel) {
     ) {
         Text("That code expired.", style = MaterialTheme.typography.headlineMedium,
             textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+        // A timeout, not a hard failure — amber (degraded/stir), not red.
+        StatusIndicator(kind = StatusKind.DEGRADED, label = "Expired")
         Text(
             "Codes are short-lived on purpose. Show a new code on your Mac, then try again.",
             textAlign = TextAlign.Center,
@@ -347,6 +357,7 @@ fun IdentityChangedScreen(vm: PairingViewModel) {
     ) {
         Text("This device's identity has changed.", style = MaterialTheme.typography.headlineMedium,
             textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+        StatusIndicator(kind = StatusKind.ERROR, label = "Identity changed")
         Text("You paired with $name before.", textAlign = TextAlign.Center)
         Text(
             "This usually happens after the Mac app is reinstalled or the Mac was reset. Rarely, it " +
@@ -516,9 +527,9 @@ fun PairedScreen(vm: PairingViewModel) {
     ) {
         Text("Paired", style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.semantics { heading() })
-        // The Blend Seam (design §0/§5): the union moment, and ONLY here — the phone's Mulberry and
-        // the Mac's Apricot fuse through the Coral seam. Restrained: a short accent, not a wash.
-        BlendSeam()
+        // Fully-neutral status language: connection success = green + check glyph + "Connected"
+        // label (never color-alone). The Mulberry/Coral Blend Seam is retired in this direction.
+        StatusIndicator(kind = StatusKind.CONNECTED, label = "Connected")
         Text("Paired with ${vm.pairedWith ?: "your Mac"}. From now on they'll reconnect " +
             "automatically — you won't have to do this again.", textAlign = TextAlign.Center)
         Button(onClick = vm::onContinueFromPaired, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -554,24 +565,110 @@ private fun SasCodeCard(code: String, digitByDigit: String) {
     }
 }
 
+/** The connection/pairing status states (design "DECISION" §3). Each ships a distinct glyph. */
+enum class StatusKind { CONNECTED, OFFLINE, CONNECTING, DEGRADED, ERROR }
+
 /**
- * The Blend Seam signature (design §0). Two fruit hues meet and merge through Coral: Mulberry
- * (`primary`, "your phone") → Coral (`seamCoral`) → Apricot (`secondary`, "your Mac"). Reserved
- * for the union moment — used ONLY on the A7 "Paired" screen, as a restrained accent, never a
- * background wash.
+ * A status indicator in the fully-neutral glass language: a distinct **glyph** (shape) + a colored
+ * dot + a **text label**, so the state is never signalled by color alone (design §3 "never
+ * color-alone"). Colors come from [CompoteTheme.status] (green/gray/amber/red, contrast-checked per
+ * theme). The whole indicator merges into one a11y node reading the label.
  */
 @Composable
-private fun BlendSeam(modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    val seam = CompoteTheme.colors.seamCoral
-    Box(
-        modifier = modifier
-            .width(128.dp)
-            .height(6.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(Brush.horizontalGradient(listOf(scheme.primary, seam, scheme.secondary)))
-            .semantics { contentDescription = "Your phone and Mac, joined." },
-    )
+private fun StatusIndicator(kind: StatusKind, label: String) {
+    val status = CompoteTheme.status
+    val (color, dot) = when (kind) {
+        StatusKind.CONNECTED -> status.connected to status.connectedDot
+        StatusKind.OFFLINE -> status.offline to status.offlineDot
+        StatusKind.CONNECTING -> status.amber to status.amberDot
+        StatusKind.DEGRADED -> status.amber to status.amberDot
+        StatusKind.ERROR -> status.error to status.errorDot
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = label },
+    ) {
+        Canvas(Modifier.size(22.dp)) { drawStatusGlyph(kind, color, dot) }
+        Text(label, style = MaterialTheme.typography.titleMedium, color = color)
+    }
+}
+
+/** Draws the distinct per-state glyph (check / pause / arc / triangle / cross). */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStatusGlyph(
+    kind: StatusKind,
+    color: Color,
+    dot: Color,
+) {
+    val s = size.minDimension
+    val stroke = Stroke(width = s * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    when (kind) {
+        StatusKind.CONNECTED -> {
+            drawCircle(color = dot, radius = s / 2f)
+            val check = Path().apply {
+                moveTo(s * 0.28f, s * 0.52f)
+                lineTo(s * 0.44f, s * 0.68f)
+                lineTo(s * 0.74f, s * 0.34f)
+            }
+            drawPath(check, color = Color.White, style = stroke)
+        }
+        StatusKind.OFFLINE -> {
+            drawCircle(color = color, radius = s / 2f - s * 0.055f, style = stroke)
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(s * 0.36f, s * 0.34f),
+                size = Size(s * 0.09f, s * 0.32f),
+            )
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(s * 0.55f, s * 0.34f),
+                size = Size(s * 0.09f, s * 0.32f),
+            )
+        }
+        StatusKind.CONNECTING -> {
+            drawArc(
+                color = color,
+                startAngle = -90f,
+                sweepAngle = 270f,
+                useCenter = false,
+                topLeft = Offset(s * 0.12f, s * 0.12f),
+                size = Size(s * 0.76f, s * 0.76f),
+                style = stroke,
+            )
+        }
+        StatusKind.DEGRADED -> {
+            val tri = Path().apply {
+                moveTo(s * 0.5f, s * 0.16f)
+                lineTo(s * 0.86f, s * 0.82f)
+                lineTo(s * 0.14f, s * 0.82f)
+                close()
+            }
+            drawPath(tri, color = color, style = stroke)
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(s * 0.455f, s * 0.42f),
+                size = Size(s * 0.09f, s * 0.20f),
+            )
+            drawCircle(color = color, radius = s * 0.05f, center = Offset(s * 0.5f, s * 0.70f))
+        }
+        StatusKind.ERROR -> {
+            drawCircle(color = dot, radius = s / 2f)
+            drawLine(
+                color = Color.White,
+                start = Offset(s * 0.34f, s * 0.34f),
+                end = Offset(s * 0.66f, s * 0.66f),
+                strokeWidth = s * 0.11f,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = Color.White,
+                start = Offset(s * 0.66f, s * 0.34f),
+                end = Offset(s * 0.34f, s * 0.66f),
+                strokeWidth = s * 0.11f,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
 }
 
 // ---- A8 permission status hub ------------------------------------------------------------------

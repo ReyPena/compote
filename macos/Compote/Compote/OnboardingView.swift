@@ -9,10 +9,9 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            // A calm, warm-analogous field (plum → fig → apricot, muted) so the glass
-            // reads as genuinely translucent. Deliberately NOT the cool purple→blue
-            // AI-default this replaces, and NOT the coral Seam (which is reserved for
-            // the union moment). The brand shows through the accent tint + glass, not here.
+            // A calm, neutral cool field so the frosted glass reads as genuinely
+            // translucent (fully-neutral glass direction). No brand wash — the neutral
+            // slate accent enters through the CTA tint + the glass material, not here.
             OnboardingBackdrop()
 
             CompoteGlassContainer(spacing: 24) {
@@ -43,17 +42,21 @@ struct OnboardingView: View {
     }
 }
 
-/// The warm-analogous onboarding field (plum → fig → apricot over the surface base),
-/// so Liquid Glass reads as genuinely translucent. Warm arc, not the cool purple→blue
-/// default; never the coral Seam. Follows the system appearance via the palette assets.
+/// The neutral onboarding field (page background + a soft cool-neutral gradient over
+/// it), so frosted Liquid Glass reads as genuinely translucent. Deliberately neutral
+/// — no brand wash, no coral Seam. Follows the effective appearance via the palette
+/// assets (light: soft cool neutral; dark: near-black).
 struct OnboardingBackdrop: View {
     var body: some View {
         ZStack {
-            Compote.Palette.surface
+            Compote.Palette.pageBackground
+            // A faint neutral highlight→shadow so the glass has something to refract
+            // without introducing a hue. White lifts the top-leading, the slate CTA
+            // at a low opacity cools the trailing edge.
             LinearGradient(
-                colors: [Compote.Palette.mulberry.opacity(0.70),
-                         Compote.Palette.fig.opacity(0.60),
-                         Compote.Palette.apricot.opacity(0.65)],
+                colors: [Color.white.opacity(0.14),
+                         Color.clear,
+                         Compote.Palette.cta.opacity(0.10)],
                 startPoint: .topLeading, endPoint: .bottomTrailing)
         }
         .ignoresSafeArea()

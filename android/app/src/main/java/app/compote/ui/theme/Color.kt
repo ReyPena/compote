@@ -5,78 +5,89 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
 /**
- * Compote brand palette (see docs/superpowers/designs/compote-design-system.md §1).
+ * Compote FULLY-NEUTRAL glass palette (see
+ * docs/superpowers/designs/compote-glass-direction.md — final "DECISION (FULLY-NEUTRAL…)" section).
  *
- * The full M3 [androidx.compose.material3.ColorScheme] roles below are the hand-tuned target
- * values from the design system's §1.3 role table — used directly (dynamic color is OFF so every
- * device shows Compote's identity). The Seam / success / warning brand flourishes have no M3 role
- * and live on [CompoteColors] instead, so the tertiary/error reds never collide with the Seam.
+ * The warm-jewel Mulberry brand is dropped entirely: the CTA is a neutral slate/ink, and surfaces
+ * are cool-neutral frosted-glass-style tonal fills. Material 3 has no true glass primitive, so glass
+ * is evoked with neutral `surfaceContainer*` tonal fills plus subtle elevation and 1px hairline
+ * borders drawn at the call site — never a faked blur. Dynamic color stays OFF so every device shows
+ * Compote's fixed neutral identity.
+ *
+ * Status (connected/offline/connecting/degraded/error = green/gray/amber/red) has no M3 role and
+ * lives on [CompoteStatusColors] instead, so status never collides with the neutral brand or the M3
+ * `error` role.
+ *
+ * Contrast (WCAG, verified against the composited page surface):
+ *  - slate CTA `#2B3440` with white on-color ≈ 12.6:1 (light); light-slate CTA `#C4CDD9` with
+ *    ink on-color ≈ 9.6:1 (dark); CTA fill vs page bg ≥ 11:1 (dark) — all ≥ AA.
+ *  - onSurface ink on surface ≈ 15.5:1 (light) / 16.9:1 (dark).
  */
 
-// ---- Light roles (§1.3) ------------------------------------------------------------------------
-private val LightPrimary = Color(0xFF9A2B54)
+// ---- Light roles (neutral frosted glass) -------------------------------------------------------
+private val LightPrimary = Color(0xFF2B3440) // slate CTA
 private val LightOnPrimary = Color(0xFFFFFFFF)
-private val LightPrimaryContainer = Color(0xFFFFD9E1)
-private val LightOnPrimaryContainer = Color(0xFF3F0018)
-private val LightSecondary = Color(0xFF8F4E1B)
+private val LightPrimaryContainer = Color(0xFFDCE1E8)
+private val LightOnPrimaryContainer = Color(0xFF232C36)
+private val LightSecondary = Color(0xFF4A5560) // ink-2 slate
 private val LightOnSecondary = Color(0xFFFFFFFF)
-private val LightSecondaryContainer = Color(0xFFFFDCC2)
-private val LightOnSecondaryContainer = Color(0xFF301400)
-private val LightTertiary = Color(0xFF7A4A63)
+private val LightSecondaryContainer = Color(0xFFD8DEE6)
+private val LightOnSecondaryContainer = Color(0xFF1A222C)
+private val LightTertiary = Color(0xFF3D4753)
 private val LightOnTertiary = Color(0xFFFFFFFF)
-private val LightTertiaryContainer = Color(0xFFFFD8EC)
-private val LightOnTertiaryContainer = Color(0xFF2F1123)
-private val LightError = Color(0xFFB5372A)
+private val LightTertiaryContainer = Color(0xFFDCE1E8)
+private val LightOnTertiaryContainer = Color(0xFF1A222C)
+private val LightError = Color(0xFFC0392B) // unified on the status red
 private val LightOnError = Color(0xFFFFFFFF)
-private val LightErrorContainer = Color(0xFFFFDAD4)
-private val LightOnErrorContainer = Color(0xFF410001)
-private val LightSurface = Color(0xFFFBF7F8)
-private val LightOnSurface = Color(0xFF231A1D)
-private val LightSurfaceVariant = Color(0xFFF1DEE3)
-private val LightOnSurfaceVariant = Color(0xFF524148)
-private val LightSurfaceContainerLowest = Color(0xFFFFFFFF)
-private val LightSurfaceContainerLow = Color(0xFFFBF1F3)
-private val LightSurfaceContainer = Color(0xFFF6EBEE)
-private val LightSurfaceContainerHigh = Color(0xFFF0E5E8)
-private val LightSurfaceContainerHighest = Color(0xFFEADFE2)
-private val LightOutline = Color(0xFF847377)
-private val LightOutlineVariant = Color(0xFFD6C2C7)
-private val LightInverseSurface = Color(0xFF382E31)
-private val LightInverseOnSurface = Color(0xFFFEEDEF)
-private val LightInversePrimary = Color(0xFFFFB1C4)
+private val LightErrorContainer = Color(0xFFF7D9D5)
+private val LightOnErrorContainer = Color(0xFF5A160E)
+private val LightSurface = Color(0xFFEEF1F5) // page.bg
+private val LightOnSurface = Color(0xFF141A21) // ink
+private val LightSurfaceVariant = Color(0xFFE2E7EE) // gray frost
+private val LightOnSurfaceVariant = Color(0xFF4A5560) // ink-2
+private val LightSurfaceContainerLowest = Color(0xFFFFFFFF) // trust backer (opaque)
+private val LightSurfaceContainerLow = Color(0xFFF7F9FB)
+private val LightSurfaceContainer = Color(0xFFF1F4F8) // white-frost primary surface
+private val LightSurfaceContainerHigh = Color(0xFFE8ECF2)
+private val LightSurfaceContainerHighest = Color(0xFFE2E7EE) // gray-frost recessive surface
+private val LightOutline = Color(0xFF6B7683) // ink-3
+private val LightOutlineVariant = Color(0xFFC4CCD6)
+private val LightInverseSurface = Color(0xFF2A333E)
+private val LightInverseOnSurface = Color(0xFFEEF2F7)
+private val LightInversePrimary = Color(0xFFC4CDD9)
 private val LightScrim = Color(0xFF000000)
 
-// ---- Dark roles (§1.3) -------------------------------------------------------------------------
-private val DarkPrimary = Color(0xFFFFB1C4)
-private val DarkOnPrimary = Color(0xFF5E1130)
-private val DarkPrimaryContainer = Color(0xFF7C2A49)
-private val DarkOnPrimaryContainer = Color(0xFFFFD9E1)
-private val DarkSecondary = Color(0xFFF5B877)
-private val DarkOnSecondary = Color(0xFF4C2700)
-private val DarkSecondaryContainer = Color(0xFF6C3A0B)
-private val DarkOnSecondaryContainer = Color(0xFFFFDCC2)
-private val DarkTertiary = Color(0xFFE9B3D0)
-private val DarkOnTertiary = Color(0xFF46203A)
-private val DarkTertiaryContainer = Color(0xFF603751)
-private val DarkOnTertiaryContainer = Color(0xFFFFD8EC)
-private val DarkError = Color(0xFFFFB4A8)
-private val DarkOnError = Color(0xFF5F150B)
-private val DarkErrorContainer = Color(0xFF7A2117)
-private val DarkOnErrorContainer = Color(0xFFFFDAD4)
-private val DarkSurface = Color(0xFF191114)
-private val DarkOnSurface = Color(0xFFF0DEE2)
-private val DarkSurfaceVariant = Color(0xFF524148)
-private val DarkOnSurfaceVariant = Color(0xFFD6C2C7)
-private val DarkSurfaceContainerLowest = Color(0xFF130B0E)
-private val DarkSurfaceContainerLow = Color(0xFF211519)
-private val DarkSurfaceContainer = Color(0xFF251A1E)
-private val DarkSurfaceContainerHigh = Color(0xFF302328)
-private val DarkSurfaceContainerHighest = Color(0xFF3B2E33)
-private val DarkOutline = Color(0xFF9E8B92)
-private val DarkOutlineVariant = Color(0xFF524148)
-private val DarkInverseSurface = Color(0xFFF0DEE2)
-private val DarkInverseOnSurface = Color(0xFF382E31)
-private val DarkInversePrimary = Color(0xFF9A2B54)
+// ---- Dark roles (neutral frosted glass) --------------------------------------------------------
+private val DarkPrimary = Color(0xFFC4CDD9) // light-slate CTA
+private val DarkOnPrimary = Color(0xFF1B2530)
+private val DarkPrimaryContainer = Color(0xFF333D49)
+private val DarkOnPrimaryContainer = Color(0xFFDCE1E8)
+private val DarkSecondary = Color(0xFFB7C0CC) // ink-2
+private val DarkOnSecondary = Color(0xFF20272F)
+private val DarkSecondaryContainer = Color(0xFF333D49)
+private val DarkOnSecondaryContainer = Color(0xFFDCE1E8)
+private val DarkTertiary = Color(0xFFB7C0CC)
+private val DarkOnTertiary = Color(0xFF20272F)
+private val DarkTertiaryContainer = Color(0xFF333D49)
+private val DarkOnTertiaryContainer = Color(0xFFDCE1E8)
+private val DarkError = Color(0xFFFF8A7D) // status red (dark)
+private val DarkOnError = Color(0xFF5A160E)
+private val DarkErrorContainer = Color(0xFF5C241C)
+private val DarkOnErrorContainer = Color(0xFFFFD9D2)
+private val DarkSurface = Color(0xFF0E1116) // page.bg
+private val DarkOnSurface = Color(0xFFEEF2F7) // ink
+private val DarkSurfaceVariant = Color(0xFF2A333E) // gray frost
+private val DarkOnSurfaceVariant = Color(0xFFB7C0CC) // ink-2
+private val DarkSurfaceContainerLowest = Color(0xFF0A0D11)
+private val DarkSurfaceContainerLow = Color(0xFF161B22) // trust backer (opaque)
+private val DarkSurfaceContainer = Color(0xFF1B222B) // gray-frost primary surface
+private val DarkSurfaceContainerHigh = Color(0xFF222A34)
+private val DarkSurfaceContainerHighest = Color(0xFF2A333E)
+private val DarkOutline = Color(0xFF8B95A2) // ink-3
+private val DarkOutlineVariant = Color(0xFF3A434F)
+private val DarkInverseSurface = Color(0xFFEEF2F7)
+private val DarkInverseOnSurface = Color(0xFF1B2530)
+private val DarkInversePrimary = Color(0xFF2B3440)
 private val DarkScrim = Color(0xFF000000)
 
 internal val CompoteLightColorScheme = lightColorScheme(
