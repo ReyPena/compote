@@ -23,4 +23,21 @@ final class DeviceIdentityTests: XCTestCase {
         XCTAssertNotEqual(a.deviceID, b.deviceID)
         XCTAssertNotEqual(a.certificateDER, b.certificateDER)
     }
+
+    /// Persistence round-trip: `restore` from the raw key + cert DER yields a byte-identical
+    /// identity (same cert DER, same public key), so a paired peer sees a STABLE cert — this is the
+    /// property that lets pins survive an app relaunch (no false IDENTITY_CHANGED on reconnect).
+    func testRestoreProducesByteIdenticalIdentity() throws {
+        let original = try DeviceIdentity.generate(deviceID: "persist-1")
+        let restored = try DeviceIdentity.restore(
+            deviceID: original.deviceID,
+            privateKeyRaw: original.privateKeyRaw,
+            certificateDER: Data(original.certificateDER))
+        XCTAssertEqual(original.deviceID, restored.deviceID)
+        XCTAssertEqual(original.certificateDER, restored.certificateDER)
+        XCTAssertEqual(original.privateKeyRaw, restored.privateKeyRaw)
+        // And the restored key still matches the cert's public key (usable for the TLS handshake).
+        XCTAssertEqual(original.privateKey.publicKey.rawRepresentation,
+                       restored.privateKey.publicKey.rawRepresentation)
+    }
 }

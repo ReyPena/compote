@@ -40,4 +40,21 @@ public struct DeviceIdentity {
         )
         return DeviceIdentity(deviceID: deviceID, privateKey: key, certificate: cert)
     }
+
+    // MARK: - Persistence
+
+    /// The P-256 private key's 32-byte raw scalar, for secure persistence (Keychain / container).
+    public var privateKeyRaw: Data {
+        privateKey.rawRepresentation
+    }
+
+    /// Reconstructs a `DeviceIdentity` from persisted material (`privateKeyRaw` + `certificateDER`
+    /// + the stable `deviceID`), yielding a byte-identical identity across launches. The private
+    /// key is rebuilt from its raw scalar and the certificate is parsed from its exact stored DER
+    /// (no regeneration — a fresh `generate()` would mint a new serial/validity and thus a new DER).
+    public static func restore(deviceID: String, privateKeyRaw: Data, certificateDER: Data) throws -> DeviceIdentity {
+        let key = try P256.Signing.PrivateKey(rawRepresentation: privateKeyRaw)
+        let cert = try Certificate(derEncoded: [UInt8](certificateDER))
+        return DeviceIdentity(deviceID: deviceID, privateKey: key, certificate: cert)
+    }
 }

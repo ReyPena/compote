@@ -97,7 +97,7 @@ final class OnboardingModel {
     init() {
         self.deviceName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         self.host = ProcessInfo.processInfo.hostName
-        let device = (try? DeviceIdentity.generate()) ?? OnboardingModel.emergencyIdentity()
+        let device = IdentityStore.loadOrCreate()   // stable across launches (Keychain / container)
         self.identity = device
         self.compoteIdentity = OnboardingModel.makeCompoteIdentity(deviceID: device.deviceID)
         self.trustStore = OnboardingModel.makeTrustStore()
@@ -152,11 +152,6 @@ final class OnboardingModel {
             if let store = try? FileTrustStore(directory: dir) { return store }
         }
         return InMemoryTrustStore()
-    }
-
-    /// Unreachable on a supported OS (`DeviceIdentity.generate` never fails); keeps `identity` total.
-    private static func emergencyIdentity() -> DeviceIdentity {
-        try! DeviceIdentity.generate()
     }
 
     // MARK: Pairing navigation
