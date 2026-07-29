@@ -8,6 +8,11 @@
 // For information on using the generated types, please see the documentation:
 //   https://github.com/apple/swift-protobuf/
 
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
+import Foundation
+#endif
 import SwiftProtobuf
 
 // If the compiler emits an error on this type, it is because this file
@@ -58,6 +63,110 @@ public nonisolated enum CompoteDeviceType: SwiftProtobuf.Enum, Swift.CaseIterabl
 
 }
 
+public nonisolated enum CompotePairingOutcome: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+  case accept // = 1
+  case reject // = 2
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .accept
+    case 2: self = .reject
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .accept: return 1
+    case .reject: return 2
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [CompotePairingOutcome] = [
+    .unspecified,
+    .accept,
+    .reject,
+  ]
+
+}
+
+public nonisolated enum CompotePairingRejectReason: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+
+  /// a human declined the SAS comparison
+  case userRejected // = 1
+
+  /// peer device_id pinned but presented cert DER differs
+  case identityChanged // = 2
+
+  /// too many pairing attempts (see §5 defaults)
+  case rateLimited // = 3
+
+  /// version out of window, or malformed pairing fields
+  case protocolIncompatible // = 4
+
+  /// pairing not completed within the timeout
+  case timeout // = 5
+
+  /// QR one-time token unknown/expired/already used
+  case invalidToken // = 6
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .userRejected
+    case 2: self = .identityChanged
+    case 3: self = .rateLimited
+    case 4: self = .protocolIncompatible
+    case 5: self = .timeout
+    case 6: self = .invalidToken
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .userRejected: return 1
+    case .identityChanged: return 2
+    case .rateLimited: return 3
+    case .protocolIncompatible: return 4
+    case .timeout: return 5
+    case .invalidToken: return 6
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [CompotePairingRejectReason] = [
+    .unspecified,
+    .userRejected,
+    .identityChanged,
+    .rateLimited,
+    .protocolIncompatible,
+    .timeout,
+    .invalidToken,
+  ]
+
+}
+
 /// Every wire frame carries exactly one Envelope.
 public nonisolated struct CompoteEnvelope: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
@@ -96,12 +205,39 @@ public nonisolated struct CompoteEnvelope: Sendable {
     set {body = .battery(newValue)}
   }
 
+  public var pairingRequest: CompotePairingRequest {
+    get {
+      if case .pairingRequest(let v)? = body {return v}
+      return CompotePairingRequest()
+    }
+    set {body = .pairingRequest(newValue)}
+  }
+
+  public var pairingResponse: CompotePairingResponse {
+    get {
+      if case .pairingResponse(let v)? = body {return v}
+      return CompotePairingResponse()
+    }
+    set {body = .pairingResponse(newValue)}
+  }
+
+  public var pairingConfirm: CompotePairingConfirm {
+    get {
+      if case .pairingConfirm(let v)? = body {return v}
+      return CompotePairingConfirm()
+    }
+    set {body = .pairingConfirm(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Body: Equatable, Sendable {
     case identity(CompoteIdentity)
     case ping(CompotePing)
     case battery(CompoteBattery)
+    case pairingRequest(CompotePairingRequest)
+    case pairingResponse(CompotePairingResponse)
+    case pairingConfirm(CompotePairingConfirm)
 
   }
 
@@ -132,6 +268,60 @@ public nonisolated struct CompoteIdentity: Sendable {
   public var tcpPort: UInt32 = 0
 
   public var appVersion: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Step 1: sent by the initiator (the dialer / TLS client).
+public nonisolated struct CompotePairingRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// REQUIRED, exactly 32 random bytes; the initiator's SAS transcript nonce
+  public var pairingNonce: Data = Data()
+
+  /// QR path only: the 16-byte one-time token decoded from the QR; empty for the SAS path
+  public var pairingToken: Data = Data()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Step 2: sent by the responder. ACCEPT means "proceeding, here is my nonce";
+/// REJECT (with reason) declines outright and ends the attempt.
+public nonisolated struct CompotePairingResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// REQUIRED when outcome=ACCEPT, exactly 32 random bytes; omitted on REJECT
+  public var pairingNonce: Data = Data()
+
+  public var outcome: CompotePairingOutcome = .unspecified
+
+  /// set iff outcome=REJECT
+  public var rejectReason: CompotePairingRejectReason = .unspecified
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Steps 3 & 4: sent by BOTH sides after the nonce round-trip. Carries that
+/// side's final decision (a human's SAS confirmation, or the QR auto-confirm).
+public nonisolated struct CompotePairingConfirm: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var outcome: CompotePairingOutcome = .unspecified
+
+  /// set iff outcome=REJECT
+  public var rejectReason: CompotePairingRejectReason = .unspecified
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -173,9 +363,17 @@ nonisolated extension CompoteDeviceType: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0DEVICE_TYPE_UNSPECIFIED\0\u{1}DEVICE_TYPE_PHONE\0\u{1}DEVICE_TYPE_DESKTOP\0")
 }
 
+nonisolated extension CompotePairingOutcome: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0PAIRING_OUTCOME_UNSPECIFIED\0\u{1}PAIRING_OUTCOME_ACCEPT\0\u{1}PAIRING_OUTCOME_REJECT\0")
+}
+
+nonisolated extension CompotePairingRejectReason: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0PAIRING_REJECT_REASON_UNSPECIFIED\0\u{1}PAIRING_REJECT_REASON_USER_REJECTED\0\u{1}PAIRING_REJECT_REASON_IDENTITY_CHANGED\0\u{1}PAIRING_REJECT_REASON_RATE_LIMITED\0\u{1}PAIRING_REJECT_REASON_PROTOCOL_INCOMPATIBLE\0\u{1}PAIRING_REJECT_REASON_TIMEOUT\0\u{1}PAIRING_REJECT_REASON_INVALID_TOKEN\0")
+}
+
 nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Envelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}protocol_version\0\u{3}message_id\0\u{2}\u{e}identity\0\u{1}ping\0\u{1}battery\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}protocol_version\0\u{3}message_id\0\u{2}\u{e}identity\0\u{1}ping\0\u{1}battery\0\u{3}pairing_request\0\u{3}pairing_response\0\u{3}pairing_confirm\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -224,6 +422,45 @@ nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._Mes
           self.body = .battery(v)
         }
       }()
+      case 19: try {
+        var v: CompotePairingRequest?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .pairingRequest(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .pairingRequest(v)
+        }
+      }()
+      case 20: try {
+        var v: CompotePairingResponse?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .pairingResponse(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .pairingResponse(v)
+        }
+      }()
+      case 21: try {
+        var v: CompotePairingConfirm?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .pairingConfirm(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .pairingConfirm(v)
+        }
+      }()
       default: break
       }
     }
@@ -252,6 +489,18 @@ nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._Mes
     case .battery?: try {
       guard case .battery(let v)? = self.body else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 18)
+    }()
+    case .pairingRequest?: try {
+      guard case .pairingRequest(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 19)
+    }()
+    case .pairingResponse?: try {
+      guard case .pairingResponse(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 20)
+    }()
+    case .pairingConfirm?: try {
+      guard case .pairingConfirm(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 21)
     }()
     case nil: break
     }
@@ -327,6 +576,116 @@ nonisolated extension CompoteIdentity: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if lhs.outgoingCapabilities != rhs.outgoingCapabilities {return false}
     if lhs.tcpPort != rhs.tcpPort {return false}
     if lhs.appVersion != rhs.appVersion {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompotePairingRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".PairingRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pairing_nonce\0\u{3}pairing_token\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBytesField(value: &self.pairingNonce) }()
+      case 2: try { try decoder.decodeSingularBytesField(value: &self.pairingToken) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.pairingNonce.isEmpty {
+      try visitor.visitSingularBytesField(value: self.pairingNonce, fieldNumber: 1)
+    }
+    if !self.pairingToken.isEmpty {
+      try visitor.visitSingularBytesField(value: self.pairingToken, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompotePairingRequest, rhs: CompotePairingRequest) -> Bool {
+    if lhs.pairingNonce != rhs.pairingNonce {return false}
+    if lhs.pairingToken != rhs.pairingToken {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompotePairingResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".PairingResponse"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pairing_nonce\0\u{1}outcome\0\u{3}reject_reason\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBytesField(value: &self.pairingNonce) }()
+      case 2: try { try decoder.decodeSingularEnumField(value: &self.outcome) }()
+      case 3: try { try decoder.decodeSingularEnumField(value: &self.rejectReason) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.pairingNonce.isEmpty {
+      try visitor.visitSingularBytesField(value: self.pairingNonce, fieldNumber: 1)
+    }
+    if self.outcome != .unspecified {
+      try visitor.visitSingularEnumField(value: self.outcome, fieldNumber: 2)
+    }
+    if self.rejectReason != .unspecified {
+      try visitor.visitSingularEnumField(value: self.rejectReason, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompotePairingResponse, rhs: CompotePairingResponse) -> Bool {
+    if lhs.pairingNonce != rhs.pairingNonce {return false}
+    if lhs.outcome != rhs.outcome {return false}
+    if lhs.rejectReason != rhs.rejectReason {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompotePairingConfirm: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".PairingConfirm"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}outcome\0\u{3}reject_reason\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularEnumField(value: &self.outcome) }()
+      case 2: try { try decoder.decodeSingularEnumField(value: &self.rejectReason) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.outcome != .unspecified {
+      try visitor.visitSingularEnumField(value: self.outcome, fieldNumber: 1)
+    }
+    if self.rejectReason != .unspecified {
+      try visitor.visitSingularEnumField(value: self.rejectReason, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompotePairingConfirm, rhs: CompotePairingConfirm) -> Bool {
+    if lhs.outcome != rhs.outcome {return false}
+    if lhs.rejectReason != rhs.rejectReason {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
