@@ -47,3 +47,13 @@ gating). Merge `--no-ff`.
 ## Out of scope
 The actual feature plugins (clipboard/etc.); reconnect/backoff polish beyond basic session-liveness;
 app icon; distribution/signing/notarization.
+
+## Status + follow-ups (after Tasks 1-3)
+DONE: macOS real NWListener + Bonjour + persistent identity (27ddf28, 4d60e79); Android real NsdManager discovery + TLS dial + persistent Keystore identity + QR/SAS dial timeout + loopback DEBUG-gated (4c5bee3); **real e2e pair PROVEN** — Android app ↔ real Swift listener, SAS 975 924 both ends, both pinned, "Paired" (e5e4085). Manual Wi-Fi guide: `docs/superpowers/guides/real-pairing-manual-test.md`. Evidence: `docs/superpowers/evidence/2026-07-29-real-peer-e2e/`.
+
+Tracked follow-ups:
+- **QR-token responder mode (PRIMARY-path gap):** the Mac listener runs SAS-only (`tokenPolicy: nil`), so a token-bearing QR dial is rejected — yet onboarding LEADS with "Scan this with your phone." Wire the Mac responder to accept the displayed QR's one-time token (register token → `establishOrPair(tokenPolicy:)`) so the primary QR flow completes e2e; prove Android QR dial → real Mac auto-pin. Until then only SAS/add-by-address is wired e2e.
+- Real mDNS-over-Wi-Fi discovery: verified only on real hardware (emulator NAT blocks multicast) — user manual test.
+- Persistent identity uses a file-protected fallback under ad-hoc signing (macOS) — real Developer-ID signing enables Keychain.
+- Dial in-flight UI indicator (phone stays on prior screen until SAS resolves); friendly device name (mDNS TXT) instead of "your Mac"; NsdManager.resolveService API-34 deprecation.
+- Release-gating: move loopback/dev/self-test source to debug source sets (currently BuildConfig.DEBUG/#if DEBUG guarded).
