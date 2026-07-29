@@ -47,6 +47,27 @@ reliability/battery-opt (optional); reflects revocations; skippable. Target for 
 Impartial review (nav correctness, no-false-pin through the UI path, a11y content descriptions on the
 SAS code + equal-weight actions, Maestro flows non-vacuous, self-test CI preserved). Merge `--no-ff`.
 
+## Tracked follow-ups (from whole-branch review — none blocked the loopback-milestone merge)
+- **Before first RELEASE build (must-fix):** gate all dev scaffolding behind `BuildConfig.DEBUG` /
+  a debug source set — `LoopbackPairing`, `DevScenariosScreen`, the "Developer self-tests" route, and
+  the dev buttons on Welcome. NOTE the entanglement: today even the "production" `onEnterCodeInstead`
+  drives the loopback, because **no real peer transport is wired into the app yet**. So this gating
+  lands together with the **real-peer wiring** (mDNS/`NsdManager` discovery + dial into
+  `establishOrPair` against a real Mac) — a future sub-project alongside the macOS UI. Until then the
+  release build's pairing is intentionally non-functional and should be hidden.
+- **QR real-dial robustness:** `QrInitiator.dial` socket has no connect/read timeout and
+  `QrPairingScreen` has no cancel; a hung real endpoint blocks the single io thread and the watchdog
+  can't close it (only bites a real Mac). Add timeout + cancel with the real-peer wiring.
+- **a11y:** `WaitingScreen` (S2) shows the SAS code without the digit-by-digit contentDescription that
+  S1 has — TalkBack reads it as one number. Add it (matters for the low-vision two-screen case).
+- **Test coverage:** add a Maestro flow for QR-fingerprint-mismatch (currently unit-test only), F1
+  timeout, and T no-peer. Verify CI actually runs the `.maestro/` suite.
+- **APK size:** ABI split / app-bundle (or thin ML Kit variant) before release — bundled model adds
+  ~25MB to the universal APK (~5–6MB per-device).
+- **Persisted revoked-state:** `notificationsEverGranted` is VM-scoped (lost on process death), so the
+  REVOKED-vs-NOT_YET distinction doesn't survive — persist if the Mac "fix on phone" deep link needs it.
+- **F3 "Forget" lands on D1, not A1** (design) — minor; decide during real-peer wiring.
+
 ## Out of scope
 Real Mac-peer pairing (arrives with the macOS UI sub-project — MenuBarExtra + Liquid Glass per
 `compote-macos-ui-requirements`); real mDNS discovery over LAN (manual matrix); high-fidelity visual
