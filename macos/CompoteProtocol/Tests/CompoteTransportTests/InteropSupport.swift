@@ -121,6 +121,12 @@ func interopPresentedLeafDER(_ connection: NWConnection) -> [UInt8]? {
 final class BlockingNWFrameTransport: FrameTransport, @unchecked Sendable {
     private let framed: FramedConnection
 
+    /// Comfortably above the JVM peer's `soTimeout=120_000` so a normal slow-but-live handshake
+    /// never trips it, but a true stall (peer holds the socket open and sends nothing) fails fast
+    /// instead of hanging the test thread — `run-interop.sh` wraps `swift test` with no outer
+    /// timeout, so a hang here would hang CI rather than fail it.
+    private static let frameTimeout: TimeInterval = 130
+
     init(connection: NWConnection) {
         self.framed = FramedConnection(connection: connection)
     }
@@ -129,7 +135,9 @@ final class BlockingNWFrameTransport: FrameTransport, @unchecked Sendable {
         let sem = DispatchSemaphore(value: 0)
         var sendError: Error?
         framed.send(env) { error in sendError = error; sem.signal() }
-        sem.wait()
+        if sem.wait(timeout: .now() + Self.frameTimeout) == .timedOut {
+            throw InteropError.timeout("BlockingNWFrameTransport.writeFrame")
+        }
         if let sendError { throw sendError }
     }
 
@@ -137,7 +145,9 @@ final class BlockingNWFrameTransport: FrameTransport, @unchecked Sendable {
         let sem = DispatchSemaphore(value: 0)
         var result: Result<CompoteEnvelope, Error>?
         framed.receiveOne { r in result = r; sem.signal() }
-        sem.wait()
+        if sem.wait(timeout: .now() + Self.frameTimeout) == .timedOut {
+            throw InteropError.timeout("BlockingNWFrameTransport.readFrame")
+        }
         switch result! {
         case .success(let env):
             return env

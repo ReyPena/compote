@@ -80,6 +80,25 @@ Impartial whole-branch review (protocol correctness, cross-language SAS determin
 only-after-confirm, no code-less path, no `:core:*` platform leakage). Fix blockers. Merge `--no-ff`
 to `main` per the established per-sub-project cadence. Update ledger + memory.
 
+## Tracked follow-ups (from reviews — not merge blockers)
+Recorded from the architecture + whole-branch reviews; address before GA, not required for the M1 gate:
+- **Half-open pairing on lost final ACCEPT (track before GA).** The SAS responder pins when it *writes*
+  its final `PairingConfirm{ACCEPT}`, before confirming the initiator received it. If that last frame is
+  lost: responder=pinned, initiator=unpinned; on reconnect the responder short-circuits to `.ready` and
+  won't service the initiator's re-pair `PairingRequest`. Rare (lost final frame) and user-recoverable
+  (unpair/re-pair). Fix candidates: live-socket "peek the first post-Identity frame" so an already-pinned
+  responder still services a re-pair request, and/or an explicit pairing-completion ack. (Half-open
+  *recovery* logic already exists and is tested at the `Pairing.responder` layer; the gap is wiring it
+  into the live server loop.)
+- **Server-loop enforcement (next sub-project — session/server layer).** `UNPAIRED_IDLE_TIMEOUT` and the
+  §6 "an unpaired connection accepts only pairing bodies" rule live above `:core:transport`. Safe today
+  because `establishOrPair` returns `NeedsPairing` with no `Session`, so no non-pairing body can be routed
+  pre-pin — but the timeout + explicit rejection belong in the connection loop when it's built.
+- **Rig coverage extensions.** Exercise the reverse TLS direction (JVM-initiator / Swift-responder), and
+  replace the cross-language discovery file-shim with real mDNS in the manual matrix (§10 line 161).
+- **`BlockingNWFrameTransport` promotion.** Lives in the Swift test target; promote to `Sources` only if
+  production ever needs synchronous pairing over `NWConnection` (the real app path is async).
+
 ## Out of scope (later sub-projects)
 Pairing **UI** (QR display/scan, SAS confirm screens, permission sequencing — §7.1/§7.3) is a
 separate Android+Mac UI sub-project after the protocol interoperates. Resumable payload transfer +
