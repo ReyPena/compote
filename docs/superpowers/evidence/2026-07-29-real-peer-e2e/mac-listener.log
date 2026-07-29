@@ -1,0 +1,12 @@
+COMPOTE_LISTEN deviceId=mac-harness-e2e
+COMPOTE_LISTEN fingerprint=ff3342d7f9bfeb58781a709b6e7174ec08104f0b5111fdf623770f6fff515103
+COMPOTE_LISTEN trustDir=/private/tmp/claude-501/-Users-rey-Documents-android-mac/fd71af15-b980-42b9-b1af-087dfd65893a/scratchpad/e2e/trust
+COMPOTE_LISTEN listening on 127.0.0.1:55432 (mutual TLS, SAS responder)
+COMPOTE_LISTEN inbound-accepted (awaiting mutual-TLS handshake)
+COMPOTE_LISTEN inbound-tls-ready
+COMPOTE_LISTEN sas=975 924
+COMPOTE_LISTEN sas=975 924
+COMPOTE_LISTEN peerId=da1c6e92-7507-4f1c-b1f4-541856ebb268
+COMPOTE_LISTEN result=pinned
+COMPOTE_LISTEN pinnedPeer=yes
+COMPOTE_LISTEN RESULT=PASS

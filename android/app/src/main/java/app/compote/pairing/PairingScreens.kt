@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.compote.BuildConfig
 import app.compote.ui.theme.CompoteSasCodeStyle
 import app.compote.ui.theme.CompoteTheme
 import java.net.Inet4Address
@@ -92,9 +93,12 @@ fun WelcomeScreen(vm: PairingViewModel) {
         TextButton(onClick = vm::onEnterCodeInstead, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text("Enter code instead")
         }
-        Spacer(Modifier.heightIn(min = 24.dp))
-        TextButton(onClick = vm::onOpenSelfTest) { Text("Developer self-tests") }
-        TextButton(onClick = vm::onOpenScenarios) { Text("Developer: pairing scenarios") }
+        // Developer affordances ship in DEBUG builds only (loopback + dev scenarios are DEBUG-gated).
+        if (BuildConfig.DEBUG) {
+            Spacer(Modifier.heightIn(min = 24.dp))
+            TextButton(onClick = vm::onOpenSelfTest) { Text("Developer self-tests") }
+            TextButton(onClick = vm::onOpenScenarios) { Text("Developer: pairing scenarios") }
+        }
     }
 }
 
@@ -181,7 +185,7 @@ fun DiscoveringScreen(vm: PairingViewModel) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .clickable { vm.onDeviceTapped() }
+                    .clickable { vm.onDeviceTapped(device) }
                     .semantics { contentDescription = "${device.name}, ${device.subtitle}. Tap to pair." },
             ) {
                 Column(Modifier.padding(16.dp)) {
@@ -448,7 +452,7 @@ fun TroubleshooterScreen(vm: PairingViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Button(
-                    onClick = vm::onTroubleshooterRetry,
+                    onClick = { vm.onConnectByAddress(ip) },
                     enabled = ip.isNotBlank(),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) { Text("Connect") }

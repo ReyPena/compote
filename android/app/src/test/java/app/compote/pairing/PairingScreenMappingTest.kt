@@ -41,4 +41,25 @@ class PairingScreenMappingTest {
         assert(s != PairingScreen.FAILED)
         assert(s != PairingScreen.FAILED_MISMATCH)
     }
+
+    // ---- Manual-IP endpoint parsing (the always-available real dial path) ----------------------
+
+    @Test fun manualEndpointParsesHostAndPort() {
+        val ep = parseManualEndpoint("192.168.1.42:57123")
+        assertEquals("192.168.1.42", ep?.host)
+        assertEquals(57123, ep?.port)
+    }
+
+    @Test fun manualEndpointParsesIpv6() {
+        val ep = parseManualEndpoint("[fe80::1]:5000")
+        assertEquals("fe80::1", ep?.host)
+        assertEquals(5000, ep?.port)
+    }
+
+    @Test fun manualEndpointRejectsMissingOrBadPort() {
+        assertEquals(null, parseManualEndpoint("192.168.1.42"))
+        assertEquals(null, parseManualEndpoint("192.168.1.42:"))
+        assertEquals(null, parseManualEndpoint("192.168.1.42:70000"))
+        assertEquals(null, parseManualEndpoint("   "))
+    }
 }

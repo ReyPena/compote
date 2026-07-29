@@ -1,16 +1,22 @@
 package app.compote.pairing
 
+import android.app.Application
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
+import app.compote.BuildConfig
+import app.compote.transport.DeviceIdentity
+import app.compote.transport.FileTrustStore
 import app.compote.transport.InMemoryTrustStore
 import app.compote.transport.Pairing
 import app.compote.transport.PairingResult
 import app.compote.transport.PendingPairing
 import app.compote.transport.QrToken
+import app.compote.transport.TrustStore
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -35,8 +41,17 @@ enum class PairingScreen {
     DEV_SCENARIOS, // debug: pick a failure outcome to drive on-device
 }
 
-/** A discovered peer row for D1. */
-data class FoundDevice(val name: String, val subtitle: String)
+/**
+ * A discovered peer row for D1. [host]/[port] are set for a REAL (NsdManager-resolved or manual-IP)
+ * peer so a tap dials it; they are null for the DEBUG loopback row (which dials the in-process
+ * responder instead).
+ */
+data class FoundDevice(
+    val name: String,
+    val subtitle: String,
+    val host: String? = null,
+    val port: Int = 0,
+)
 
 /**
  * The live grant state a permission-hub (A8) feature row displays. Text-labeled, never color-only
@@ -86,25 +101,48 @@ internal fun screenForResult(result: PairingResult): PairingScreen = when (resul
     -> PairingScreen.FAILED
 }
 
+/** Parses a "host" or "host:port" manual entry (IPv6 in `[...]:port`). Null if unusable. */
+internal fun parseManualEndpoint(input: String): FoundDevice? {
+    val s = input.trim()
+    if (s.isEmpty()) return null
+    val host: String
+    val port: Int
+    if (s.startsWith("[")) {
+        val close = s.indexOf(']')
+        if (close <= 0 || close + 1 >= s.length || s[close + 1] != ':') return null
+        host = s.substring(1, close)
+        port = s.substring(close + 2).toIntOrNull() ?: return null
+    } else {
+        val colon = s.lastIndexOf(':')
+        if (colon <= 0) return null
+        host = s.substring(0, colon)
+        port = s.substring(colon + 1).toIntOrNull() ?: return null
+    }
+    if (port !in 1..65535 || host.isBlank()) return null
+    return FoundDevice(host, "manual address", host, port)
+}
+
 /** Default discovery-empty delay before surfacing the troubleshooter entry (design D1: ~10–15s). */
 private const val DISCOVERY_TIMEOUT_MS_DEFAULT = 12_000L
 
 /**
- * Drives the pairing flow against the in-process [LoopbackPairing] responder. All socket / pairing
- * I/O runs on a single-thread background executor; Compose state is only mutated back on the main
- * thread and only for the CURRENT attempt (a monotonically-increasing [generation] fences out stale
- * callbacks after a cancel / timeout / scenario switch, so a late socket result never overwrites a
- * freshly-shown screen). The flow never fakes success: [PairingScreen.PAIRED] is reached only on a
- * real `PINNED` result; every other [PairingResult] and injected condition maps to its specific
- * failure screen via [screenForResult].
+ * Drives the pairing flow. The PRODUCTION path is the REAL network: [NsdDiscovery] populates D1 with
+ * `_compote._tcp` peers and [PeerDial] dials a resolved / QR / manual-IP endpoint over a real TLS 1.3
+ * socket into [app.compote.transport.Connection.establishOrPair] as INITIATOR. The app's identity is
+ * loaded ONCE from the [IdentityStore] (stable cert DER + deviceId across launches) and pins land in a
+ * persistent [FileTrustStore].
  *
- * Trust discipline: F1/FR/F3 all leave the trust store UNPINNED; only F3 "Forget & pair again"
- * mutates the store, and only by REMOVING the stale pin before re-pairing.
+ * The in-process [LoopbackPairing] responder and the dev scenarios are DEBUG-only ([BuildConfig.DEBUG]
+ * guards every reference), retained solely so the Maestro flows can drive the whole flow on an
+ * emulator (which can't see real mDNS). Release builds contain no loopback.
  *
- * Owned by the Android lifecycle: [onCleared] shuts the executor down and tears the loopback harness
- * down, so a rotation-recreated VM never orphans a background pairing or leaks the harness.
+ * All socket / pairing I/O runs on a single-thread background executor; Compose state is mutated only
+ * on the main thread and only for the CURRENT attempt (a monotonic [generation] fences stale
+ * callbacks after cancel / timeout / scenario switch). The flow never fakes success: [PairingScreen.PAIRED]
+ * is reached only on a real `PINNED` result. [onCleared] shuts the executor, tears down any active
+ * dial/harness, and stops discovery so a rotation-recreated VM leaks nothing.
  */
-class PairingViewModel : ViewModel() {
+class PairingViewModel(app: Application) : AndroidViewModel(app) {
     var screen by mutableStateOf(PairingScreen.WELCOME)
         private set
     var foundDevices by mutableStateOf<List<FoundDevice>>(emptyList())
@@ -136,26 +174,56 @@ class PairingViewModel : ViewModel() {
     var notificationsEverGranted by mutableStateOf(false)
         private set
 
+    private val appCtx = app.applicationContext
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "pairing-io").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
+
+    // ---- Persistent, production-grade state ---------------------------------------------------
+
+    /** Stable device identity (Android-Keystore-sealed on disk), reused across launches. */
+    private val identityStore by lazy { IdentityStore.forApp(appCtx) }
+    @Volatile private var cachedIdentity: DeviceIdentity? = null
+
+    /** Persistent TOFU pin store for the REAL pairing path. */
+    private val productionStore: FileTrustStore = FileTrustStore(File(appCtx.filesDir, "trust"))
+
+    /** Real LAN discovery; lifecycle-scoped (started per attempt, stopped on tap/cancel/clear). */
+    private var nsd: NsdDiscovery? = null
+
+    /** The in-flight REAL dial (SAS or QR); [PeerDial.cancel] tears its socket down. */
+    private var dial: PeerDial? = null
 
     // Injectable timeouts so debug scenarios (and Maestro) don't wait the real 120s / 12s.
     private var pairingTimeoutMs: Long = Pairing.PAIRING_TIMEOUT_MS
     private var discoveryTimeoutMs: Long = DISCOVERY_TIMEOUT_MS_DEFAULT
 
+    // ---- DEBUG-only loopback state ------------------------------------------------------------
+
     private var loopback: LoopbackPairing? = null
     private var pending: PendingPairing? = null
 
-    // The trust store backing the current attempt/scenario. Retained across F3 "Forget & pair
-    // again" so the unpin + re-pair operate on the SAME store the stale pin lived in.
+    // The trust store backing the CURRENT attempt. Real path → productionStore; debug scenarios →
+    // a fresh InMemory store (so scenario runs are hermetic and never touch persistent pins).
+    private var activeStore: TrustStore = productionStore
     private var scenarioStore: InMemoryTrustStore = InMemoryTrustStore()
     private var lastPeerDeviceId: String? = null
+
+    /** Display name of the peer the current attempt is pairing with (for A7 / F3 copy). */
+    private var currentPeerName: String = "your Mac"
 
     // Fences stale background callbacks; bumped on every new attempt and on teardown.
     private var generation = 0
 
     private var pairingWatchdog: Runnable? = null
     private var discoveryWatchdog: Runnable? = null
+
+    init {
+        // Warm the identity so the first real dial is fast (off-main; Keystore + BC key work).
+        io.execute { runCatching { identity() } }
+    }
+
+    private fun identity(): DeviceIdentity =
+        cachedIdentity ?: identityStore.load().also { cachedIdentity = it }
 
     private fun onMain(block: () -> Unit) = main.post(block)
 
@@ -167,12 +235,14 @@ class PairingViewModel : ViewModel() {
     fun onScanQr() {
         qrError = null
         cameraDeniedNotice = false
+        activeStore = productionStore
         screen = PairingScreen.CAMERA_PRIMING
     }
 
     /** A2 → OS camera dialog granted → A3 scanner. */
     fun onCameraGranted() {
         qrError = null
+        activeStore = productionStore
         screen = PairingScreen.QR_SCANNER
     }
 
@@ -185,22 +255,31 @@ class PairingViewModel : ViewModel() {
         onEnterCodeInstead()
     }
 
-    /** Production SAS path: pristine happy-path outcome + production timeouts. */
+    /**
+     * SAS path entry. PRODUCTION: real [NsdDiscovery] browse of `_compote._tcp`. DEBUG: the in-process
+     * loopback responder so the Maestro SAS flow drives the whole choreography on an emulator.
+     */
     fun onEnterCodeInstead() {
         pairingTimeoutMs = Pairing.PAIRING_TIMEOUT_MS
         discoveryTimeoutMs = DISCOVERY_TIMEOUT_MS_DEFAULT
-        scenarioStore = InMemoryTrustStore()
-        beginDiscovery(LoopbackOutcome.PIN)
+        if (BuildConfig.DEBUG) {
+            scenarioStore = InMemoryTrustStore()
+            activeStore = scenarioStore
+            beginDiscovery(LoopbackOutcome.PIN)
+        } else {
+            activeStore = productionStore
+            beginRealDiscovery()
+        }
     }
 
     // ---- QR path (initiator; PRIMARY per §5.3) -------------------------------------------------
 
     /**
-     * Production QR entry: a decoded `compote://pair?...` URI (from the A3 scanner, or the dev
-     * inject feeding the SAME string). Parses it — an unreadable / foreign code sets [qrError] and
-     * stays on A3, never a crash — then dials the encoded endpoint with the scanned `token` + `fp`
-     * on the io thread. The transport verifies the presented leaf's fingerprint against `fp` and
-     * pins DIRECTLY on success (A7) with NO digit compare; a mismatch fails closed → FR (no pin).
+     * Production QR entry: a decoded `compote://pair?...` URI (from the A3 scanner, or the dev inject
+     * feeding the SAME string). Parses it — an unreadable / foreign code sets [qrError] and stays put,
+     * never a crash — then dials the encoded endpoint over a REAL TLS socket ([PeerDial.qr]) with the
+     * scanned `token` + `fp` on the io thread. The transport verifies the presented leaf's fingerprint
+     * against `fp` and pins DIRECTLY on success (A7) with NO digit compare; a mismatch fails closed → FR.
      */
     fun onQrDecoded(uri: String) {
         val parsed = runCatching { QrToken.parse(uri) }.getOrNull()
@@ -209,15 +288,17 @@ class PairingViewModel : ViewModel() {
             return
         }
         qrError = null
-        val store = scenarioStore
+        val store = activeStore
+        currentPeerName = "your Mac"
         screen = PairingScreen.QR_PAIRING
         armPairingWatchdog(generation)
         val gen = generation
-        val macName = loopback?.macName ?: parsed.deviceId
         io.execute {
             try {
-                val result = QrInitiator.dial(parsed, store)
-                onMainIfCurrent(gen) { resolveResult(result, macName) }
+                val dialer = PeerDial(identity(), store)
+                dial = dialer
+                val result = dialer.qr(parsed)
+                onMainIfCurrent(gen) { resolveResult(result, currentPeerName) }
             } catch (t: Throwable) {
                 onMainIfCurrent(gen) {
                     cancelPairingWatchdog()
@@ -228,32 +309,22 @@ class PairingViewModel : ViewModel() {
     }
 
     /**
-     * DEBUG only ("pairing scenarios" route): drive the QR path end-to-end against the loopback
-     * responder without a Mac to scan. Builds a valid `compote://pair?...` from the responder's
-     * identity (its leaf → `fp`, a fresh token its `TokenPolicy` accepts, the loopback endpoint) and
-     * feeds it to [onQrDecoded] — the SAME parse→dial path a real scan uses. [mismatch] encodes a
-     * WRONG `fp` so the transport fails closed (`FINGERPRINT_MISMATCH`) and pins nothing.
+     * DEBUG only ("pairing scenarios" route): drive the QR path end-to-end without a Mac to scan.
+     * Stands up the loopback responder's REAL TLS server, builds a valid `compote://pair?...` from its
+     * identity (its leaf → `fp`, a fresh token its `TokenPolicy` accepts, the bound loopback endpoint),
+     * and feeds it to [onQrDecoded] — so the SAME real parse→[PeerDial.qr] dial a live scan uses runs
+     * against the loopback server over a real socket. [mismatch] encodes a WRONG `fp` so the transport
+     * fails closed (`FINGERPRINT_MISMATCH`) and pins nothing.
      */
     fun startQrScenario(mismatch: Boolean) {
-        cancelPairingWatchdog()
-        cancelDiscoveryWatchdog()
-        val prior = loopback
-        loopback = null
-        pending = null
-        generation++
-        val gen = generation
-        if (prior != null) thread(name = "pairing-teardown", isDaemon = true) { runCatching { prior.close() } }
-
+        if (!BuildConfig.DEBUG) return
+        resetForNewAttempt()
         pairingTimeoutMs = Pairing.PAIRING_TIMEOUT_MS
         scenarioStore = InMemoryTrustStore()
-        sasCode = null
-        pairedWith = null
-        foundDevices = emptyList()
-        showTroubleshooterEntry = false
-        cameraDeniedNotice = false
-        qrError = null
+        activeStore = scenarioStore
         screen = PairingScreen.QR_PAIRING
 
+        val gen = generation
         val outcome = if (mismatch) LoopbackOutcome.QR_FINGERPRINT_MISMATCH else LoopbackOutcome.QR_PIN
         val harness = LoopbackPairing(outcome = outcome, initiatorStore = scenarioStore)
         loopback = harness
@@ -272,7 +343,7 @@ class PairingViewModel : ViewModel() {
 
     // ---- Debug scenario affordance -------------------------------------------------------------
 
-    fun onOpenScenarios() { screen = PairingScreen.DEV_SCENARIOS }
+    fun onOpenScenarios() { if (BuildConfig.DEBUG) screen = PairingScreen.DEV_SCENARIOS }
 
     /**
      * DEBUG only (reached from the "pairing scenarios" route): drive a specific failure/recovery
@@ -280,32 +351,40 @@ class PairingViewModel : ViewModel() {
      * rungs are fast enough for on-device Maestro.
      */
     fun startScenario(outcome: LoopbackOutcome) {
+        if (!BuildConfig.DEBUG) return
         pairingTimeoutMs = if (outcome == LoopbackOutcome.TIMEOUT) 3_000L else Pairing.PAIRING_TIMEOUT_MS
         discoveryTimeoutMs = if (outcome == LoopbackOutcome.NO_PEER) 2_000L else DISCOVERY_TIMEOUT_MS_DEFAULT
         scenarioStore = InMemoryTrustStore()
+        activeStore = scenarioStore
         beginDiscovery(outcome)
     }
 
     // ---- Discovery -----------------------------------------------------------------------------
 
-    private fun beginDiscovery(outcome: LoopbackOutcome) {
-        cancelPairingWatchdog()
-        cancelDiscoveryWatchdog()
-        // New attempt: fence out any stale callback and tear down a prior harness off the main thread.
-        val prior = loopback
-        loopback = null
-        pending = null
-        generation++
-        val gen = generation
-        if (prior != null) thread(name = "pairing-teardown", isDaemon = true) { runCatching { prior.close() } }
-
-        sasCode = null
-        pairedWith = null
-        foundDevices = emptyList()
-        showTroubleshooterEntry = false
+    /**
+     * PRODUCTION discovery: browse `_compote._tcp` via [NsdDiscovery]; each resolved peer becomes a
+     * tappable D1 row carrying its dialable `host:port`. The browse is stopped on tap / cancel / clear.
+     */
+    private fun beginRealDiscovery() {
+        resetForNewAttempt()
         screen = PairingScreen.DISCOVERING
+        armDiscoveryWatchdog(generation)
+        val gen = generation
+        val d = NsdDiscovery(appCtx)
+        nsd = d
+        d.start { peers ->
+            onMainIfCurrent(gen) {
+                foundDevices = peers.map { FoundDevice(it.name, "on this network", it.host, it.port) }
+            }
+        }
+    }
 
-        armDiscoveryWatchdog(gen)
+    /** DEBUG discovery: the in-process loopback responder appears as the single tappable D1 row. */
+    private fun beginDiscovery(outcome: LoopbackOutcome) {
+        resetForNewAttempt()
+        screen = PairingScreen.DISCOVERING
+        armDiscoveryWatchdog(generation)
+        val gen = generation
 
         if (outcome == LoopbackOutcome.NO_PEER) {
             // Never start a responder → discovery stays empty → troubleshooter (T).
@@ -315,6 +394,7 @@ class PairingViewModel : ViewModel() {
         val harness = LoopbackPairing(outcome = outcome, initiatorStore = scenarioStore)
         loopback = harness
         lastPeerDeviceId = harness.peerDeviceId
+        currentPeerName = harness.macName
         io.execute {
             try {
                 harness.startResponder()
@@ -325,9 +405,63 @@ class PairingViewModel : ViewModel() {
         }
     }
 
-    fun onDeviceTapped() {
-        val harness = loopback ?: return
-        // Stay on D1 until the SAS surfaces; stop nagging the troubleshooter, start the stall timer.
+    /** D1 row tap. A real peer ([FoundDevice.host] set) dials over TLS; the loopback row (DEBUG) dials
+     *  the in-process responder. */
+    fun onDeviceTapped(device: FoundDevice? = null) {
+        val loop = loopback
+        if (BuildConfig.DEBUG && loop != null && device?.host == null) {
+            dialLoopback(loop)
+            return
+        }
+        val host = device?.host ?: return
+        currentPeerName = device.name
+        dialSasReal(host, device.port, device.name)
+    }
+
+    /** Manual "Add by address" (troubleshooter, §5.2) — the always-available real dial path. */
+    fun onConnectByAddress(input: String) {
+        val ep = parseManualEndpoint(input) ?: return
+        val host = ep.host ?: return
+        activeStore = productionStore
+        // A manual dial has no discovery step, so drive straight to the pairing choreography.
+        resetForNewAttempt()
+        currentPeerName = ep.name
+        dialSasReal(host, ep.port, ep.name)
+    }
+
+    /** SAS initiator over a REAL TLS socket to [host]:[port]. */
+    private fun dialSasReal(host: String, port: Int, name: String) {
+        stopNsd()
+        cancelDiscoveryWatchdog()
+        armPairingWatchdog(generation)
+        val gen = generation
+        val store = productionStore
+        io.execute {
+            try {
+                val dialer = PeerDial(identity(), store)
+                dial = dialer
+                when (val oc = dialer.sas(host, port)) {
+                    is ConnectOutcome.NeedsConfirm -> {
+                        pending = oc.pending
+                        onMainIfCurrent(gen) {
+                            sasCode = oc.pending.sasCode
+                            screen = PairingScreen.SAS_CONFIRM
+                        }
+                    }
+                    is ConnectOutcome.Resolved ->
+                        onMainIfCurrent(gen) { resolveResult(oc.result, name) }
+                }
+            } catch (t: Throwable) {
+                onMainIfCurrent(gen) {
+                    cancelPairingWatchdog()
+                    screen = PairingScreen.FAILED
+                }
+            }
+        }
+    }
+
+    /** DEBUG: dial the in-process loopback responder (Maestro SAS flow). */
+    private fun dialLoopback(harness: LoopbackPairing) {
         cancelDiscoveryWatchdog()
         armPairingWatchdog(generation)
         val gen = generation
@@ -357,13 +491,13 @@ class PairingViewModel : ViewModel() {
 
     fun onConfirm() {
         val p = pending ?: return
-        val macName = loopback?.macName ?: "your Mac"
+        val name = currentPeerName
         screen = PairingScreen.WAITING
         val gen = generation
         io.execute {
             try {
                 val result = p.confirm()
-                onMainIfCurrent(gen) { resolveResult(result, macName) }
+                onMainIfCurrent(gen) { resolveResult(result, name) }
             } catch (t: Throwable) {
                 onMainIfCurrent(gen) {
                     cancelPairingWatchdog()
@@ -378,7 +512,9 @@ class PairingViewModel : ViewModel() {
         cancelPairingWatchdog()
         val p = pending
         val h = loopback
+        val d = dial
         loopback = null
+        dial = null
         pending = null
         generation++
         sasCode = null
@@ -386,26 +522,27 @@ class PairingViewModel : ViewModel() {
         io.execute {
             runCatching { p?.reject() } // write reject before closing the socket underneath it
             runCatching { h?.close() }
+            runCatching { d?.cancel() }
         }
     }
 
-    /** Terminal mapping for a completed result. Only PINNED keeps the harness through to A7. */
-    private fun resolveResult(result: PairingResult, macName: String) {
+    /** Terminal mapping for a completed result. Only PINNED keeps the peer through to A7. */
+    private fun resolveResult(result: PairingResult, name: String) {
         cancelPairingWatchdog()
         when (val target = screenForResult(result)) {
             PairingScreen.PAIRED -> {
-                pairedWith = macName
+                pairedWith = name
                 screen = PairingScreen.PAIRED
-                teardownHarnessKeepStore()
+                teardownActivePeer()
             }
             PairingScreen.FAILED_IDENTITY -> {
-                identityChangedName = macName
+                identityChangedName = name
                 screen = PairingScreen.FAILED_IDENTITY
-                teardownHarnessKeepStore() // no pin written; only "Forget" mutates the store (removes).
+                teardownActivePeer() // no pin written; only "Forget" mutates the store (removes).
             }
             else -> {
                 screen = target
-                teardownHarnessKeepStore()
+                teardownActivePeer()
             }
         }
     }
@@ -414,20 +551,24 @@ class PairingViewModel : ViewModel() {
 
     /**
      * F3 recovery. Clears the stale pin from the trust store (the ONLY store mutation in the whole
-     * flow, and it only REMOVES), then restarts pairing against a fresh responder reusing the same
-     * store — which now evaluates the fresh cert as UNKNOWN → pairs → re-pins.
+     * flow, and it only REMOVES), then restarts pairing — DEBUG reuses the loopback against the same
+     * store, PRODUCTION re-runs real discovery so the fresh cert evaluates UNKNOWN → pairs → re-pins.
      */
     fun onForgetAndPairAgain() {
-        lastPeerDeviceId?.let { scenarioStore.unpin(it) }
+        lastPeerDeviceId?.let { activeStore.unpin(it) }
         identityChangedName = null
         pairingTimeoutMs = Pairing.PAIRING_TIMEOUT_MS
         discoveryTimeoutMs = DISCOVERY_TIMEOUT_MS_DEFAULT
-        beginDiscovery(LoopbackOutcome.PIN) // reuses scenarioStore (now unpinned)
+        if (BuildConfig.DEBUG && activeStore === scenarioStore) {
+            beginDiscovery(LoopbackOutcome.PIN) // reuses scenarioStore (now unpinned)
+        } else {
+            beginRealDiscovery()
+        }
     }
 
     fun onOpenTroubleshooter() { screen = PairingScreen.TROUBLESHOOTER }
 
-    /** Troubleshooter retry / add-by-IP escape → re-run discovery (informational stub rungs). */
+    /** Troubleshooter retry → re-run discovery. */
     fun onTroubleshooterRetry() = onEnterCodeInstead()
 
     // ---- Cancels / navigation ------------------------------------------------------------------
@@ -436,12 +577,18 @@ class PairingViewModel : ViewModel() {
     fun onBackToWelcome() {
         cancelPairingWatchdog()
         cancelDiscoveryWatchdog()
+        stopNsd()
         val h = loopback
+        val d = dial
         loopback = null
+        dial = null
         pending = null
         generation++
         resetStateToWelcome()
-        io.execute { runCatching { h?.close() } }
+        io.execute {
+            runCatching { h?.close() }
+            runCatching { d?.cancel() }
+        }
     }
 
     /** A7 "Continue" → A8 permission hub (the landing target after pairing, §7.3/§7.4). */
@@ -460,7 +607,7 @@ class PairingViewModel : ViewModel() {
 
     fun onRetryFromFailed() = onBackToWelcome()
 
-    fun onOpenSelfTest() { screen = PairingScreen.SELF_TEST }
+    fun onOpenSelfTest() { if (BuildConfig.DEBUG) screen = PairingScreen.SELF_TEST }
 
     private fun resetStateToWelcome() {
         sasCode = null
@@ -473,11 +620,46 @@ class PairingViewModel : ViewModel() {
         screen = PairingScreen.WELCOME
     }
 
-    private fun teardownHarnessKeepStore() {
-        val h = loopback
+    /** Fence stale callbacks + tear down any prior peer/discovery off the main thread, then clear D1. */
+    private fun resetForNewAttempt() {
+        cancelPairingWatchdog()
+        cancelDiscoveryWatchdog()
+        stopNsd()
+        val priorLoop = loopback
+        val priorDial = dial
         loopback = null
+        dial = null
         pending = null
-        io.execute { runCatching { h?.close() } }
+        generation++
+        sasCode = null
+        pairedWith = null
+        foundDevices = emptyList()
+        showTroubleshooterEntry = false
+        qrError = null
+        if (priorLoop != null || priorDial != null) {
+            thread(name = "pairing-teardown", isDaemon = true) {
+                runCatching { priorLoop?.close() }
+                runCatching { priorDial?.cancel() }
+            }
+        }
+    }
+
+    private fun teardownActivePeer() {
+        val h = loopback
+        val d = dial
+        loopback = null
+        dial = null
+        pending = null
+        io.execute {
+            runCatching { h?.close() }
+            runCatching { d?.cancel() }
+        }
+    }
+
+    private fun stopNsd() {
+        val d = nsd
+        nsd = null
+        d?.stop()
     }
 
     // ---- Watchdogs -----------------------------------------------------------------------------
@@ -499,17 +681,24 @@ class PairingViewModel : ViewModel() {
     }
 
     private fun onPairingTimeout() {
-        // The attempt stalled past PAIRING_TIMEOUT → F1. Fence the in-flight io callback and tear
-        // the harness down on a SEPARATE thread (the io thread may be blocked in connectInitiator;
-        // closing the sockets from here is what unblocks it). Leaves the store UNPINNED.
+        // The attempt stalled past PAIRING_TIMEOUT → F1. Fence the in-flight io callback and tear the
+        // peer down on a SEPARATE thread (the io thread may be blocked in the dial; closing the
+        // socket/harness from here is what unblocks it). Leaves the store UNPINNED.
         val h = loopback
+        val d = dial
         loopback = null
+        dial = null
         pending = null
         generation++
         sasCode = null
         foundDevices = emptyList()
         screen = PairingScreen.FAILED_EXPIRED
-        if (h != null) thread(name = "pairing-timeout-close", isDaemon = true) { runCatching { h.close() } }
+        if (h != null || d != null) {
+            thread(name = "pairing-timeout-close", isDaemon = true) {
+                runCatching { h?.close() }
+                runCatching { d?.cancel() }
+            }
+        }
     }
 
     private fun armDiscoveryWatchdog(gen: Int) {
@@ -531,12 +720,18 @@ class PairingViewModel : ViewModel() {
     override fun onCleared() {
         cancelPairingWatchdog()
         cancelDiscoveryWatchdog()
+        stopNsd()
         val h = loopback
+        val d = dial
         loopback = null
+        dial = null
         pending = null
         generation++
         // Drain any in-flight pairing work, then close, then stop the executor.
-        io.execute { runCatching { h?.close() } }
+        io.execute {
+            runCatching { h?.close() }
+            runCatching { d?.cancel() }
+        }
         io.shutdown()
         runCatching { io.awaitTermination(3, TimeUnit.SECONDS) }
         io.shutdownNow()

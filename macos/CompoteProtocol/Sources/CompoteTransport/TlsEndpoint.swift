@@ -90,11 +90,19 @@ public enum TlsEndpoint {
 
     // MARK: - Listener
 
+    /// Binds a mutual-TLS `NWListener`. Pass `service` to additionally advertise the listener's
+    /// bound port over Bonjour (so real peers can discover it); pass `stateHandler` to observe the
+    /// full listener lifecycle (e.g. the app layer detecting a Local-Network `PolicyDenied` from a
+    /// `.waiting`/`.failed` transition — `ready` alone only signals a successful bind). `queue`
+    /// governs the listener's own callbacks (state + `newConnectionHandler`).
     public static func listen(
         identity: DeviceIdentity,
         trustStore: TrustStore,
         expectedDeviceID: String?,
         on port: UInt16,
+        service: NWListener.Service? = nil,
+        queue: DispatchQueue = .global(),
+        stateHandler: ((NWListener.State) -> Void)? = nil,
         ready: @escaping (UInt16) -> Void,
         onConnection: @escaping (NWConnection) -> Void
     ) throws -> NWListener {
@@ -102,6 +110,7 @@ public enum TlsEndpoint {
                                      expectedDeviceID: expectedDeviceID, isServer: true)
         let params = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
         params.allowLocalEndpointReuse = true
+        if service != nil { params.includePeerToPeer = true }
 
         let listener: NWListener
         do {
@@ -114,14 +123,19 @@ public enum TlsEndpoint {
             throw TlsEndpointError.listenerCreationFailed(String(describing: error))
         }
 
+        // Advertising the service over Bonjour is what surfaces the macOS Local-Network prompt on
+        // first use; the listener still serves real application traffic on its bound port.
+        if let service { listener.service = service }
+
         listener.stateUpdateHandler = { state in
+            stateHandler?(state)
             if case .ready = state {
                 let actual = listener.port?.rawValue ?? port
                 ready(actual)
             }
         }
         listener.newConnectionHandler = onConnection
-        listener.start(queue: .global())
+        listener.start(queue: queue)
         return listener
     }
 

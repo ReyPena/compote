@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import CompoteProtocol
 import CompoteTransport
 
 /// The three onboarding screens of the pairing displayer flow (Task 2):
@@ -32,8 +33,10 @@ enum LocalNetworkGrant: Equatable {
 final class OnboardingModel {
     var step: OnboardingStep = .welcome
 
-    /// Stubbed grant state for M2. Toggled by a `#if DEBUG` control so the
-    /// `PolicyDenied` recovery banner (MR1) can be shown without a real deny.
+    /// Local-Network authorization state for M2, now driven by the REAL listener's
+    /// `stateUpdateHandler`: `.granted` once the listener binds + advertises, `.denied`
+    /// on a policy denial (drives the MR1 recovery banner). A `#if DEBUG` control can
+    /// still force it for verification.
     var localNetworkGrant: LocalNetworkGrant = .undetermined
 
     // MARK: M3 show-the-code material
@@ -43,26 +46,30 @@ final class OnboardingModel {
     /// the source of truth, so the countdown starts at 2:00 and auto-refreshes.
     static let tokenTTL: TimeInterval = 120
 
-    /// A stubbed, well-known listener port. Real resolution (the mDNS-advertised
-    /// port + a resolved IP) lands with discovery wiring; the QR `ep` and the
-    /// displayed add-by-IP address use this same value so they always agree.
-    static let stubbedPort = 5220
-
-    /// The Mac's own identity — the QR encodes this device's id + cert fingerprint.
+    /// The Mac's own identity — the QR encodes this device's id + cert fingerprint,
+    /// and the real listener presents it as its mutual-TLS `SecIdentity`.
     private(set) var identity: DeviceIdentity?
+
+    /// The app's `CompoteIdentity` (capabilities + device_id) exchanged over the wire.
+    private let compoteIdentity: CompoteIdentity
+    /// Persistent TOFU pin store for real pairings (never the loopback's in-memory store).
+    private let trustStore: TrustStore
+
+    /// The real inbound network path: advertises `_compote._tcp`, accepts inbound peers,
+    /// and feeds each into the responder pairing flow. Production, not DEBUG.
+    let listener: ListenerService
 
     /// Friendly device name (for the M3 address block + "Waiting for …" copy).
     let deviceName: String
-    /// Resolvable host used for the QR `ep` and the shown address (stubbed:
-    /// this Mac's `.local` hostname until real IP resolution exists).
-    let host: String
-    var port: Int { Self.stubbedPort }
+    /// Resolvable host for the QR `ep` and the shown address — the real advertised IP
+    /// once the listener binds, this Mac's hostname until then.
+    private(set) var host: String
+    /// The real bound listener port, or 0 until the listener has advertised.
+    private(set) var port: Int = 0
 
     /// Canonical `compote://pair?...` URI built by `QrToken.build`. Rendered as a
     /// real, scannable QR by `QRCodeView` (CoreImage).
     private(set) var qrURI: String = ""
-    /// Grouped 6-digit SAS ("NNN NNN") — the no-camera fallback code (§5.3).
-    private(set) var sasCode: String = "— — —"
     /// One-time token expiry; drives the M3 countdown + auto-refresh.
     private(set) var expiresAt: Date = .distantFuture
 
@@ -90,8 +97,61 @@ final class OnboardingModel {
     init() {
         self.deviceName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         self.host = ProcessInfo.processInfo.hostName
-        self.identity = try? DeviceIdentity.generate()
+        let device = IdentityStore.loadOrCreate()   // stable across launches (Keychain / container)
+        self.identity = device
+        self.compoteIdentity = OnboardingModel.makeCompoteIdentity(deviceID: device.deviceID)
+        self.trustStore = OnboardingModel.makeTrustStore()
+        self.listener = ListenerService(device: device, identity: compoteIdentity, trustStore: trustStore)
         regenerate()
+        wireListener()
+    }
+
+    /// Wires the real listener's outcomes into the flow: a bound endpoint updates the QR + shown
+    /// address (and marks Local-Network granted), a policy denial drives MR1, and a real inbound
+    /// peer starts the responder pairing screens.
+    private func wireListener() {
+        listener.onAdvertising = { [weak self] host, port in
+            guard let self else { return }
+            self.host = host
+            self.port = Int(port)
+            self.localNetworkGrant = .granted
+            self.regenerate()      // rebuild the QR + address against the REAL endpoint
+        }
+        listener.onDenied = { [weak self] in
+            guard let self else { return }
+            self.localNetworkGrant = .denied
+            if self.step == .showCode { self.step = .localNetwork }   // surface the MR1 banner (M2)
+        }
+        listener.onInboundSession = { [weak self] session in
+            guard let self else { session.teardown(); return }
+            // Only service a real inbound peer while showing the code; never hijack an in-flight
+            // attempt or a terminal screen.
+            guard self.step == .showCode else { session.teardown(); return }
+            self.step = .pairing
+            self.pairing.start(session)
+        }
+    }
+
+    /// Builds the app's `CompoteIdentity` (capabilities + device_id) for the wire handshake.
+    private static func makeCompoteIdentity(deviceID: String) -> CompoteIdentity {
+        var id = CompoteIdentity()
+        id.deviceID = deviceID
+        id.deviceType = .desktop
+        id.protocolVersion = 1
+        id.incomingCapabilities = ["compote.ping"]
+        id.outgoingCapabilities = ["compote.ping"]
+        return id
+    }
+
+    /// Persistent TOFU store under Application Support; falls back to in-memory if unavailable.
+    private static func makeTrustStore() -> TrustStore {
+        let fm = FileManager.default
+        if let base = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                  appropriateFor: nil, create: true) {
+            let dir = base.appendingPathComponent("Compote/trust", isDirectory: true)
+            if let store = try? FileTrustStore(directory: dir) { return store }
+        }
+        return InMemoryTrustStore()
     }
 
     // MARK: Pairing navigation
@@ -137,15 +197,13 @@ final class OnboardingModel {
         step = next
     }
 
-    /// M2 Continue: in a real run this fires the first browse/advertise, which
-    /// surfaces the macOS Local-Network prompt. Here we model the Allow outcome
-    /// (the denied path is reachable via the debug toggle) and proceed to M3.
+    /// M2 Continue: starts the real listener/advertiser, which fires the macOS Local-Network prompt
+    /// on first use. Advances to M3 optimistically; the listener's real callbacks then refine the
+    /// shown endpoint (`onAdvertising`) or bounce back here with the MR1 banner (`onDenied`).
     func continueFromPriming() {
-        if localNetworkGrant != .denied {
-            localNetworkGrant = .granted
-            advance(to: .showCode)
-        }
-        // If already denied, the MR1 banner stays up until access is restored.
+        guard localNetworkGrant != .denied else { return }   // MR1 stays up until access is restored
+        listener.start()
+        advance(to: .showCode)
     }
 
     // MARK: Token / QR / SAS regeneration ("Show a new code")
@@ -153,6 +211,10 @@ final class OnboardingModel {
     /// Regenerates the one-time token and rebuilds the QR URI + SAS code, resetting
     /// the expiry countdown. Called on entry to M3, on manual refresh, and on TTL
     /// expiry auto-refresh.
+    ///
+    /// The real SAS is NOT shown here — it can only be derived AFTER a peer connects and the
+    /// commit-reveal completes (PROTOCOL.md §5.1/§7.9). It appears on the S1′ confirm screen once a
+    /// real phone connects; M3 shows only the QR + the Mac's real address + the token countdown.
     func regenerate() {
         let fresh = Data((0..<QrToken.tokenLen).map { _ in UInt8.random(in: 0...255) })
         token = fresh
@@ -161,34 +223,8 @@ final class OnboardingModel {
             qrURI = (try? QrToken.build(
                 host: host, port: port, deviceID: identity.deviceID,
                 certDER: certDER, token: fresh)) ?? ""
-            sasCode = Self.demonstrativeSas(selfCertDER: certDER)
         }
         expiresAt = Date().addingTimeInterval(Self.tokenTTL)
-    }
-
-    /// A representative SAS for M3, computed by the REAL `Sas.derive`. A true SAS
-    /// needs both parties' (cert, nonce) pairs, which only exist once a phone
-    /// connects (the S1′ handshake in a later task). Until then we stand in an
-    /// ephemeral peer identity + fresh nonces so the displayed code is a valid,
-    /// protocol-shaped grouped code that changes on every refresh. The real
-    /// two-sided derivation replaces this when the responder handshake lands.
-    private static func demonstrativeSas(selfCertDER: Data) -> String {
-        guard let peer = try? DeviceIdentity.generate() else { return "— — —" }
-        let nonceSelf = Data((0..<Sas.nonceLen).map { _ in UInt8.random(in: 0...255) })
-        let noncePeer = Data((0..<Sas.nonceLen).map { _ in UInt8.random(in: 0...255) })
-        return (try? Sas.derive(
-            certI: Data(peer.certificateDER), nonceI: noncePeer,
-            certR: selfCertDER, nonceR: nonceSelf)) ?? "— — —"
-    }
-
-    /// Digit-by-digit accessibility label for the SAS per §7.9: spoken
-    /// "eight, two, two … six, four, six" rather than as one large number.
-    var sasAccessibilityLabel: String {
-        let groups = sasCode.split(separator: " ")
-        let spoken = groups
-            .map { $0.map(String.init).joined(separator: ", ") }
-            .joined(separator: ",   ")   // longer pause between groups
-        return spoken.isEmpty ? sasCode : spoken
     }
 
     /// `mm:ss` remaining until the current token expires (clamped at 0).

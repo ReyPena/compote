@@ -26,6 +26,8 @@ struct CompoteApp: App {
         #if DEBUG
         DebugSnapshot.runIfRequested()
         LoopbackSelfTest.runIfRequested()
+        RealListenerSelfTest.runIfRequested()
+        IdentitySelfTest.runIfRequested()
         AppStateSelfTest.runIfRequested()
         #endif
     }

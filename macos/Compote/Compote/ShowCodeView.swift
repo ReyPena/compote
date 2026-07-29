@@ -26,7 +26,7 @@ struct ShowCodeView: View {
 
             qrHero
             waitingStatus
-            sasFallback
+            noCameraGuidance
             addressBlock
 
             HStack(spacing: 12) {
@@ -90,22 +90,21 @@ struct ShowCodeView: View {
         .font(.callout)
     }
 
-    // No-camera fallback: the grouped SAS in large, high-contrast type on an
-    // opaque container that guarantees contrast (§4 / HIG). Read digit-by-digit.
-    private var sasFallback: some View {
-        VStack(spacing: 8) {
-            Text("No camera? Use this code instead:")
-                .font(.callout.weight(.medium))
+    // No-camera path: there is deliberately NO pre-connection code here — a real pairing code (SAS)
+    // can only be derived once a phone connects and the commit-reveal completes (PROTOCOL.md §5.1),
+    // and it is shown on the next screen. Instead, guide the user to dial this Mac by address.
+    private var noCameraGuidance: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "keyboard")
+                .font(.title3)
                 .foregroundStyle(.secondary)
-            Text(onboarding.sasCode)
-                .font(.compoteSAS(40).monospacedDigit())
-                .kerning(2)
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 26).padding(.vertical, 12)
-                .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.12)))
-                .accessibilityLabel(Text(onboarding.sasAccessibilityLabel))
+            Text("No camera? On your phone tap **Enter address instead** and type the address below. You'll then check a matching code on both devices.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: 420, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     #if DEBUG
