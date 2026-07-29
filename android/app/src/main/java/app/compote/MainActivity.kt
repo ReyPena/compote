@@ -14,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +22,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import app.compote.pairing.DiscoveringScreen
+import app.compote.pairing.PairedScreen
+import app.compote.pairing.PairingScreen
+import app.compote.pairing.PairingViewModel
+import app.compote.pairing.QrStubScreen
+import app.compote.pairing.SasConfirmScreen
+import app.compote.pairing.WaitingScreen
+import app.compote.pairing.WelcomeScreen
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
@@ -29,7 +38,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    SelfTestScreen()
+                    val vm = remember { PairingViewModel() }
+                    when (vm.screen) {
+                        PairingScreen.WELCOME -> WelcomeScreen(vm)
+                        PairingScreen.QR_STUB -> QrStubScreen(vm)
+                        PairingScreen.DISCOVERING -> DiscoveringScreen(vm)
+                        PairingScreen.SAS_CONFIRM -> SasConfirmScreen(vm)
+                        PairingScreen.WAITING -> WaitingScreen(vm)
+                        PairingScreen.PAIRED -> PairedScreen(vm)
+                        PairingScreen.SELF_TEST -> SelfTestScreen(onBack = vm::onBackToWelcome)
+                    }
                 }
             }
         }
@@ -39,7 +57,7 @@ class MainActivity : ComponentActivity() {
 private const val TRANSPORT_LOG_TAG = "TransportSelfTest"
 
 @Composable
-fun SelfTestScreen() {
+fun SelfTestScreen(onBack: () -> Unit) {
     var result by remember { mutableStateOf<SelfTestResult?>(null) }
     var transportResult by remember { mutableStateOf<TransportSelfTestResult?>(null) }
     var transportRunning by remember { mutableStateOf(false) }
@@ -80,5 +98,6 @@ fun SelfTestScreen() {
                  style = MaterialTheme.typography.titleMedium)
             r.lines.forEach { line -> Text(text = line) }
         }
+        TextButton(onClick = onBack) { Text("Back to pairing") }
     }
 }

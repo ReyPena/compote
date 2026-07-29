@@ -2,6 +2,9 @@ appId: app.compote
 ---
 - launchApp:
     clearState: true
+# Pairing is now the launch destination (A1). The self-tests live behind a debug route.
+- assertVisible: "Connect your Mac."
+- tapOn: "Developer self-tests"
 - assertVisible: "Compote Self-Test"
 - tapOn: "Run self-test"
 - assertVisible: "SELF-TEST: PASS"
