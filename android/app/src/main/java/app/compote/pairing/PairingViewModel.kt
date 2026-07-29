@@ -25,6 +25,7 @@ enum class PairingScreen {
     SAS_CONFIRM,
     WAITING,
     PAIRED,
+    PERMISSION_HUB, // A8 — resumable grant-at-first-use hub (§7.3), landing target after A7
     TROUBLESHOOTER, // T  — device-not-found ladder
     FAILED_MISMATCH, // FR — codes didn't match / rejected
     FAILED_EXPIRED, // F1 — code expired / timeout
@@ -36,6 +37,33 @@ enum class PairingScreen {
 
 /** A discovered peer row for D1. */
 data class FoundDevice(val name: String, val subtitle: String)
+
+/**
+ * The live grant state a permission-hub (A8) feature row displays. Text-labeled, never color-only
+ * (§7.9): the chip's label IS the state. [NOT_YET] = never granted (grant-at-first-use); [REVOKED] =
+ * was granted, then turned off in system settings (detected on ON_RESUME); [OPTIONAL] = a nicety with
+ * no runtime permission that the user hasn't opted into yet; [GRANTED] = live-on.
+ */
+enum class PermStatus { GRANTED, NOT_YET, OPTIONAL, REVOKED }
+
+/**
+ * Pure classifier for the "Notifications on Mac" row (POST_NOTIFICATIONS on Android 13+). Kept
+ * Android-free so the NOT_YET vs REVOKED distinction is unit-testable without a device. [enabled]
+ * is the live system state; [wasEverGranted] is remembered across resumes so a grant-then-revoke in
+ * system settings surfaces as REVOKED rather than a bland NOT_YET when the user returns.
+ */
+internal fun notificationStatus(enabled: Boolean, wasEverGranted: Boolean): PermStatus = when {
+    enabled -> PermStatus.GRANTED
+    wasEverGranted -> PermStatus.REVOKED
+    else -> PermStatus.NOT_YET
+}
+
+/**
+ * Pure classifier for the "Reliability (battery optimization)" row. This is optional (never blocks):
+ * GRANTED once the app is exempt from battery optimization, OPTIONAL otherwise.
+ */
+internal fun batteryOptStatus(ignoringOptimizations: Boolean): PermStatus =
+    if (ignoringOptimizations) PermStatus.GRANTED else PermStatus.OPTIONAL
 
 /**
  * Pure mapping from a completed [PairingResult] to the screen it should land on. Extracted so the
@@ -98,6 +126,14 @@ class PairingViewModel : ViewModel() {
 
     /** A3: a transient "that's not a Compote code" message for an unreadable / foreign QR (§A3). */
     var qrError by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * A8: remembers whether POST_NOTIFICATIONS was ever observed as granted this session, so the hub
+     * can tell NOT_YET (never granted) apart from REVOKED (granted, then turned off in Settings) when
+     * the row is re-checked on resume. Sticky-true; only the live system state can flip a chip back.
+     */
+    var notificationsEverGranted by mutableStateOf(false)
         private set
 
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "pairing-io").apply { isDaemon = true } }
@@ -408,7 +444,19 @@ class PairingViewModel : ViewModel() {
         io.execute { runCatching { h?.close() } }
     }
 
-    fun onContinueFromPaired() = onBackToWelcome()
+    /** A7 "Continue" → A8 permission hub (the landing target after pairing, §7.3/§7.4). */
+    fun onContinueFromPaired() { screen = PairingScreen.PERMISSION_HUB }
+
+    /**
+     * A8 records a POST_NOTIFICATIONS grant result. Sticky-true: once granted, a later revoke in
+     * system settings is what the ON_RESUME re-check reads back as REVOKED (via [notificationStatus]).
+     */
+    fun noteNotificationsGranted(granted: Boolean) {
+        if (granted) notificationsEverGranted = true
+    }
+
+    /** A8 "Done for now" — the hub is skippable, never a gate (§7.3). Dismisses to the start. */
+    fun onDonePermissionHub() = onBackToWelcome()
 
     fun onRetryFromFailed() = onBackToWelcome()
 

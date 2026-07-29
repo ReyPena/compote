@@ -1,13 +1,20 @@
 package app.compote.pairing
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.LinkAddress
 import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -26,9 +34,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +51,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.net.Inet4Address
 
 /** A1 — Welcome / pairing entry (pair before permission asks, §7.3). */
@@ -494,5 +507,191 @@ fun PairedScreen(vm: PairingViewModel) {
         Button(onClick = vm::onContinueFromPaired, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Continue")
         }
+    }
+}
+
+// ---- A8 permission status hub ------------------------------------------------------------------
+
+/** Live system read: are notifications (POST_NOTIFICATIONS on 13+) currently enabled for this app? */
+private fun notificationsEnabled(context: Context): Boolean =
+    NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+/** Live system read: is the app exempt from battery optimization (the "reliability" opt-in)? */
+private fun ignoringBatteryOptimizations(context: Context): Boolean {
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+    return pm.isIgnoringBatteryOptimizations(context.packageName)
+}
+
+/** Opens this app's system notification settings (pre-13, or to recover a revoked grant). */
+private fun openAppNotificationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    runCatching { context.startActivity(intent) }.onFailure { openAppDetails(context) }
+}
+
+/** Opens the battery-optimization settings list so the user can exempt Compote (optional, §7.4). */
+private fun openBatteryOptimizationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+    try {
+        context.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        openAppDetails(context)
+    }
+}
+
+private fun openAppDetails(context: Context) {
+    runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+        )
+    }
+}
+
+private fun statusLabel(status: PermStatus): String = when (status) {
+    PermStatus.GRANTED -> "Granted"
+    PermStatus.NOT_YET -> "Not yet"
+    PermStatus.OPTIONAL -> "Optional"
+    PermStatus.REVOKED -> "Revoked"
+}
+
+/** A text-labeled status chip (never color alone, §7.9): the label itself carries the meaning. */
+@Composable
+private fun StatusChip(status: PermStatus) {
+    val scheme = MaterialTheme.colorScheme
+    val (bg, fg) = when (status) {
+        PermStatus.GRANTED -> scheme.primaryContainer to scheme.onPrimaryContainer
+        PermStatus.REVOKED -> scheme.errorContainer to scheme.onErrorContainer
+        PermStatus.NOT_YET, PermStatus.OPTIONAL -> scheme.surfaceVariant to scheme.onSurfaceVariant
+    }
+    Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(50)) {
+        Text(
+            statusLabel(status),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+    }
+}
+
+/** One feature row: title, subtitle, live status chip, and (when actionable) a "Turn on" affordance. */
+@Composable
+private fun FeatureRow(
+    title: String,
+    subtitle: String,
+    status: PermStatus,
+    onAction: (() -> Unit)? = null,
+) {
+    Card(Modifier.fillMaxWidth().semantics { contentDescription = "$title, ${statusLabel(status)}" }) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                StatusChip(status)
+            }
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+            if (onAction != null && status != PermStatus.GRANTED) {
+                OutlinedButton(
+                    onClick = onAction,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Turn on") }
+            }
+        }
+    }
+}
+
+/**
+ * A8 — Permission status hub (resumable grant-at-first-use, §7.3/§7.4). A HUB, not a gate: everything
+ * is skippable ("Done for now"), and each row's chip reflects the LIVE system grant state — re-read
+ * on every ON_RESUME via [LocalLifecycleOwner], so a revoke made in system settings surfaces as
+ * REVOKED (or NOT_YET) the moment the user returns. Discipline: only the notifications row front-loads
+ * a real runtime ask; SMS is status-only (grant-at-first-use later); battery/ping is already granted;
+ * reliability is an optional deep-link. No scary permission is requested here that pairing didn't need.
+ */
+@Composable
+fun PermissionHubScreen(vm: PairingViewModel) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Live, re-checkable system state. Seeded now and refreshed on every ON_RESUME below.
+    var notifEnabled by remember { mutableStateOf(notificationsEnabled(context)) }
+    var batteryExempt by remember { mutableStateOf(ignoringBatteryOptimizations(context)) }
+
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        vm.noteNotificationsGranted(granted)
+        notifEnabled = notificationsEnabled(context)
+    }
+
+    // Re-check-on-resume: returning from a system-settings revoke/grant flips the chips live.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notifEnabled = notificationsEnabled(context)
+                batteryExempt = ignoringBatteryOptimizations(context)
+                // Sticky-remember an observed grant so a later revoke reads back as REVOKED, not NOT_YET.
+                vm.noteNotificationsGranted(notifEnabled)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val notifStatus = notificationStatus(notifEnabled, vm.notificationsEverGranted)
+    val batteryStatus = batteryOptStatus(batteryExempt)
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("You're connected", style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.semantics { heading() })
+        Text("Turn on features when you want them.", style = MaterialTheme.typography.bodyLarge)
+
+        // Notifications on Mac — the ONLY row that front-loads a real runtime ask (POST_NOTIFICATIONS,
+        // 13+). Revoked / pre-13 recovery routes to the app's notification settings instead.
+        FeatureRow(
+            title = "Notifications on Mac",
+            subtitle = "Shown only on your paired Mac, LAN-only.",
+            status = notifStatus,
+            onAction = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    notifStatus == PermStatus.NOT_YET
+                ) {
+                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    openAppNotificationSettings(context)
+                }
+            },
+        )
+
+        // Messages (SMS) — status-only. NOT requested here; it's grant-at-first-use later (§7.3).
+        FeatureRow(
+            title = "Messages (SMS)",
+            subtitle = "Set up when first used.",
+            status = PermStatus.NOT_YET,
+            onAction = null,
+        )
+
+        // Battery & ping — no runtime permission; always granted.
+        FeatureRow(
+            title = "Battery & ping",
+            subtitle = "See your phone's battery on the Mac. No extra permission needed.",
+            status = PermStatus.GRANTED,
+            onAction = null,
+        )
+
+        // Reliability (battery optimization) — optional deep-link; never blocks.
+        FeatureRow(
+            title = "Reliability",
+            subtitle = "Exempt Compote from battery optimization so it stays connected in the background.",
+            status = batteryStatus,
+            onAction = { openBatteryOptimizationSettings(context) },
+        )
+
+        Button(
+            onClick = vm::onDonePermissionHub,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Done for now") }
     }
 }

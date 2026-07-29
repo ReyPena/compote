@@ -18,3 +18,11 @@ appId: app.compote
 - extendedWaitUntil:
     visible: "Paired"
     timeout: 30000
+# A7 -> A8: Continue lands on the resumable permission hub (a HUB, not a gate).
+- tapOn: "Continue"
+# A8 Permission hub — stable heading + the always-granted "Battery & ping" row with a live chip.
+- assertVisible: "You're connected"
+- assertVisible: "Battery & ping"
+- assertVisible: "Granted"
+# The hub is skippable — "Done for now" never blocks.
+- assertVisible: "Done for now"

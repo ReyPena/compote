@@ -33,6 +33,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
+    // Permission hub (A8) re-checks live grant state on ON_RESUME via LocalLifecycleOwner.
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
 
     // QR scanner (A3): CameraX preview/analysis + ML Kit barcode. Both Apache-2.0 (no GPL).
     // ML Kit bundled model (com.google.mlkit) is used rather than the Play-services thin variant so
