@@ -37,6 +37,11 @@ object TransportSelfTest {
         val lines = mutableListOf<String>()
         var ok = true
 
+        // Held outside the try so the top-level finally can guarantee it's closed even when a
+        // client-side failure means the server thread is still blocked in accept(). Closing the
+        // server socket unblocks a pending accept() immediately (SocketException), so the
+        // non-daemon server thread can never leak past this method.
+        var serverSocket: SSLServerSocket? = null
         try {
             // 1. Generate two device identities (P-256 self-signed certs via BouncyCastle).
             val server = DeviceIdentity.generate(deviceId = "spike-srv")
@@ -49,43 +54,47 @@ object TransportSelfTest {
 
             // 3. Start a real TLS 1.3 mutual-auth server socket on loopback.
             val serverContext = Tls.sslContext(server, PinningTrustManager(serverStore, client.deviceId))
-            val serverSocket = serverContext.serverSocketFactory.createServerSocket(0) as SSLServerSocket
-            serverSocket.needClientAuth = true
-            serverSocket.enabledProtocols = arrayOf("TLSv1.3")
-            val port = serverSocket.localPort
+            val socket = (serverContext.serverSocketFactory.createServerSocket(0) as SSLServerSocket)
+                .also { serverSocket = it }
+            socket.needClientAuth = true
+            socket.enabledProtocols = arrayOf("TLSv1.3")
+            // Backstop so accept() can't block forever even if the finally never runs.
+            socket.soTimeout = 10_000
+            val port = socket.localPort
             lines += "server socket bound: 127.0.0.1:$port"
 
             val serverSessionFuture = CompletableFuture<Session>()
-            val serverError = CompletableFuture<Throwable?>()
             thread(name = "transport-selftest-server") {
                 try {
-                    val accepted = serverSocket.accept() as SSLSocket
-                    val session = Connection.establish(
-                        accepted,
-                        identity(server, listOf("compote.selftest")),
-                        serverStore,
-                    )
-                    serverSessionFuture.complete(session)
-                    accepted.close()
+                    val accepted = socket.accept() as SSLSocket
+                    try {
+                        serverSessionFuture.complete(
+                            Connection.establish(
+                                accepted,
+                                identity(server, listOf("compote.selftest")),
+                                serverStore,
+                            ),
+                        )
+                    } finally {
+                        runCatching { accepted.close() }
+                    }
                 } catch (t: Throwable) {
-                    serverError.complete(t)
                     serverSessionFuture.completeExceptionally(t)
-                } finally {
-                    runCatching { serverSocket.close() }
                 }
             }
 
             // 4. Connect the client end and run the mutual-TLS handshake + identity exchange.
             val clientContext = Tls.sslContext(client, PinningTrustManager(clientStore, server.deviceId))
-            val clientSocket = clientContext.socketFactory.createSocket("127.0.0.1", port) as SSLSocket
-            clientSocket.enabledProtocols = arrayOf("TLSv1.3")
-            val clientSession = Connection.establish(
-                clientSocket,
-                identity(client, listOf("compote.selftest")),
-                clientStore,
-            )
-            lines += "client handshake: OK (protocol=${clientSocket.session.protocol}, cipher=${clientSocket.session.cipherSuite})"
-            clientSocket.close()
+            val clientSession = (clientContext.socketFactory.createSocket("127.0.0.1", port) as SSLSocket).use { clientSocket ->
+                clientSocket.enabledProtocols = arrayOf("TLSv1.3")
+                val session = Connection.establish(
+                    clientSocket,
+                    identity(client, listOf("compote.selftest")),
+                    clientStore,
+                )
+                lines += "client handshake: OK (protocol=${clientSocket.session.protocol}, cipher=${clientSocket.session.cipherSuite})"
+                session
+            }
 
             val serverSession = serverSessionFuture.get(10, TimeUnit.SECONDS)
 
@@ -98,6 +107,8 @@ object TransportSelfTest {
         } catch (t: Throwable) {
             ok = false
             lines += "EXCEPTION: ${t::class.qualifiedName}: ${t.message}"
+        } finally {
+            runCatching { serverSocket?.close() }
         }
 
         return TransportSelfTestResult(ok, lines)
