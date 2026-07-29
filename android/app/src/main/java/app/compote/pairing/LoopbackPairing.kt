@@ -41,14 +41,7 @@ import kotlin.concurrent.thread
  */
 enum class LoopbackOutcome { PIN, REJECT, TIMEOUT, IDENTITY_CHANGED, NO_PEER, QR_PIN, QR_FINGERPRINT_MISMATCH }
 
-/** Result of dialing the loopback responder: either a human decision is needed, or it resolved. */
-sealed interface ConnectOutcome {
-    /** SAS path: the [pending] carries the real derived code; the caller drives confirm/reject. */
-    data class NeedsConfirm(val pending: PendingPairing) : ConnectOutcome
-
-    /** Already resolved before any human decision (e.g. identity-changed rejected at TLS). */
-    data class Resolved(val result: PairingResult) : ConnectOutcome
-}
+// ConnectOutcome now lives in PeerDial.kt (shared by the real dialer and this loopback harness).
 
 /**
  * In-process loopback pairing harness — the "no-Mac strategy" from the plan. Reuses the
@@ -94,6 +87,12 @@ class LoopbackPairing(
 
     /** The responder's device_id — the key the initiator pins/unpins under. */
     val peerDeviceId: String get() = responder.deviceId
+
+    /** The bound loopback port (valid after [startResponder]); lets the REAL [PeerDial] dial it. */
+    val boundPort: Int get() = port
+
+    /** The responder's leaf cert DER — for building a QR `fp` a [PeerDial.qr] can verify. */
+    val responderCertDer: ByteArray get() = responder.certificate.encoded
 
     private var serverSocket: SSLServerSocket? = null
     @Volatile private var initiatorSocket: SSLSocket? = null
