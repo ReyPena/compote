@@ -5,6 +5,7 @@ import CompoteTransport
 @main
 struct CompoteApp: App {
     @State private var model = AppModel()
+    @State private var onboarding = OnboardingModel()
 
     init() {
         #if DEBUG
@@ -19,6 +20,7 @@ struct CompoteApp: App {
         Window("Welcome to Compote", id: "onboarding") {
             OnboardingView()
                 .environment(model)
+                .environment(onboarding)
         }
         .windowResizability(.contentSize)
 

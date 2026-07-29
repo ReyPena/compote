@@ -1,14 +1,13 @@
 import SwiftUI
 
-/// M1 onboarding shell (Task 1: structural placeholder rendered on Liquid Glass).
-/// Real M1→M3 content lands in Task 2. The colorful backdrop exists purely so the
-/// glass material is visibly translucent during verification screenshots.
+/// Onboarding window host: renders the M1 → M2 → M3 pairing displayer flow on
+/// Liquid Glass. The colorful backdrop exists so the glass material reads as
+/// genuinely translucent (and so screenshots show real compositing).
 struct OnboardingView: View {
-    @Environment(AppModel.self) private var model
+    @Environment(OnboardingModel.self) private var onboarding
 
     var body: some View {
         ZStack {
-            // Backdrop: lets the glass card read as genuinely translucent.
             LinearGradient(
                 colors: [Color(red: 0.36, green: 0.20, blue: 0.62),
                          Color(red: 0.11, green: 0.42, blue: 0.66),
@@ -18,49 +17,64 @@ struct OnboardingView: View {
             .ignoresSafeArea()
 
             CompoteGlassContainer(spacing: 24) {
-                VStack(spacing: 22) {
-                    Image(systemName: "iphone.gen3.radiowaves.left.and.right")
-                        .font(.system(size: 46, weight: .regular))
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(.primary)
-                        .padding(.top, 4)
-
-                    VStack(spacing: 8) {
-                        Text("Welcome to Compote")
-                            .font(.system(.largeTitle, design: .rounded).weight(.semibold))
-                        Text("Let's connect your Android phone. This takes about a minute and everything stays on your local network.")
-                            .font(.title3)
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: 460)
-                    }
-
-                    VStack(alignment: .leading, spacing: 12) {
-                        planRow("1.circle.fill", "Pair with a code on your phone")
-                        planRow("2.circle.fill", "Grant a few features on the phone")
-                        planRow("3.circle.fill", "Done — it reconnects automatically")
-                    }
-                    .padding(.vertical, 4)
-
-                    Button {
-                        // Task 2 wires the M1 → M2 transition.
-                    } label: {
-                        Text("Get started")
-                            .font(.headline)
-                            .frame(minWidth: 180)
-                            .padding(.vertical, 4)
-                    }
-                    .compoteGlassButton(prominent: true)
-                    .keyboardShortcut(.defaultAction)
-                    .padding(.top, 4)
+                switch onboarding.step {
+                case .welcome:      WelcomeView()
+                case .localNetwork: LocalNetworkPrimingView()
+                case .showCode:     ShowCodeView()
                 }
-                .padding(40)
-                .frame(maxWidth: 560)
-                .compoteGlass(cornerRadius: 28)
             }
             .padding(40)
         }
-        .frame(minWidth: 640, minHeight: 520)
+        .frame(minWidth: 660, minHeight: 640)
+        .animation(.smooth(duration: 0.35), value: onboarding.step)
+    }
+}
+
+/// M1 — Onboarding welcome. Keeps the Task-1 content; the primary action now uses
+/// the Liquid Glass (prominent) button style and drives the M1 → M2 transition.
+struct WelcomeView: View {
+    @Environment(OnboardingModel.self) private var onboarding
+
+    var body: some View {
+        VStack(spacing: 22) {
+            Image(systemName: "iphone.gen3.radiowaves.left.and.right")
+                .font(.system(size: 46, weight: .regular))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(.primary)
+                .padding(.top, 4)
+
+            VStack(spacing: 8) {
+                Text("Welcome to Compote")
+                    .font(.system(.largeTitle, design: .rounded).weight(.semibold))
+                Text("Let's connect your Android phone. This takes about a minute and everything stays on your local network.")
+                    .font(.title3)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: 460)
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                planRow("1.circle.fill", "Pair with a code on your phone")
+                planRow("2.circle.fill", "Grant a few features on the phone")
+                planRow("3.circle.fill", "Done — it reconnects automatically")
+            }
+            .padding(.vertical, 4)
+
+            Button {
+                onboarding.advance(to: .localNetwork)
+            } label: {
+                Text("Get started")
+                    .font(.headline)
+                    .frame(minWidth: 180)
+                    .padding(.vertical, 4)
+            }
+            .compoteGlassButton(prominent: true)
+            .keyboardShortcut(.defaultAction)
+            .padding(.top, 4)
+        }
+        .padding(40)
+        .frame(maxWidth: 560)
+        .compoteGlass(cornerRadius: 28)
     }
 
     private func planRow(_ symbol: String, _ text: String) -> some View {

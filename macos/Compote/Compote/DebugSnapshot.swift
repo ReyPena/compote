@@ -1,6 +1,7 @@
 #if DEBUG
 import SwiftUI
 import AppKit
+import CompoteTransport
 
 /// Debug-only, argument-gated verification helper (`--snapshot`). `screencapture`
 /// requires Screen Recording TCC (not granted to the automation host), so for
@@ -39,6 +40,22 @@ enum DebugSnapshot {
                     .environment(\.compoteForceMaterialGlass, true),
                to: out.appendingPathComponent("snap-onboarding.png"))
 
+        // Task 2 flow screens (material fallback path — ImageRenderer composites
+        // the QR bitmap + all text faithfully; the live window uses real glass).
+        let m2 = OnboardingModel(); m2.step = .localNetwork; m2.localNetworkGrant = .denied
+        render(OnboardingView().frame(width: 760, height: 760)
+                    .environment(\.compoteForceMaterialGlass, true)
+                    .environment(m2),
+               to: out.appendingPathComponent("task2-m2-localnet.png"))
+
+        let m3 = OnboardingModel(); m3.step = .showCode; m3.regenerate()
+        render(OnboardingView().frame(width: 760, height: 860)
+                    .environment(\.compoteForceMaterialGlass, true)
+                    .environment(m3),
+               to: out.appendingPathComponent("task2-m3-showcode.png"))
+
+        verifyQR(m3)
+
         // (b) Faithful menu + indicator-legend renders.
         render(MenuPreviewView(state: .connected, peer: "Pixel 8"),
                to: out.appendingPathComponent("snap-menu.png"))
@@ -47,8 +64,30 @@ enum DebugSnapshot {
         NSApp.terminate(nil)
     }
 
+    /// Asserts the rendered M3 QR is a REAL code: regenerate → build a bitmap via
+    /// CoreImage → decode via CIDetector → round-trip through `QrToken.parse` and
+    /// confirm the decoded token/deviceID match what the model built.
+    @MainActor private static func verifyQR(_ model: OnboardingModel) {
+        guard let image = QRCodeView.generate(model.qrURI),
+              let decoded = QRCodeView.decode(image) else {
+            NSLog("COMPOTE_QR_VERIFY=FAIL could-not-decode uri=%@", model.qrURI)
+            return
+        }
+        do {
+            let parsed = try QrToken.parse(decoded)
+            let ok = decoded == model.qrURI
+                && parsed.token == model.token
+                && parsed.deviceID == (model.identity?.deviceID ?? "")
+            NSLog("COMPOTE_QR_VERIFY=%@ decoded=%@ id=%@ port=%d",
+                  ok ? "PASS" : "MISMATCH", decoded, parsed.deviceID, parsed.port)
+        } catch {
+            NSLog("COMPOTE_QR_VERIFY=FAIL parse-error=%@ decoded=%@",
+                  String(describing: error), decoded)
+        }
+    }
+
     @MainActor private static func render(_ view: some View, to url: URL) {
-        let renderer = ImageRenderer(content: view.environment(AppModel()))
+        let renderer = ImageRenderer(content: view.environment(AppModel()).environment(OnboardingModel()))
         renderer.scale = 2
         if let img = renderer.nsImage,
            let tiff = img.tiffRepresentation,
