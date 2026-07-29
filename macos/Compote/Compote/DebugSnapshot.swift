@@ -112,7 +112,7 @@ enum DebugSnapshot {
     }
 
     @MainActor private static func render(_ view: some View, to url: URL) {
-        let renderer = ImageRenderer(content: view.environment(AppModel()).environment(OnboardingModel()))
+        let renderer = ImageRenderer(content: view.environment(AppState()).environment(OnboardingModel()))
         renderer.scale = 2
         if let img = renderer.nsImage,
            let tiff = img.tiffRepresentation,

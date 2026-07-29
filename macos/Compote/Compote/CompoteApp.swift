@@ -4,13 +4,25 @@ import CompoteTransport
 
 @main
 struct CompoteApp: App {
-    @State private var model = AppModel()
-    @State private var onboarding = OnboardingModel()
+    @State private var model: AppState
+    @State private var onboarding: OnboardingModel
 
     init() {
+        let appState = AppState()
+        let onboarding = OnboardingModel()
+        // Wire the pairing flow → the app-level indicator. This is the whole
+        // "PairingCoordinator feeds AppState" seam: a real PINNED (or reconnect)
+        // flips the menu-bar glyph to connected; MR2 "Forget & pair again" flips it
+        // back to not-paired. Real discovery later feeds the same AppState writers.
+        onboarding.pairing.onPaired = { name in appState.peerPaired(name: name) }
+        onboarding.pairing.onForgotten = { appState.peerForgotten() }
+        _model = State(initialValue: appState)
+        _onboarding = State(initialValue: onboarding)
+
         #if DEBUG
         DebugSnapshot.runIfRequested()
         LoopbackSelfTest.runIfRequested()
+        AppStateSelfTest.runIfRequested()
         #endif
     }
 

@@ -43,6 +43,19 @@ enum ConnectionState: String, CaseIterable, Sendable {
         }
     }
 
+    /// Pure projection of the semantic `SessionStatus` onto the menu-bar indicator
+    /// (like Android's `screenForResult`): total, side-effect-free, and the single
+    /// place the app-level truth becomes a glyph. Keeping this pure means the
+    /// indicator can never claim "connected" without a live paired session.
+    init(_ session: SessionStatus) {
+        switch session {
+        case .none:                self = .unpaired
+        case .paired(_, let live): self = live ? .connected : .pairedOffline
+        case .connecting:          self = .connecting
+        case .degraded:            self = .degraded
+        }
+    }
+
     /// Human-readable status line for the top of the menu.
     func statusLine(peerName: String?) -> String {
         switch self {

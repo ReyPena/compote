@@ -7,12 +7,12 @@ import AppKit
 /// split would require an `NSStatusItem` bridge (noted for later — not needed
 /// for the Task-1 indicator + Settings/About/Quit requirement).
 struct MenuBarContent: View {
-    @Environment(AppModel.self) private var model
+    @Environment(AppState.self) private var model
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        // Status line (non-interactive).
-        Text(model.connectionState.statusLine(peerName: model.pairedDeviceName))
+        // Status line (non-interactive) — reflects the LIVE session state.
+        Text(model.statusLine)
 
         Divider()
 
@@ -25,8 +25,7 @@ struct MenuBarContent: View {
         Menu("Demo: connection state") {
             ForEach(ConnectionState.allCases, id: \.self) { state in
                 Button {
-                    model.connectionState = state
-                    model.pairedDeviceName = (state == .unpaired) ? nil : "Pixel 8"
+                    model.setDemo(state)
                 } label: {
                     Label(state.indicatorLabel, systemImage: state.symbolName)
                 }
@@ -54,13 +53,13 @@ struct MenuBarContent: View {
         openWindow(id: "onboarding")
     }
 
-    /// Standard AppKit About panel — shows CFBundleShortVersionString + build
-    /// automatically, plus an explicit version line for good measure.
+    /// Standard AppKit About panel. Passing no overrides means the panel reads the
+    /// app name (`CFBundleName`), the "Version X (build)" line
+    /// (`CFBundleShortVersionString` + `CFBundleVersion`), and the copyright
+    /// (`NSHumanReadableCopyright`) straight from the bundle Info.plist — so the
+    /// displayed version is the real bundle version, never a Swift hardcode.
     private func showAboutPanel() {
         NSApplication.shared.activate(ignoringOtherApps: true)
-        NSApplication.shared.orderFrontStandardAboutPanel(options: [
-            .applicationName: "Compote",
-            .init(rawValue: "Copyright"): "Local-network companion for Android and Mac."
-        ])
+        NSApplication.shared.orderFrontStandardAboutPanel(options: [:])
     }
 }

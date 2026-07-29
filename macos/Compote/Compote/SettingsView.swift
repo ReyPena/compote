@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Minimal Settings scene placeholder (Task 1). Real settings land later.
 struct SettingsView: View {
-    @Environment(AppModel.self) private var model
+    @Environment(AppState.self) private var model
 
     var body: some View {
         Form {

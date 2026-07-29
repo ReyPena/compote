@@ -56,6 +56,15 @@ protocol ResponderPairingSession: Sendable {
 final class PairingCoordinator {
     private(set) var phase: PairingPhase
 
+    /// Fired when an attempt reaches a *trusted* steady state — a genuine two-sided
+    /// PINNED, or a pinned peer taking the reconnect path. Carries the peer name so
+    /// the app-level `AppState` indicator can flip to connected/paired. Never fires
+    /// on reject/timeout/identity-changed (no false "paired"). Set by the app; the
+    /// coordinator itself stays transport- and AppState-agnostic.
+    var onPaired: ((_ peerName: String) -> Void)?
+    /// Fired when a peer is forgotten (MR2 unpin) — the indicator returns to not-paired.
+    var onForgotten: (() -> Void)?
+
     /// A VoiceOver live-region string; the view announces it on change and then clears it.
     var announcement: String = ""
     /// Bumped when focus should move onto the (now-enabled) Confirm button — the S1′-b rescue (§7.9).
@@ -96,13 +105,17 @@ final class PairingCoordinator {
         switch established {
         case .ready:
             // A pinned, matching peer took the reconnect path — already trusted, no confirm.
-            phase = .success(peer: peer, fileVaultOff: fileVaultOff)
+            succeed(peer: peer, fileVaultOff: fileVaultOff)
             teardownSession()
         case .needsPairing(_, _, let pending):
             if let result = pending.result {
                 // Already resolved before any local decision: QR auto-pin, identity-changed, or a
                 // peer reject / invalid token. None of these present a Confirm/Reject to the user.
-                phase = mapResolved(result, peer: peer, fileVaultOff: fileVaultOff)
+                if result == .pinned {
+                    succeed(peer: peer, fileVaultOff: fileVaultOff)   // QR auto-pin
+                } else {
+                    phase = mapResolved(result, peer: peer, fileVaultOff: fileVaultOff)
+                }
                 teardownSession()
             } else if let sas = pending.sasCode {
                 // S1′-b: the initiator committed and a real two-sided SAS is derived. Enable + announce
@@ -142,21 +155,29 @@ final class PairingCoordinator {
     }
 
     private func finishLocalDecision(_ result: PairingResult, peer: String, fileVaultOff: Bool) {
-        phase = result == .pinned
-            ? .success(peer: peer, fileVaultOff: fileVaultOff)
-            : mapResolved(result, peer: peer, fileVaultOff: fileVaultOff)
         if result == .pinned {
+            succeed(peer: peer, fileVaultOff: fileVaultOff)
             announcement = "Paired with \(peer)."
+        } else {
+            phase = mapResolved(result, peer: peer, fileVaultOff: fileVaultOff)
         }
         teardownSession()
+    }
+
+    /// Single place a pinned/trusted outcome becomes success: sets the M6 phase and
+    /// signals the app-level indicator. Only ever called on a real PINNED / reconnect.
+    private func succeed(peer: String, fileVaultOff: Bool) {
+        phase = .success(peer: peer, fileVaultOff: fileVaultOff)
+        onPaired?(peer)
     }
 
     /// MR2 recovery: clear the stale pin, then start a fresh attempt. Never a silent re-TOFU — the
     /// unpin + re-pair only happens on this explicit user action. The concrete re-pair (which stands
     /// up a new attempt) is supplied by the caller so this stays transport-agnostic.
     func forgetAndPairAgain(unpin: () -> Void, repair: () -> Void) {
+        onForgotten?()      // indicator flips to not-paired the instant we unpin…
         unpin()
-        repair()
+        repair()            // …then a fresh attempt begins; onPaired fires again on PINNED.
     }
 
     /// Idempotent teardown of the current attempt (sockets, background peer task, run task).
