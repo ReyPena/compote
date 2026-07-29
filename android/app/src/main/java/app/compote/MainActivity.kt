@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,8 +23,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.compote.settings.AppearanceScreen
+import app.compote.settings.ThemePref
+import app.compote.settings.ThemePreferenceStore
 import app.compote.pairing.CameraPrimingScreen
 import app.compote.pairing.DevScenariosScreen
 import app.compote.pairing.DiscoveringScreen
@@ -47,26 +52,43 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            CompoteTheme {
+            val context = LocalContext.current
+            val store = remember { ThemePreferenceStore(context) }
+            var themePref by remember { mutableStateOf(store.load()) }
+            var showAppearance by remember { mutableStateOf(false) }
+            val darkTheme = when (themePref) {
+                ThemePref.LIGHT -> false
+                ThemePref.DARK -> true
+                ThemePref.SYSTEM -> isSystemInDarkTheme()
+            }
+            CompoteTheme(darkTheme = darkTheme) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    val vm: PairingViewModel = viewModel()
-                    when (vm.screen) {
-                        PairingScreen.WELCOME -> WelcomeScreen(vm)
-                        PairingScreen.CAMERA_PRIMING -> CameraPrimingScreen(vm)
-                        PairingScreen.QR_SCANNER -> QrScannerScreen(vm)
-                        PairingScreen.QR_PAIRING -> QrPairingScreen(vm)
-                        PairingScreen.DISCOVERING -> DiscoveringScreen(vm)
-                        PairingScreen.SAS_CONFIRM -> SasConfirmScreen(vm)
-                        PairingScreen.WAITING -> WaitingScreen(vm)
-                        PairingScreen.PAIRED -> PairedScreen(vm)
-                        PairingScreen.PERMISSION_HUB -> PermissionHubScreen(vm)
-                        PairingScreen.TROUBLESHOOTER -> TroubleshooterScreen(vm)
-                        PairingScreen.FAILED_MISMATCH -> MismatchScreen(vm)
-                        PairingScreen.FAILED_EXPIRED -> ExpiredScreen(vm)
-                        PairingScreen.FAILED_IDENTITY -> IdentityChangedScreen(vm)
-                        PairingScreen.FAILED -> PairingFailedScreen(vm)
-                        PairingScreen.DEV_SCENARIOS -> DevScenariosScreen(vm)
-                        PairingScreen.SELF_TEST -> SelfTestScreen(onBack = vm::onBackToWelcome)
+                    if (showAppearance) {
+                        AppearanceScreen(
+                            current = themePref,
+                            onSelect = { pref -> themePref = pref; store.save(pref) },
+                            onBack = { showAppearance = false },
+                        )
+                    } else {
+                        val vm: PairingViewModel = viewModel()
+                        when (vm.screen) {
+                            PairingScreen.WELCOME -> WelcomeScreen(vm, onOpenSettings = { showAppearance = true })
+                            PairingScreen.CAMERA_PRIMING -> CameraPrimingScreen(vm)
+                            PairingScreen.QR_SCANNER -> QrScannerScreen(vm)
+                            PairingScreen.QR_PAIRING -> QrPairingScreen(vm)
+                            PairingScreen.DISCOVERING -> DiscoveringScreen(vm)
+                            PairingScreen.SAS_CONFIRM -> SasConfirmScreen(vm)
+                            PairingScreen.WAITING -> WaitingScreen(vm)
+                            PairingScreen.PAIRED -> PairedScreen(vm)
+                            PairingScreen.PERMISSION_HUB -> PermissionHubScreen(vm)
+                            PairingScreen.TROUBLESHOOTER -> TroubleshooterScreen(vm)
+                            PairingScreen.FAILED_MISMATCH -> MismatchScreen(vm)
+                            PairingScreen.FAILED_EXPIRED -> ExpiredScreen(vm)
+                            PairingScreen.FAILED_IDENTITY -> IdentityChangedScreen(vm)
+                            PairingScreen.FAILED -> PairingFailedScreen(vm)
+                            PairingScreen.DEV_SCENARIOS -> DevScenariosScreen(vm)
+                            PairingScreen.SELF_TEST -> SelfTestScreen(onBack = vm::onBackToWelcome)
+                        }
                     }
                 }
             }
