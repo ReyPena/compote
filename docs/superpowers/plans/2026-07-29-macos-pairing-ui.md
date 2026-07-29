@@ -54,3 +54,20 @@ Real phone↔Mac pairing over LAN (needs real mDNS discovery + dial on both side
 "real-peer wiring" sub-project that also gates the Android + Mac dev scaffolding behind debug and adds
 the QR dial timeout). Menu-bar quick actions' real functionality (files/clipboard) = plugin sub-projects.
 High-fidelity visual polish pass beyond Liquid Glass adoption.
+
+## Tracked follow-ups (from whole-branch review — none blocked the loopback-milestone merge)
+- **M3 fallback SAS is demonstrative (must-fix before a real phone):** `OnboardingModel.demonstrativeSas`
+  shows a RANDOM 6-digit code on the show-the-code screen (no peer connects during display). No
+  false-pin risk (pinning is protocol-side, fails closed on mismatch), but a real user comparing
+  digits would see a bogus number. Replace with the real two-sided derivation (or hide the no-camera
+  fallback until a peer is mid-handshake) — lands with real-peer wiring.
+- **Loopback teardown runs synchronously on @MainActor** (`LoopbackPairing.teardown` `wait(timeout:.now()+3)`)
+  → up-to-3s main-thread stall on abnormal mid-handshake cancel (DEBUG-only). Move off-main with the
+  real session.
+- **Snapshot EnvironmentKeys ungated** (`compoteForceMaterialGlass`/`compoteSnapshotMode`) — dead in
+  Release (default false), only set by DEBUG snapshot; tidy behind `#if DEBUG` if desired.
+- **No XCTest target for the app glue** — AppState/loopback verified via argument-gated in-process
+  self-tests (`--appstate-selftest`/`--loopback-selftest`); protocol XCTests live in the SPM package.
+  Add a real XCTest target if wanted.
+- **Session-liveness** (`connected` vs `paired-offline`) is coarse (loopback pair ⇒ live);
+  `peerWentOffline()` exists + tested but has no live caller until real-peer wiring.
