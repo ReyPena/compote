@@ -24,6 +24,7 @@ android {
 dependencies {
     implementation(project(":core:protocol"))
     implementation(project(":core:session"))
+    implementation(project(":core:transport"))
 
     val composeBom = platform("androidx.compose:compose-bom:2026.06.01")
     implementation(composeBom)

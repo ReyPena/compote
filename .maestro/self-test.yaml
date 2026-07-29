@@ -5,3 +5,9 @@ appId: app.compote
 - assertVisible: "Compote Self-Test"
 - tapOn: "Run self-test"
 - assertVisible: "SELF-TEST: PASS"
+- tapOn: "Run transport self-test"
+# Real in-process mutual-TLS 1.3 loopback (BouncyCastle certs + TLS handshake)
+# runs off the main thread; wait for the result rather than asserting immediately.
+- extendedWaitUntil:
+    visible: "TRANSPORT: PASS"
+    timeout: 30000
