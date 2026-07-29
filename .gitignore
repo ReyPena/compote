@@ -6,3 +6,5 @@ macos/**/.build/
 *.class
 # OS
 .DS_Store
+# Local SDK path (machine-specific)
+android/local.properties

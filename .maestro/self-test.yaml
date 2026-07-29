@@ -1,0 +1,7 @@
+appId: app.compote
+---
+- launchApp:
+    clearState: true
+- assertVisible: "Compote Self-Test"
+- tapOn: "Run self-test"
+- assertVisible: "SELF-TEST: PASS"
