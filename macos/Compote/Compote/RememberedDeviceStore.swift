@@ -23,16 +23,23 @@ protocol RememberedDeviceStoring: AnyObject, Sendable {
 }
 
 /// The launch decision, as a *pure* function of what was persisted — the macOS analogue of Android's
-/// `screenForResult`. Testable in isolation (no listener, no network): a remembered, non-empty
-/// device id resumes to the Connected/Reconnecting screen; anything else runs onboarding.
+/// `screenForResult`. Testable in isolation (no listener, no network). Resume ONLY when a remembered,
+/// non-empty device id is BOTH in the roster AND still pinned in the trust store (`isPinned`): a
+/// roster whose pin was cleared/lost must fall back to onboarding rather than resume into a dead
+/// reconnect where no SAS could ever complete.
 enum LaunchRoute: Equatable {
     /// First run / no pinned device → run the M1→M3 onboarding flow.
     case onboarding
-    /// A device was paired in a prior run → skip onboarding, show it, and auto-reconnect.
+    /// A device was paired in a prior run and is still pinned → skip onboarding, show it, reconnect.
     case resume(RememberedDevice)
 
-    static func decide(remembered: RememberedDevice?) -> LaunchRoute {
-        guard let remembered, !remembered.deviceID.isEmpty else { return .onboarding }
+    /// `isPinned` reports whether the trust store still holds a pin for the given `device_id` — the
+    /// trust truth the roster alone can't guarantee. Kept as a closure so this stays pure/testable and
+    /// independent of the concrete `TrustStore`.
+    static func decide(remembered: RememberedDevice?, isPinned: (String) -> Bool) -> LaunchRoute {
+        guard let remembered, !remembered.deviceID.isEmpty, isPinned(remembered.deviceID) else {
+            return .onboarding
+        }
         return .resume(remembered)
     }
 }

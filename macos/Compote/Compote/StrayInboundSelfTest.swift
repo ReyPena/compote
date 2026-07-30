@@ -49,6 +49,14 @@ enum StrayInboundSelfTest {
     }
 
     @MainActor private static func perform() async {
+        await reconnectStrayBounded()
+        await onboardingNotBounded()
+        NSLog("COMPOTE_STRAY_SELFTEST=DONE")
+    }
+
+    // MARK: - A) Reconnect/steady-state: a parked stray IS bounded, then a pinned re-dial reconnects.
+
+    @MainActor private static func reconnectStrayBounded() async {
         let macDevice = (try? DeviceIdentity.generate(deviceID: "mac-stray"))!
         let pinnedDevice = (try? DeviceIdentity.generate(deviceID: "phone-pinned"))!
         let strayDevice = (try? DeviceIdentity.generate(deviceID: "phone-stray"))!
@@ -62,7 +70,8 @@ enum StrayInboundSelfTest {
         try? pinnedStore.pin(deviceID: macDevice.deviceID, certificateDER: macDevice.certificateDER)
 
         let service = ListenerService(device: macDevice, identity: identity("mac-stray"), trustStore: macStore)
-        service.acceptTimeout = 2   // short bound so the parked stray self-clears quickly under test.
+        service.acceptTimeout = 2                 // short bound so the parked stray self-clears fast.
+        service.shouldBoundAccept = { true }      // reconnect/steady-state context ⇒ bound the accept.
 
         let portBox = Box<UInt16>()
         let inboundCount = Box<Int>(0)
@@ -159,7 +168,56 @@ enum StrayInboundSelfTest {
         check("pinned.ready-initiator", await awaitValue(initReady, timeout: 10) == true)
 
         session.teardown(); stray.cancel(); pinned.cancel(); service.stop()
-        NSLog("COMPOTE_STRAY_SELFTEST=DONE")
+    }
+
+    // MARK: - B) First-time onboarding pairing: a parked confirm is NOT cut by the accept watchdog.
+
+    /// The regression the architect flagged: a first-time SAS pair parks in `.awaitingLocalConfirm`
+    /// while the human compares digits (up to the protocol's 120 s `PAIRING_TIMEOUT`). With the
+    /// onboarding context (`shouldBoundAccept == false`) the accept watchdog must NOT arm, so the
+    /// responder is still parked — not torn down — well past `acceptTimeout`. (A full >30 s live pair
+    /// isn't scripted here; proving the watchdog never fires in this context is the load-bearing fact.)
+    @MainActor private static func onboardingNotBounded() async {
+        let macDevice = (try? DeviceIdentity.generate(deviceID: "mac-onb"))!
+        let peerDevice = (try? DeviceIdentity.generate(deviceID: "phone-onb"))!
+        let macStore = InMemoryTrustStore()
+        let peerStore = InMemoryTrustStore()
+        let service = ListenerService(device: macDevice, identity: identity("mac-onb"), trustStore: macStore)
+        service.acceptTimeout = 2                  // would fire fast IF armed…
+        service.shouldBoundAccept = { false }      // …but onboarding context must NOT arm it.
+
+        let portBox = Box<UInt16>()
+        let ended = Box<Bool>()
+        service.onAdvertising = { _, port in if portBox.value == nil { portBox.value = port } }
+        service.onInboundSession = { session in
+            // Park the responder on the (silent) initiator, exactly like a human-confirm wait.
+            Task.detached { do { _ = try await session.run() } catch { ended.value = true } }
+        }
+        service.start()
+        guard let port = await awaitValue(portBox, timeout: 10) else {
+            NSLog("COMPOTE_STRAY_SELFTEST=FAIL reason=onb-listener-never-advertised"); return
+        }
+
+        let client = TlsEndpoint.connect(identity: peerDevice, trustStore: peerStore,
+                                         expectedDeviceID: nil, host: "127.0.0.1", port: port)
+        let ready = Box<Bool>()
+        client.stateUpdateHandler = { st in
+            switch st {
+            case .ready: ready.value = true
+            case .failed, .cancelled: if ready.value == nil { ready.value = false }
+            default: break
+            }
+        }
+        client.start(queue: DispatchQueue(label: "compote.onb.client"))
+        guard await awaitValue(ready, timeout: 10) == true else {
+            NSLog("COMPOTE_STRAY_SELFTEST=FAIL reason=onb-tls-not-ready"); return
+        }
+
+        // Well past acceptTimeout: the responder must STILL be parked (watchdog never armed).
+        try? await Task.sleep(for: .seconds(Double(service.acceptTimeout) + 1.5))
+        check("onboarding.not-bounded", ended.value != true)
+
+        service.stop(); client.cancel()   // stop() tears the parked session down cleanly (no leak).
     }
 
     @MainActor private static func check(_ name: String, _ ok: Bool) {

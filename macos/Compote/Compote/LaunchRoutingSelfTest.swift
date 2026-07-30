@@ -36,12 +36,16 @@ enum LaunchRoutingSelfTest {
     // MARK: - A) Pure routing decision
 
     @MainActor private static func pureDecision() {
-        check("decide.nil", LaunchRoute.decide(remembered: nil) == .onboarding)
+        let pinned: (String) -> Bool = { _ in true }
+        let unpinned: (String) -> Bool = { _ in false }
+        check("decide.nil", LaunchRoute.decide(remembered: nil, isPinned: pinned) == .onboarding)
         let empty = RememberedDevice(deviceID: "", name: "x", manufacturer: "", model: "", capabilities: [])
-        check("decide.empty-id", LaunchRoute.decide(remembered: empty) == .onboarding)
+        check("decide.empty-id", LaunchRoute.decide(remembered: empty, isPinned: pinned) == .onboarding)
         let dev = RememberedDevice(deviceID: "phone-1", name: "Rey's Pixel 8",
                                    manufacturer: "Google", model: "Pixel 8", capabilities: [Capability.battery])
-        check("decide.paired", LaunchRoute.decide(remembered: dev) == .resume(dev))
+        check("decide.paired", LaunchRoute.decide(remembered: dev, isPinned: pinned) == .resume(dev))
+        // Roster present but NO matching pin → onboarding (never a dead resume).
+        check("decide.unpinned", LaunchRoute.decide(remembered: dev, isPinned: unpinned) == .onboarding)
     }
 
     // MARK: - B) Model-level routing + persistence
@@ -70,10 +74,23 @@ enum LaunchRoutingSelfTest {
         check("persist.saved-id", store.load()?.deviceID == "phone-xyz")
         check("persist.saved-name", store.load()?.name == "Rey's Pixel 8")
 
-        // Relaunch: a fresh model over the SAME store resumes to Connected/Reconnecting and shows the
-        // remembered device immediately (indicator "Connecting" == reconnecting).
+        // Roster present but the pin is GONE (external trust clear / partial loss): must NOT resume
+        // into a dead reconnect — fall back to onboarding.
+        let appNoPin = AppState()
+        let modelNoPin = OnboardingModel(rememberedStore: store, trustStore: InMemoryTrustStore())
+        modelNoPin.appState = appNoPin
+        let routeNoPin = modelNoPin.routeOnLaunch()
+        check("unpinned.route", routeNoPin == .onboarding)
+        check("unpinned.step", modelNoPin.step == .welcome)
+        check("unpinned.device-nil", appNoPin.device == nil)
+
+        // Relaunch WITH the pin still present: a fresh model over the SAME store + a trust store that
+        // holds the pin resumes to Connected/Reconnecting and shows the device immediately
+        // (indicator "Connecting" == reconnecting).
+        let trust = InMemoryTrustStore()
+        try? trust.pin(deviceID: "phone-xyz", certificateDER: [0x30, 0x01, 0x02])
         let app3 = AppState()
-        let model3 = OnboardingModel(rememberedStore: store)
+        let model3 = OnboardingModel(rememberedStore: store, trustStore: trust)
         model3.appState = app3
         let route3 = model3.routeOnLaunch()
         if case .resume(let r) = route3 { check("resume.route", r.deviceID == "phone-xyz") }
@@ -88,7 +105,7 @@ enum LaunchRoutingSelfTest {
         model3.forgetPeer()
         check("forget.cleared", store.load() == nil)
         check("forget.reroutes-onboarding",
-              LaunchRoute.decide(remembered: store.load()) == .onboarding)
+              LaunchRoute.decide(remembered: store.load(), isPinned: { _ in true }) == .onboarding)
     }
 
     // MARK: - helpers

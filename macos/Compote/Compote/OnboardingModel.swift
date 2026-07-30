@@ -128,28 +128,32 @@ final class OnboardingModel {
     }
     #endif
 
-    init(rememberedStore: RememberedDeviceStoring? = nil) {
+    init(rememberedStore: RememberedDeviceStoring? = nil, trustStore: TrustStore? = nil) {
         self.deviceName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         self.host = ProcessInfo.processInfo.hostName
         let device = IdentityStore.loadOrCreate()   // stable across launches (Keychain / container)
         self.identity = device
         self.compoteIdentity = OnboardingModel.makeCompoteIdentity(deviceID: device.deviceID)
-        self.trustStore = OnboardingModel.makeTrustStore()
+        self.trustStore = trustStore ?? OnboardingModel.makeTrustStore()
         self.rememberedStore = rememberedStore ?? FileRememberedDeviceStore.makeDefault()
         self.listener = ListenerService(device: device, identity: compoteIdentity,
-                                        trustStore: trustStore, friendlyName: deviceName)
+                                        trustStore: self.trustStore, friendlyName: deviceName)
         regenerate()
         wireListener()
     }
 
     /// Launch routing (call once after `appState` is wired). If a device was paired in a prior run
-    /// (`LaunchRoute.resume`), SKIP onboarding: publish the remembered device immediately (indicator
-    /// "Reconnecting…"), keep the listener up so the pinned peer's re-dial takes the `.ready` reconnect
-    /// path, and bound the wait so it falls back to "<name> · offline" + Reconnect. First run
-    /// (`.onboarding`) leaves the flow on `.welcome`. Returns the route it took (for the self-test).
+    /// AND its pin is still present (`LaunchRoute.resume`), SKIP onboarding: publish the remembered
+    /// device immediately (indicator "Reconnecting…"), keep the listener up so the pinned peer's
+    /// re-dial takes the `.ready` reconnect path, and bound the wait so it falls back to
+    /// "<name> · offline" + Reconnect. First run — or a roster whose pin was cleared/lost — runs
+    /// onboarding (`.onboarding`, resting on `.welcome`), so we never resume into a dead reconnect
+    /// where no SAS could ever complete. Returns the route it took (for the self-test).
     @discardableResult
     func routeOnLaunch() -> LaunchRoute {
-        let route = LaunchRoute.decide(remembered: rememberedStore.load())
+        let route = LaunchRoute.decide(remembered: rememberedStore.load()) { [trustStore] deviceID in
+            trustStore.pinned(deviceID: deviceID) != nil   // gate on the REAL pin, not just the roster.
+        }
         guard case .resume(let remembered) = route else { return route }
         connectedDeviceID = remembered.deviceID
         let device = ConnectedDevice(name: remembered.name, manufacturer: remembered.manufacturer,
@@ -188,6 +192,11 @@ final class OnboardingModel {
             self.localNetworkGrant = .denied
             if self.step == .showCode { self.step = .localNetwork }   // surface the MR1 banner (M2)
         }
+        // Bound an inbound accept ONLY when we are NOT showing a first-time pairing code: on the
+        // Connected/reconnect screen we expect a sub-second pinned `.ready` re-dial (no SAS UI), so a
+        // parked stray must self-clear. On `.showCode` a real SAS pair legitimately parks on the human
+        // confirm (up to PAIRING_TIMEOUT) and must not be cut by the watchdog.
+        listener.shouldBoundAccept = { [weak self] in self?.step != .showCode }
         listener.onInboundSession = { [weak self] session in
             guard let self else { session.teardown(); return }
             // Accept an inbound peer while (a) showing the code — the initial pairing — or (b) already

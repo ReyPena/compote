@@ -183,11 +183,18 @@ final class ListenerService {
     /// the session ends normally.
     @ObservationIgnored private var watchdogTask: Task<Void, Never>?
 
-    /// Upper bound on a single inbound accept before it is force-torn-down (seconds). Generous enough
-    /// for a real user-driven SAS confirm on two devices, yet finite so a parked stray self-clears. A
-    /// pinned re-dial resolves via the `.ready` reconnect path in well under a second, so the watchdog
-    /// never fires for a legitimate reconnect. Overridable (DEBUG self-test injects a short value).
+    /// Upper bound on a single BOUNDED inbound accept before it is force-torn-down (seconds). A pinned
+    /// re-dial resolves via the `.ready` reconnect path in well under a second, so this never fires for
+    /// a legitimate reconnect. Overridable (DEBUG self-test injects a short value).
     @ObservationIgnored var acceptTimeout: TimeInterval = 30
+
+    /// Consulted (on the main actor, at accept time) to decide whether to bound this inbound with the
+    /// accept watchdog. Bound ONLY in steady-state / reconnect — where the Mac expects a sub-second
+    /// pinned `.ready` re-dial and shows NO SAS UI, so a parked stray must self-clear. During a
+    /// first-time onboarding pairing the responder legitimately parks on a human SAS confirm for up to
+    /// the protocol's `PAIRING_TIMEOUT` (120 s), so it must NOT be bounded here. Nil ⇒ always bound
+    /// (the safe default for the direct-drive self-test / headless callers with no onboarding step).
+    @ObservationIgnored var shouldBoundAccept: (() -> Bool)?
 
     init(device: DeviceIdentity, identity: CompoteIdentity, trustStore: TrustStore,
          friendlyName: String = Host.current().localizedName ?? "Mac") {
@@ -324,7 +331,9 @@ final class ListenerService {
                     Task { @MainActor in self?.finishInFlight() }
                 })
             self.inFlightSession = session
-            self.armAcceptWatchdog(for: session)
+            // Bound only reconnect/stray inbound; never a first-time onboarding SAS pair (which parks
+            // on a human confirm). The slot still frees on that pairing's own resolution / onEnd.
+            if self.shouldBoundAccept?() ?? true { self.armAcceptWatchdog(for: session) }
             self.onInboundSession?(session)
         }
     }
