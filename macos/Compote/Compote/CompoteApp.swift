@@ -49,6 +49,7 @@ struct CompoteApp: App {
         LaunchRoutingSelfTest.runIfRequested()
         StrayInboundSelfTest.runIfRequested()
         UsbConnectivitySelfTest.runIfRequested()
+        UpdaterSelfTest.runIfRequested()
         #endif
     }
 
@@ -72,8 +73,7 @@ struct CompoteApp: App {
                 .tint(Compote.Palette.cta)
                 .preferredColorScheme(appearance.colorScheme)
         } label: {
-            Image(systemName: model.connectionState.symbolName)
-                .accessibilityLabel(Text("Compote — \(model.connectionState.indicatorLabel)"))
+            MenuBarLabel(state: model.connectionState)
         }
         .menuBarExtraStyle(.menu)
 
