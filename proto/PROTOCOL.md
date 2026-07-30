@@ -41,6 +41,15 @@ Any behavior an implementation relies on that is not stated here must be added h
   `device_id` is the dialer.
 - `Identity` is exchanged immediately after the TLS handshake. `display_name` is only sent
   post-TLS; pre-TLS discovery advertises only an opaque `device_id`.
+- **Device metadata (display-only).** `Identity` additionally carries static metadata for the
+  peer to show its user: `display_name` (field 2 — the human name, e.g. "Rey's Pixel 8"),
+  `manufacturer` (field 9 — OEM, e.g. "Google"/"Samsung"), and `model` (field 10 — hardware
+  model, e.g. "Pixel 8"/"SM-S918B"). These are exchanged in the `Identity` at the pairing
+  handshake so a peer has them immediately after pairing. They are **display-only and never a
+  trust input**: identity and trust remain the **pinned leaf cert + `device_id`** (§5, §6); a
+  changed `display_name`/`manufacturer`/`model` has no bearing on trust and MUST NOT be treated
+  as identity. All three are optional (proto3 empty-string default) and forward-compatible —
+  absence renders as unknown/blank in the UI, never an error.
 
 ## 5. Pairing (first-contact trust establishment)
 
@@ -313,3 +322,37 @@ before it is trusted.
   decode each and re-encode to identical bytes, consuming the whole buffer with no trailing
   bytes.
 - The `fixtures/invalid/*.bin` MUST each be rejected; the matching `*.reason` states why.
+
+## 8. Capabilities & live reporting (post-pairing session)
+
+Feature bodies flow only on a **paired** connection (§6): once both sides are pinned, the
+connection proceeds to `connected` and exchanges feature envelopes. What a peer will send /
+accept is negotiated by the capability strings in `Identity.incoming_capabilities` /
+`outgoing_capabilities` (§3) — behavior is **capability-gated, never inferred from
+`protocol_version`**. A capability id is an opaque lowercase ASCII token.
+
+### 8.1 Canonical capability ids
+
+| Capability id | Body | Meaning |
+|---|---|---|
+| `battery` | `Battery` (Envelope field 18) | The advertiser (in its `outgoing_capabilities`) will send live `Battery` reports over the established session. A peer that wants to receive them lists `battery` in its `incoming_capabilities`; the capability is negotiated (present on both) before any report is sent. |
+| `ping` | `Ping` (Envelope field 17) | Liveness/echo. |
+
+(The example id `compote.battery` from planning was **not** adopted — the canonical token is the
+bare `battery`, already used by the transport/session layer. Ids are additive; new features ship
+as new ids, never by repurposing an existing one.)
+
+### 8.2 `Battery` report semantics
+
+- **Direction & prerequisite.** Sent by the peer that advertised `battery` in
+  `outgoing_capabilities`, only after the capability is negotiated and the session is
+  `connected`. In v1 the phone (`DEVICE_TYPE_PHONE`) is the sender and the desktop displays it.
+- **When to send.** One report on connect (initial state), then **on-change** (level, charging,
+  or low transitions), **throttled** so rapid changes coalesce (e.g. minimum ~30 s between
+  level-only reports; charging/low transitions may send immediately). Throttling is a sender
+  policy, not wire-normative.
+- **Fields.** `level` = battery percentage `0..100`; `charging` = plugged-in/charging; `low` =
+  the OS-reported low-battery/low-power state (a display hint — a receiver MUST NOT synthesize
+  `low` from `level`, and MUST tolerate `low=false` while `level` is small).
+- **Forward-compat.** `Battery` is an ordinary feature body: unknown future fields are ignored
+  (§2), and a peer that never negotiated `battery` simply never sends/expects it.

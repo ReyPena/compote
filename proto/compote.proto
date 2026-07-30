@@ -30,13 +30,17 @@ enum DeviceType {
 // Exchanged immediately after TLS to announce a peer and negotiate capabilities.
 message Identity {
   string device_id = 1;                    // opaque, stable per install
-  string display_name = 2;                 // human name (sent only post-TLS)
+  string display_name = 2;                 // human name to show (e.g. "Rey's Pixel 8"); sent only post-TLS
   DeviceType device_type = 3;
   uint32 protocol_version = 4;
   repeated string incoming_capabilities = 5;
   repeated string outgoing_capabilities = 6;
   uint32 tcp_port = 7;                      // advertised listener port
   string app_version = 8;
+  // Static device metadata, display-only (see PROTOCOL.md §4). NEVER a trust input:
+  // identity remains the pinned leaf cert + device_id. Optional (proto3 empty default).
+  string manufacturer = 9;                  // OEM, e.g. "Google" / "Samsung" (Build.MANUFACTURER)
+  string model = 10;                        // hardware model, e.g. "Pixel 8" / "SM-S918B" (Build.MODEL)
 }
 
 // ---- Pairing (first-contact trust establishment) ----
@@ -96,7 +100,11 @@ message Ping {
   string message = 1;
 }
 
+// Live battery report, sent over the ESTABLISHED (paired) session by a peer that
+// advertised the "battery" capability in Identity.outgoing_capabilities. Emitted on
+// initial connect and on-change, throttled (see PROTOCOL.md §8).
 message Battery {
-  uint32 level = 1;    // 0..100
-  bool charging = 2;
+  uint32 level = 1;    // 0..100 (battery percentage)
+  bool charging = 2;   // true iff currently charging / plugged in
+  bool low = 3;        // OS-reported low-power/low-battery state; a display hint, NOT derived from level
 }

@@ -20,6 +20,13 @@ enum DebugSnapshot {
             }
             return
         }
+        if CommandLine.arguments.contains("--connected-snapshot") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                performConnected()
+            }
+            return
+        }
         guard CommandLine.arguments.contains("--snapshot") else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
@@ -68,6 +75,33 @@ enum DebugSnapshot {
             renderPolish(SettingsPreviewView(appearance: .system), 520, 380, scheme,
                          to: out.appendingPathComponent("task-b-macos-settings-\(tag).png"))
         }
+        NSApp.terminate(nil)
+    }
+
+    /// Connected home screen deliverable renders (Task 3): the live Connected screen in light + dark
+    /// driven by a representative `AppState` (Rey's Pixel 8 / Google Pixel 8 / 76% charging /
+    /// connected), plus a faithful still of the Disconnect confirmation dialog (a real
+    /// `.confirmationDialog` needs a hosting window and won't composite offscreen).
+    @MainActor private static func performConnected() {
+        let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        NSLog("COMPOTE_CONNECTED_DIR=%@", out.path)
+
+        for scheme in [ColorScheme.light, .dark] {
+            let tag = scheme == .light ? "light" : "dark"
+            let app = AppState(); app.setConnectedDemo(live: true)
+            let view = PairingBackdrop { ConnectedView().environment(app) }
+            renderPolish(view, 760, 900, scheme,
+                         to: out.appendingPathComponent("connected-macos-\(tag).png"))
+        }
+
+        // Disconnect confirmation dialog (light) — faithful still.
+        let app = AppState(); app.setConnectedDemo(live: true)
+        let confirm = PairingBackdrop {
+            DisconnectConfirmPreview().environment(app)
+        }
+        renderPolish(confirm, 760, 900, .light,
+                     to: out.appendingPathComponent("connected-macos-disconnect-confirm.png"))
+
         NSApp.terminate(nil)
     }
 
@@ -204,6 +238,43 @@ private struct PairingBackdrop<Content: View>: View {
         ZStack {
             OnboardingBackdrop()
             content.padding(40)
+        }
+    }
+}
+
+/// A faithful still of the Connected screen with the Disconnect confirmation dialog on top (the real
+/// `.confirmationDialog` sheet needs a hosting window, so this draws an equivalent card for review).
+private struct DisconnectConfirmPreview: View {
+    @Environment(AppState.self) private var model
+    var body: some View {
+        ZStack {
+            ConnectedView()
+                .blur(radius: 6)
+                .opacity(0.6)
+            VStack(spacing: 14) {
+                Text("Disconnect from \(model.device?.name ?? "your phone")?")
+                    .font(.headline).multilineTextAlignment(.center)
+                Text("This ends the live connection but keeps \(model.device?.name ?? "your phone") paired. You can reconnect any time.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).frame(maxWidth: 320)
+                HStack(spacing: 12) {
+                    Text("Cancel")
+                        .frame(width: 120, height: 24)
+                        .padding(6)
+                        .background(.quaternary, in: .rect(cornerRadius: 8))
+                    Text("Disconnect")
+                        .frame(width: 120, height: 24)
+                        .padding(6)
+                        .foregroundStyle(.white)
+                        .background(Compote.Palette.statusError, in: .rect(cornerRadius: 8))
+                }
+                .font(.body.weight(.medium))
+            }
+            .padding(24)
+            .frame(width: 380)
+            .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.12)))
+            .shadow(color: .black.opacity(0.3), radius: 20, y: 8)
         }
     }
 }

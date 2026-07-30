@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,6 +66,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.compote.BuildConfig
+import app.compote.session.ConnectionState
 import app.compote.ui.theme.CompoteSasCodeStyle
 import app.compote.ui.theme.CompoteTheme
 import java.net.Inet4Address
@@ -517,9 +519,16 @@ fun DevScenariosScreen(vm: PairingViewModel) {
     }
 }
 
-/** A7 — Paired! */
+/** A7 — Paired! Now shows the LIVE connection state and a Disconnect (confirm) affordance. */
 @Composable
 fun PairedScreen(vm: PairingViewModel) {
+    val peer = vm.pairedWith ?: "your Mac"
+    var confirmDisconnect by remember { mutableStateOf(false) }
+    // Live status: CONNECTED shows the green "Connected" success; anything else is "Paired · offline"
+    // (still paired — the pin is kept — just not currently connected). Never color-alone (§3).
+    val connected = vm.connectionState == ConnectionState.CONNECTED
+    val connecting = vm.connectionState == ConnectionState.CONNECTING
+
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
@@ -527,14 +536,43 @@ fun PairedScreen(vm: PairingViewModel) {
     ) {
         Text("Paired", style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.semantics { heading() })
-        // Fully-neutral status language: connection success = green + check glyph + "Connected"
-        // label (never color-alone). The Mulberry/Coral Blend Seam is retired in this direction.
-        StatusIndicator(kind = StatusKind.CONNECTED, label = "Connected")
-        Text("Paired with ${vm.pairedWith ?: "your Mac"}. From now on they'll reconnect " +
+        when {
+            connected -> StatusIndicator(kind = StatusKind.CONNECTED, label = "Connected")
+            connecting -> StatusIndicator(kind = StatusKind.CONNECTING, label = "Reconnecting")
+            else -> StatusIndicator(kind = StatusKind.OFFLINE, label = "Paired · offline")
+        }
+        Text("Paired with $peer. From now on they'll reconnect " +
             "automatically — you won't have to do this again.", textAlign = TextAlign.Center)
         Button(onClick = vm::onContinueFromPaired, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Continue")
         }
+        // Disconnect ends the live session but STAYS paired (distinct from Forget/unpair). Only
+        // meaningful while a session is live; shown once connected/connecting.
+        if (connected || connecting) {
+            OutlinedButton(
+                onClick = { confirmDisconnect = true },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("Disconnect") }
+        }
+    }
+
+    if (confirmDisconnect) {
+        AlertDialog(
+            onDismissRequest = { confirmDisconnect = false },
+            title = { Text("Disconnect from $peer?") },
+            text = {
+                Text("This ends the live connection but keeps $peer paired — you can reconnect " +
+                    "without pairing again.")
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmDisconnect = false; vm.onDisconnect() }) {
+                    Text("Disconnect")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") }
+            },
+        )
     }
 }
 

@@ -63,13 +63,17 @@ class InteropPairingServerTest {
         val port = ss.localPort
 
         // Local Identity: incoming/outgoing chosen so negotiation with the Swift peer yields
-        // {battery, ping} on both sides.
+        // {battery, ping} on both sides. display-only device metadata (§4) is set here so the
+        // harness can prove it round-trips byte-exact to the Swift peer after the handshake.
         val local = Identity.newBuilder()
             .setDeviceId(serverId)
+            .setDisplayName("Rey's Mac Studio")
             .setDeviceType(DeviceType.DEVICE_TYPE_DESKTOP)
             .setProtocolVersion(1)
             .addAllIncomingCapabilities(listOf("ping"))
             .addAllOutgoingCapabilities(listOf("battery"))
+            .setManufacturer("Apple")
+            .setModel("Mac14,13")
             .build()
 
         // --- Stage 1: discover — real UdpBeacon advertise->browse loopback round-trip -----------
@@ -111,6 +115,9 @@ class InteropPairingServerTest {
             // --- Stage 3: reconnect (store now populated → no pairing) --------------------------
             var negotiated: Set<String>
             var pingMsg: String
+            var peerDisplay: String
+            var peerManufacturer: String
+            var peerModel: String
             (ss.accept() as SSLSocket).use { socket ->
                 socket.soTimeout = 120_000
                 val est = Connection.establishOrPair(socket, identity, local, store)
@@ -120,19 +127,32 @@ class InteropPairingServerTest {
                 assertEquals(setOf("battery", "ping"), negotiated, "negotiated capabilities")
                 log("reconnect: Ready TRUSTED negotiated=${negotiated.sorted()}")
 
-                // --- Stage 4: ping (received) / battery (sent) ----------------------------------
+                // --- Stage 4a: device-metadata round-trip (§4) ----------------------------------
+                // The Swift peer's display-only Identity metadata must arrive byte-exact.
+                val peer = est.session.peer
+                peerDisplay = peer.displayName
+                peerManufacturer = peer.manufacturer
+                peerModel = peer.model
+                assertEquals("Rey's Pixel 8", peerDisplay, "peer display_name round-trip")
+                assertEquals("Google", peerManufacturer, "peer manufacturer round-trip")
+                assertEquals("Pixel 8", peerModel, "peer model round-trip")
+                log("metadata: peer display='$peerDisplay' mfr='$peerManufacturer' model='$peerModel'")
+
+                // --- Stage 4b: ping (received) / battery (sent) ---------------------------------
                 val pingEnv = FrameStream.read(socket.inputStream)
                     ?: error("peer closed before sending Ping")
                 require(pingEnv.hasPing()) { "expected Ping, got ${pingEnv.bodyCase}" }
                 pingMsg = pingEnv.ping.message
+                // low is an independent OS-reported display hint (NOT derived from level); send it
+                // as a non-default true so the harness proves the bit round-trips as sent.
                 FrameStream.write(
                     socket.outputStream,
                     Envelope.newBuilder().setProtocolVersion(1)
-                        .setBattery(Battery.newBuilder().setLevel(77).setCharging(true))
+                        .setBattery(Battery.newBuilder().setLevel(77).setCharging(true).setLow(true))
                         .build(),
                 )
                 assertEquals("compote-interop-ping", pingMsg)
-                log("session: recv Ping='$pingMsg', sent Battery=77/charging")
+                log("session: recv Ping='$pingMsg', sent Battery=77/charging/low")
             }
 
             writeAtomic(
@@ -141,8 +161,11 @@ class InteropPairingServerTest {
                     "sas=$sas\n" +
                     "reconnect-trust=TRUSTED\n" +
                     "negotiated=${negotiated.sorted().joinToString(",")}\n" +
+                    "peer-display=$peerDisplay\n" +
+                    "peer-manufacturer=$peerManufacturer\n" +
+                    "peer-model=$peerModel\n" +
                     "ping-recv=$pingMsg\n" +
-                    "battery-sent=77/true\n").toByteArray(),
+                    "battery-sent=77/true/true\n").toByteArray(),
             )
             assertTrue(store.pinned(clientId) != null, "client must remain pinned")
         }

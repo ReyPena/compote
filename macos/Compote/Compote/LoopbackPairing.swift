@@ -296,8 +296,10 @@ final class LoopbackController {
         id.deviceID = deviceID
         id.deviceType = .desktop
         id.protocolVersion = 1
-        id.incomingCapabilities = ["compote.ping"]
-        id.outgoingCapabilities = ["compote.ping"]
+        // Both sides advertise battery + ping so the DEBUG loopback negotiates the same capability
+        // set the real phone would, letting the Connected screen's capability panel be exercised.
+        id.incomingCapabilities = [Capability.ping, Capability.battery]
+        id.outgoingCapabilities = [Capability.ping, Capability.battery]
         return id
     }
 }

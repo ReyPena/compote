@@ -18,11 +18,13 @@ struct CompoteApp: App {
 
         let appState = AppState()
         let onboarding = OnboardingModel()
-        // Wire the pairing flow → the app-level indicator. This is the whole
-        // "PairingCoordinator feeds AppState" seam: a real PINNED (or reconnect)
-        // flips the menu-bar glyph to connected; MR2 "Forget & pair again" flips it
-        // back to not-paired. Real discovery later feeds the same AppState writers.
-        onboarding.pairing.onPaired = { name in appState.peerPaired(name: name) }
+        // Wire the pairing flow → the app-level state. This is the whole
+        // "PairingCoordinator feeds AppState" seam: a real PINNED (or reconnect) publishes the peer's
+        // device info + starts the live session (advancing to the Connected screen and flipping the
+        // glyph to connected); MR2/Forget flips it back to not-paired. `appState` is handed to the
+        // onboarding model so the live session it owns can publish battery/liveness into it.
+        onboarding.appState = appState
+        onboarding.pairing.onConnected = { [weak onboarding] peer in onboarding?.enterConnected(peer) }
         onboarding.pairing.onForgotten = { appState.peerForgotten() }
         _model = State(initialValue: appState)
         _onboarding = State(initialValue: onboarding)
@@ -33,6 +35,7 @@ struct CompoteApp: App {
         RealListenerSelfTest.runIfRequested()
         IdentitySelfTest.runIfRequested()
         AppStateSelfTest.runIfRequested()
+        ConnectedSelfTest.runIfRequested()
         #endif
     }
 

@@ -28,6 +28,13 @@ struct OnboardingView: View {
                         onOpenDoctor: { onboarding.openDoctor() }
                     )
                     .environment(onboarding.pairing)
+                case .connected:
+                    ConnectedView(
+                        userDisconnected: onboarding.userDisconnected,
+                        onDisconnect: { onboarding.disconnect() },
+                        onReconnect: { onboarding.reconnect() },
+                        onForget: { onboarding.forgetPeer() },
+                        onDone: { dismissWindow(id: "onboarding") })
                 case .doctor:
                     ConnectionDoctorView(
                         deviceName: onboarding.deviceName,

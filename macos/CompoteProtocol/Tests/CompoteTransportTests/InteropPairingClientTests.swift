@@ -44,7 +44,11 @@ final class InteropPairingClientTests: XCTestCase {
         let host = String(parts[1])
 
         // Swift's incoming/outgoing are the mirror of the JVM's, so negotiation yields {battery,ping}.
-        let local = interopIdentity(deviceID: clientID, incoming: ["battery"], outgoing: ["ping"])
+        // display-only device metadata (§4) is set so the harness can prove it round-trips byte-exact.
+        var local = interopIdentity(deviceID: clientID, incoming: ["battery"], outgoing: ["ping"])
+        local.displayName = "Rey's Pixel 8"
+        local.manufacturer = "Google"
+        local.model = "Pixel 8"
 
         // --- Stage 2: SAS pair (headline) -------------------------------------------------------
         let conn1 = TlsEndpoint.connect(identity: identity, trustStore: store,
@@ -84,10 +88,16 @@ final class InteropPairingClientTests: XCTestCase {
         }
         XCTAssertEqual(session.trust, .trusted, "reconnect must be TRUSTED with no re-pairing")
 
-        // --- Stage 4: capability exchange + ping/battery ----------------------------------------
+        // --- Stage 4: capability exchange + metadata + ping/battery -----------------------------
         XCTAssertEqual(session.negotiated, Set(["battery", "ping"]),
                        "negotiated capabilities from the Identity exchange")
 
+        // Stage 4a: the JVM peer's display-only Identity metadata must arrive byte-exact (§4).
+        XCTAssertEqual(session.peer.displayName, "Rey's Mac Studio", "peer display_name round-trip")
+        XCTAssertEqual(session.peer.manufacturer, "Apple", "peer manufacturer round-trip")
+        XCTAssertEqual(session.peer.model, "Mac14,13", "peer model round-trip")
+
+        // Stage 4b: ping (sent) / battery (received).
         var pingEnv = CompoteEnvelope()
         pingEnv.protocolVersion = 1
         var ping = CompotePing()
@@ -101,14 +111,18 @@ final class InteropPairingClientTests: XCTestCase {
         }
         XCTAssertEqual(battery.level, 77)
         XCTAssertTrue(battery.charging)
+        XCTAssertTrue(battery.low, "Battery.low must round-trip as the sent non-default true")
 
         let resultText = """
         sas-pair=pinned
         sas=\(sas)
         reconnect-trust=trusted
         negotiated=\(session.negotiated.sorted().joined(separator: ","))
+        peer-display=\(session.peer.displayName)
+        peer-manufacturer=\(session.peer.manufacturer)
+        peer-model=\(session.peer.model)
         ping-sent=\(ping.message)
-        battery-recv=\(battery.level)/\(battery.charging)
+        battery-recv=\(battery.level)/\(battery.charging)/\(battery.low)
 
         """
         try InteropIO.writeAtomic(dir.appendingPathComponent("swift-result.txt"), resultText)

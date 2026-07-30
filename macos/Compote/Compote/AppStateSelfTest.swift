@@ -68,7 +68,8 @@ enum AppStateSelfTest {
         let app = AppState()
         let model = OnboardingModel()
         // Mirror CompoteApp's wiring seam.
-        model.pairing.onPaired = { name in app.peerPaired(name: name) }
+        model.appState = app
+        model.pairing.onConnected = { [weak model] peer in model?.enterConnected(peer) }
         model.pairing.onForgotten = { app.peerForgotten() }
 
         // pair→connected: real PINNED over the loopback flips the indicator.
