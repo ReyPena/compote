@@ -35,6 +35,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -67,6 +68,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.compote.BuildConfig
 import app.compote.session.ConnectionState
+import app.compote.session.FileDirection
+import app.compote.session.FileStatus
+import app.compote.session.FileTransferInfo
 import app.compote.ui.theme.CompoteSasCodeStyle
 import app.compote.ui.theme.CompoteTheme
 import java.net.Inet4Address
@@ -584,6 +588,24 @@ private fun ConnectedDeviceScreen(vm: PairingViewModel, showContinue: Boolean) {
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text("Send clipboard to Mac") }
         }
+        // Send file to Mac — an ACTION_OPEN_DOCUMENT pick streamed over the session. Offered only while
+        // connected AND the Files capability is enabled. (The app is also a share target; see
+        // ShareReceiverActivity.) The result URI is handed to the VM which offers + streams it off-main.
+        val filePicker = rememberLauncherForActivityResult(
+            ActivityResultContracts.OpenDocument(),
+        ) { uri -> if (uri != null) vm.sendFileToMac(uri) }
+        if (vm.filesShareAvailable) {
+            Button(
+                onClick = { runCatching { filePicker.launch(arrayOf("*/*")) } },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("Send file to Mac") }
+        }
+        // Live transfer progress (incoming + outgoing) with a per-row cancel.
+        FileTransfersList(
+            transfers = vm.fileTransfers,
+            onCancel = vm::cancelFileTransfer,
+            onClearFinished = vm::clearFinishedTransfers,
+        )
         // Disconnect ends the live session but STAYS paired (distinct from Forget). Live-link only.
         if (connected || connecting) {
             OutlinedButton(
@@ -638,6 +660,78 @@ private fun ConnectedDeviceScreen(vm: PairingViewModel, showContinue: Boolean) {
             },
         )
     }
+}
+
+/**
+ * The live file-transfer list on the Connected screen: one row per transfer with a direction label, a
+ * byte-count progress bar, a text status, and a Cancel affordance while [FileStatus.ACTIVE]. Finished
+ * rows stay until "Clear finished" so the user sees the outcome. Empty → renders nothing.
+ */
+@Composable
+private fun FileTransfersList(
+    transfers: List<FileTransferInfo>,
+    onCancel: (String) -> Unit,
+    onClearFinished: () -> Unit,
+) {
+    if (transfers.isEmpty()) return
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        transfers.forEach { t ->
+            val dir = if (t.direction == FileDirection.INCOMING) "Receiving" else "Sending"
+            val statusLabel = when (t.status) {
+                FileStatus.ACTIVE -> "$dir…"
+                FileStatus.COMPLETED -> if (t.direction == FileDirection.INCOMING) "Saved to Downloads" else "Sent"
+                FileStatus.CANCELLED -> "Cancelled"
+                FileStatus.FAILED -> "Failed"
+            }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(t.name, style = MaterialTheme.typography.titleSmall)
+                    if (t.status == FileStatus.ACTIVE && t.total > 0) {
+                        val fraction = (t.bytes.toFloat() / t.total.toFloat()).coerceIn(0f, 1f)
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "$statusLabel  ${formatBytes(t.bytes)} / ${formatBytes(t.total)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (t.status == FileStatus.ACTIVE) {
+                            TextButton(
+                                onClick = { onCancel(t.id) },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text("Cancel") }
+                        }
+                    }
+                }
+            }
+        }
+        if (transfers.any { it.status != FileStatus.ACTIVE }) {
+            TextButton(onClick = onClearFinished, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Clear finished")
+            }
+        }
+    }
+}
+
+/** Human-readable byte count (B / KB / MB / GB), 1 decimal above KB. Display-only. */
+private fun formatBytes(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble() / 1024
+    var i = 0
+    while (value >= 1024 && i < units.size - 1) { value /= 1024; i++ }
+    return String.format("%.1f %s", value, units[i])
 }
 
 /**

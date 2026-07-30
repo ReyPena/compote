@@ -2,6 +2,7 @@ package app.compote.pairing
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
@@ -18,6 +19,9 @@ import app.compote.session.CapabilityPreferenceStore
 import app.compote.session.CapabilityRequestPlugin
 import app.compote.session.ClipboardBridge
 import app.compote.session.ClipboardPlugin
+import app.compote.session.FilePlugin
+import app.compote.session.FileTransferBridge
+import app.compote.session.FileTransferInfo
 import app.compote.session.ConnectionCoordinator
 import app.compote.session.NotificationBridge
 import app.compote.session.NotificationPlugin
@@ -324,6 +328,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         // the bridge to a best-effort ClipboardManager apply (foreground-gated on Android 10+). Runs on
         // the reader thread; the bridge hops the actual clip work to the main-thread controller state.
         register(ClipboardPlugin { env -> ClipboardBridge.applyInbound(env) })
+        // Files (bidirectional): owns the File* body cases; every inbound frame routes to the file
+        // controller (via the bridge), which demuxes by transfer_id — a Mac offer starts a gated
+        // receive, and accept/chunk/complete/cancel feed a transfer in flight. Runs on the reader thread.
+        register(FilePlugin { env -> FileTransferBridge.onInboundFrame(env) })
     }
 
     /** Drives [connectionState] + owns the live [SessionChannel]; never touches the trust store. */
@@ -371,6 +379,11 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         NotificationBridge.setCapabilityEnabled(notificationsCapabilityEnabled())
         // Seed the clipboard bridge's capability gate (no OS permission — toggle intent alone).
         ClipboardBridge.setCapabilityEnabled(clipboardCapabilityEnabled())
+        // Seed the file bridge's capability gate + subscribe to progress snapshots (hopped to main so
+        // Compose state is only ever touched there). The bridge's controller is stood up in
+        // MainActivity.onCreate before this VM is created.
+        FileTransferBridge.setCapabilityEnabled(filesCapabilityEnabled())
+        FileTransferBridge.setListener { list -> onMain { fileTransfers = list } }
 
         // Warm the identity + populated Identity proto so the first real dial is fast (off-main;
         // Keystore + BC key work + Settings/Build metadata read).
@@ -971,6 +984,9 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                     // Adopt this channel for outbound clipboard (subject to the bridge's capability +
                     // foreground gate); inbound Mac clipboard also applies best-effort through it.
                     ClipboardBridge.setSession { env -> channel.send(env) }
+                    // Adopt this channel for file transfer (subject to the bridge's capability gate);
+                    // inbound Mac offers + in-flight transfer frames route through it.
+                    FileTransferBridge.setSession { env -> channel.send(env) }
                     // Announce the live enabled set once on connect (§8.3), then again on every change.
                     lastSentCapabilities = null
                     sendCapabilityUpdate(channel)
@@ -1004,6 +1020,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         stopBattery()
         NotificationBridge.setSession(null)
         ClipboardBridge.setSession(null)
+        FileTransferBridge.setSession(null)
         coordinator.disconnect()
         connectionState = ConnectionState.PAIRED_OFFLINE // also covers the DEBUG cosmetic-Connected case
         // Unblock a reconnect currently parked in dialer.reconnect(...) — close its socket from a
@@ -1019,6 +1036,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         stopBattery()
         NotificationBridge.setSession(null) // no channel to mirror through until the reconnect adopts one
         ClipboardBridge.setSession(null)
+        FileTransferBridge.setSession(null)
         coordinator.onDrop()
         attemptReconnect()
     }
@@ -1054,6 +1072,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         stopBattery()
         NotificationBridge.setSession(null) // stop mirroring; the listener service leaks nothing
         ClipboardBridge.setSession(null)
+        FileTransferBridge.setSession(null)
         coordinator.disconnect()
     }
 
@@ -1124,6 +1143,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         stopBattery()
         NotificationBridge.setSession(null)
         ClipboardBridge.setSession(null)
+        FileTransferBridge.setSession(null)
         coordinator.disconnect()
         stopNsd()
         rememberedDevice = null
@@ -1170,6 +1190,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         // just push a live update to any current session.
         NotificationBridge.setCapabilityEnabled(notificationsCapabilityEnabled())
         ClipboardBridge.setCapabilityEnabled(clipboardCapabilityEnabled())
+        FileTransferBridge.setCapabilityEnabled(filesCapabilityEnabled())
         sendCapabilityUpdate(coordinator.channel)
     }
 
@@ -1181,6 +1202,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     private fun clipboardCapabilityEnabled(): Boolean =
         ToggleableCapability.CLIPBOARD.id in enabledCapabilityIds(capabilityIntents, capabilityGranted)
 
+    /** True iff the `files` capability is currently enabled (toggle on AND storage permission granted). */
+    private fun filesCapabilityEnabled(): Boolean =
+        ToggleableCapability.FILES.id in enabledCapabilityIds(capabilityIntents, capabilityGranted)
+
     /**
      * Drives the "Send clipboard to Mac" action's visibility (Task 3): the manual path is offered only
      * while the link is live AND the `clipboard` capability is on. Reads the observable connection +
@@ -1191,6 +1216,25 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
 
     /** UI "Send clipboard to Mac": ship the current clip through the bridge (best-effort, foreground). */
     fun sendClipboardToMac() = ClipboardBridge.sendCurrentClipboard()
+
+    // ---- Files -------------------------------------------------------------------------------
+
+    /** Live snapshot of file transfers (incoming + outgoing) for the Connected screen's progress list. */
+    var fileTransfers by mutableStateOf<List<FileTransferInfo>>(emptyList())
+        private set
+
+    /** Drives the "Send file to Mac" picker's visibility: the link is live AND `files` is enabled. */
+    val filesShareAvailable: Boolean
+        get() = connectionState == ConnectionState.CONNECTED && filesCapabilityEnabled()
+
+    /** UI (picker / share target): offer + stream the picked content URI to the Mac (off-main). */
+    fun sendFileToMac(uri: Uri) = FileTransferBridge.sendFile(uri)
+
+    /** UI: cancel a live transfer (cleans its temp part + notifies the peer). */
+    fun cancelFileTransfer(id: String) = FileTransferBridge.cancel(id)
+
+    /** UI: drop finished transfer rows from the list. */
+    fun clearFinishedTransfers() = FileTransferBridge.clearTerminal()
 
     /** Sends a `CapabilityUpdate` carrying the FULL current enabled set, only when it actually changed. */
     private fun sendCapabilityUpdate(channel: SessionChannel?) {
@@ -1292,6 +1336,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         cancelPairingWatchdog()
         cancelDiscoveryWatchdog()
         stopNsd()
+        FileTransferBridge.setListener(null) // stop mirroring transfer snapshots into this (dying) VM
         teardownSession() // close the live control channel + unregister the battery receiver
         val h = loopback
         val d = dial

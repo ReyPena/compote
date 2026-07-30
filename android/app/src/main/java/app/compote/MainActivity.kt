@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.compote.session.ClipboardBridge
+import app.compote.session.FileTransferBridge
 import app.compote.settings.AppearanceScreen
 import app.compote.settings.FeaturesScreen
 import app.compote.settings.SettingsMenuScreen
@@ -58,6 +59,9 @@ class MainActivity : ComponentActivity() {
         // Bind the clipboard bridge to the process ClipboardManager once. Foreground/background below
         // drive the Android-10+ read/modify window (best-effort inbound apply + the clip listener).
         ClipboardBridge.init(this)
+        // Build the file-transfer controller (staging dir in app cache + MediaStore/Downloads store)
+        // before the VM is created so it can subscribe to progress snapshots and route inbound offers.
+        FileTransferBridge.init(this)
         setContent {
             val context = LocalContext.current
             val store = remember { ThemePreferenceStore(context) }
