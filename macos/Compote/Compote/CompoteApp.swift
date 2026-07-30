@@ -44,6 +44,7 @@ struct CompoteApp: App {
         ClipboardSelfTest.runIfRequested()
         FileTransferSelfTest.runIfRequested()
         PhotoGallerySelfTest.runIfRequested()
+        MessagesSelfTest.runIfRequested()
         LaunchRoutingSelfTest.runIfRequested()
         StrayInboundSelfTest.runIfRequested()
         #endif

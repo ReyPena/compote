@@ -46,6 +46,18 @@ final class LiveSession: @unchecked Sendable {
     /// An inbound `PhotoThumbnail` (phone → Mac): one downscaled JPEG for a requested item. Delivered
     /// off-main; the app hops to the main actor to decode it into the (in-memory-only) grid cache.
     private let onPhotoThumbnail: @Sendable (CompotePhotoThumbnail) -> Void
+    /// An inbound `SmsConversationList` (phone → Mac, PROTOCOL.md §8.9): one page of conversation
+    /// summaries. Delivered off-main; the app hops to the main actor to feed the messages model.
+    /// SMS previews/addresses are NEVER logged here.
+    private let onSmsConversationList: @Sendable (CompoteSmsConversationList) -> Void
+    /// An inbound `SmsThread` (phone → Mac): one page of a thread's messages. Bodies are NEVER logged.
+    private let onSmsThread: @Sendable (CompoteSmsThread) -> Void
+    /// An inbound `SmsSendResult` (phone → Mac): the outcome of an `SmsSendRequest`, correlated by
+    /// `client_ref`. Delivered off-main; the app hops to the main actor to resolve the optimistic bubble.
+    private let onSmsSendResult: @Sendable (CompoteSmsSendResult) -> Void
+    /// An inbound `SmsIncoming` (phone → Mac): a live new SMS pushed by the phone. Bodies/addresses are
+    /// NEVER logged here.
+    private let onSmsIncoming: @Sendable (CompoteSmsIncoming) -> Void
     private let onDrop: @Sendable () -> Void
 
     private let lock = NSLock()
@@ -73,6 +85,10 @@ final class LiveSession: @unchecked Sendable {
          onFileFrame: @escaping @Sendable (CompoteEnvelope) -> Void = { _ in },
          onPhotoListing: @escaping @Sendable (CompotePhotoListing) -> Void = { _ in },
          onPhotoThumbnail: @escaping @Sendable (CompotePhotoThumbnail) -> Void = { _ in },
+         onSmsConversationList: @escaping @Sendable (CompoteSmsConversationList) -> Void = { _ in },
+         onSmsThread: @escaping @Sendable (CompoteSmsThread) -> Void = { _ in },
+         onSmsSendResult: @escaping @Sendable (CompoteSmsSendResult) -> Void = { _ in },
+         onSmsIncoming: @escaping @Sendable (CompoteSmsIncoming) -> Void = { _ in },
          onDrop: @escaping @Sendable () -> Void) {
         self.channel = channel
         self.onBattery = onBattery
@@ -83,6 +99,10 @@ final class LiveSession: @unchecked Sendable {
         self.onFileFrame = onFileFrame
         self.onPhotoListing = onPhotoListing
         self.onPhotoThumbnail = onPhotoThumbnail
+        self.onSmsConversationList = onSmsConversationList
+        self.onSmsThread = onSmsThread
+        self.onSmsSendResult = onSmsSendResult
+        self.onSmsIncoming = onSmsIncoming
         self.onDrop = onDrop
         start(sendHeartbeat: sendHeartbeat)
     }
@@ -178,6 +198,16 @@ final class LiveSession: @unchecked Sendable {
         _ = send(env)
     }
 
+    /// Sends a messages-plugin request frame (PROTOCOL.md §8.9 — Mac → phone): `SmsConversationsRequest`
+    /// (list), `SmsThreadRequest` (open/page a thread), or `SmsSendRequest` (send a text). The caller
+    /// has already gated on the live `messages` capability. SMS bodies/addresses are NEVER logged. A
+    /// no-op once ended; a write failure is left to the heartbeat / read loop to surface as a drop (a
+    /// transient browse/send never itself tears the session down).
+    func sendMessageRequest(_ env: CompoteEnvelope) {
+        if isEnded { return }
+        _ = send(env)
+    }
+
     /// Serialized write of one file-transfer frame (PROTOCOL.md §8.7 — bidirectional), used by
     /// `FileTransferService` via the `FileFrameChannel` bridge so file chunks can never interleave
     /// mid-frame with a heartbeat ping. Throws on a dead session / transport failure so the engine
@@ -247,6 +277,19 @@ final class LiveSession: @unchecked Sendable {
             // One downscaled JPEG for a requested grid cell (§8.8). Decoded into the in-memory-only
             // cache by the gallery model (never persisted to disk).
             onPhotoThumbnail(thumb)
+        case .smsConversationList(let list):
+            // One page of conversation summaries (§8.9). Feed the messages model off-main; gating on
+            // the `messages` capability lives there. Previews/addresses are never logged.
+            onSmsConversationList(list)
+        case .smsThread(let thread):
+            // One page of a thread's messages (§8.9). Bodies are never logged; held in memory only.
+            onSmsThread(thread)
+        case .smsSendResult(let result):
+            // Outcome of an SmsSendRequest (§8.9), correlated by client_ref to the optimistic bubble.
+            onSmsSendResult(result)
+        case .smsIncoming(let incoming):
+            // A live new SMS pushed by the phone (§8.9). Appended to the open thread + bumps the list.
+            onSmsIncoming(incoming)
         default:
             break   // ping / identity / pairing / request / action / unknown — nothing to do here.
         }
@@ -285,3 +328,6 @@ extension LiveSession: FileFrameSending {}
 
 /// `LiveSession` is also the live outbound seam for photos-plugin request frames.
 extension LiveSession: PhotoRequesting {}
+
+/// `LiveSession` is also the live outbound seam for messages-plugin request frames.
+extension LiveSession: MessageSending {}

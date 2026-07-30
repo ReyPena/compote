@@ -172,6 +172,12 @@ final class AppState {
     /// direction when this is false (PROTOCOL.md §8.3 / §8.7).
     var filesEnabled: Bool { (enabledCapabilities ?? []).contains(Capability.files) }
 
+    /// Whether the phone currently shares messages/SMS (the latest `CapabilityUpdate` enabled it).
+    /// Gates the Connected screen's Messages panel AND the whole Messages screen — nothing is listed,
+    /// threaded, or rendered when this is false (PROTOCOL.md §8.3 / §8.9). The phone's Play flavor never
+    /// confirms `messages`, so a Play-paired phone simply never shows Messages.
+    var messagesEnabled: Bool { (enabledCapabilities ?? []).contains(Capability.messages) }
+
     /// Whether the phone currently shares its photo library (the latest `CapabilityUpdate` enabled it).
     /// Gates the Connected screen's Photos panel AND the gallery browser — nothing is enumerated,
     /// thumbnailed, or rendered when this is false (PROTOCOL.md §8.3 / §8.8).
@@ -410,6 +416,14 @@ final class AppState {
     func setPhotosDemo(live: Bool = true) {
         setConnectedDemo(live: live)
         updateEnabledCapabilities([Capability.battery, Capability.ping, Capability.photos])
+    }
+
+    /// Drives the Connected screen's Messages panel for the snapshot / self-test: a representative peer
+    /// with the `messages` capability live-enabled (the Messages screen itself is driven by a demo
+    /// `MessagesModel`).
+    func setMessagesDemo(live: Bool = true) {
+        setConnectedDemo(live: live)
+        updateEnabledCapabilities([Capability.battery, Capability.ping, Capability.messages])
     }
     #endif
 }
