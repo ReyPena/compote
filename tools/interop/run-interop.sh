@@ -151,8 +151,20 @@ phase_b() {
     grep -q "^negotiated=battery,ping" "$B_DIR/jvm-result.txt"   || { fail_phase B "JVM capability set wrong" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
     grep -q "^negotiated=battery,ping" "$B_DIR/swift-result.txt" || { fail_phase B "Swift capability set wrong" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
     grep -q "^ping-recv=compote-interop-ping" "$B_DIR/jvm-result.txt" || { fail_phase B "JVM did not receive the Ping" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
-    grep -q "^battery-recv=77/true"           "$B_DIR/swift-result.txt" || { fail_phase B "Swift did not receive the Battery" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
-    echo "  B4 capability exchange + ping/battery round-trip ........ PASS"
+    # Battery{level,charging,low} sent JVM->Swift over the ESTABLISHED session, all three exact.
+    grep -q "^battery-recv=77/true/true"      "$B_DIR/swift-result.txt" || { fail_phase B "Swift did not receive Battery 77/charging/low" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    echo "  B4 capability exchange + ping/battery{level,charging,low} PASS"
+
+    # Device metadata round-trip (§4): each side must have received the OTHER's display-only
+    # Identity metadata byte-exact. The JVM result carries what JVM saw from Swift, and vice-versa,
+    # so grepping the literal strings on the opposite files is the cross-language cross-check.
+    grep -q "^peer-display=Rey's Pixel 8"   "$B_DIR/jvm-result.txt"   || { fail_phase B "JVM did not receive Swift display_name" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    grep -q "^peer-manufacturer=Google"     "$B_DIR/jvm-result.txt"   || { fail_phase B "JVM did not receive Swift manufacturer" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    grep -q "^peer-model=Pixel 8"           "$B_DIR/jvm-result.txt"   || { fail_phase B "JVM did not receive Swift model" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    grep -q "^peer-display=Rey's Mac Studio" "$B_DIR/swift-result.txt" || { fail_phase B "Swift did not receive JVM display_name" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    grep -q "^peer-manufacturer=Apple"       "$B_DIR/swift-result.txt" || { fail_phase B "Swift did not receive JVM manufacturer" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    grep -q "^peer-model=Mac14,13"           "$B_DIR/swift-result.txt" || { fail_phase B "Swift did not receive JVM model" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    echo "  B5 Identity device-metadata round-trip (display/mfr/model) PASS"
     B_SAS="$jvm_sas"
 }
 phase_b

@@ -1,0 +1,47 @@
+appId: app.compote
+---
+# Connected → Disconnect flow against the in-process DEBUG loopback responder (the stand-in Mac).
+# Reuses the SAS pairing choreography from pairing-sas.yaml to reach a PINNED result, then exercises
+# the post-pairing connected experience: the loopback shows "Connected" cosmetically, and the
+# Disconnect affordance ends the live session while STAYING paired (distinct from Forget/unpair).
+- launchApp:
+    clearState: true
+# A1 Welcome
+- assertVisible: "Connect your Mac."
+- tapOn: "Enter code instead"
+# D1 Discovering — the loopback peer appears as a tappable row once its TLS responder binds.
+- assertVisible: "Looking for your Mac…"
+- extendedWaitUntil:
+    visible: "MacBook Pro"
+    timeout: 15000
+- tapOn: "MacBook Pro"
+# S1 SAS confirm — real derived 6-digit grouped code + equal-weight actions.
+- assertVisible: "Does this match the code on your Mac?"
+- assertVisible:
+    text: "\\d{3} \\d{3}"
+- tapOn: "Codes match — Confirm"
+# A7 Paired — reached only on a real both-sided PINNED result.
+- extendedWaitUntil:
+    visible: "Paired"
+    timeout: 30000
+# Connected experience — the loopback drives connectionState → CONNECTED (shown cosmetically),
+# so the live-status indicator reads "Connected" and the Disconnect affordance is offered.
+- assertVisible: "Connected"
+- assertVisible: "Disconnect"
+# Tap the Disconnect button → the confirm dialog (does NOT unpair).
+- tapOn: "Disconnect"
+- assertVisible: "Disconnect from MacBook Pro?"
+# Body text proves this is the disconnect-not-forget dialog (keeps the peer paired).
+- assertVisible:
+    text: "This ends the live connection but keeps MacBook Pro paired.*"
+# The dialog's confirm button is labelled "Disconnect"; while the modal dialog is up it is the only
+# "Disconnect" in the hierarchy (the underlying button is covered by the dialog window).
+- tapOn: "Disconnect"
+# Post-disconnect: still on the Paired screen but now paired-offline (pin kept, session ended).
+# The live status flips to "Paired · offline" and the Disconnect affordance is withdrawn.
+- extendedWaitUntil:
+    visible: "Paired · offline"
+    timeout: 10000
+- assertVisible: "Paired"
+- assertNotVisible: "Connected"
+- assertNotVisible: "Disconnect"
