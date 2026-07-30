@@ -178,6 +178,11 @@ final class AppState {
     /// confirms `messages`, so a Play-paired phone simply never shows Messages.
     var messagesEnabled: Bool { (enabledCapabilities ?? []).contains(Capability.messages) }
 
+    /// Whether the phone currently shares its contacts (the latest `CapabilityUpdate` enabled it).
+    /// Gates the Connected screen's Contacts panel AND the whole Contacts screen — nothing is listed,
+    /// searched, or rendered when this is false (PROTOCOL.md §8.3 / §8.10). Read-only from the Mac.
+    var contactsEnabled: Bool { (enabledCapabilities ?? []).contains(Capability.contacts) }
+
     /// Whether the phone currently shares its photo library (the latest `CapabilityUpdate` enabled it).
     /// Gates the Connected screen's Photos panel AND the gallery browser — nothing is enumerated,
     /// thumbnailed, or rendered when this is false (PROTOCOL.md §8.3 / §8.8).
@@ -424,6 +429,14 @@ final class AppState {
     func setMessagesDemo(live: Bool = true) {
         setConnectedDemo(live: live)
         updateEnabledCapabilities([Capability.battery, Capability.ping, Capability.messages])
+    }
+
+    /// Drives the Connected screen's Contacts panel for the snapshot / self-test: a representative peer
+    /// with the `contacts` capability live-enabled (the Contacts screen itself is driven by a demo
+    /// `ContactsModel`).
+    func setContactsDemo(live: Bool = true) {
+        setConnectedDemo(live: live)
+        updateEnabledCapabilities([Capability.battery, Capability.ping, Capability.contacts])
     }
     #endif
 }

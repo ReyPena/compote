@@ -41,6 +41,7 @@ struct OnboardingView: View {
                         onCancelTransfer: { onboarding.cancelTransfer() })
                         .environment(onboarding.photoGallery)
                         .environment(onboarding.messages)
+                        .environment(onboarding.contacts)
                 case .doctor:
                     ConnectionDoctorView(
                         deviceName: onboarding.deviceName,

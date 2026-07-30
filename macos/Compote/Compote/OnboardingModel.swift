@@ -131,6 +131,12 @@ final class OnboardingModel {
     /// inject it into the environment. `@ObservationIgnored` — session plumbing.
     @ObservationIgnored let messages = MessagesModel()
 
+    /// The Contacts browser (§8.10): lists/searches the phone's contacts and opens per-contact detail
+    /// over the live session. Owned here so it binds to the session AND the `contacts` capability; the
+    /// contact book lives in memory only. Exposed so the Connected screen can inject it into the
+    /// environment. `@ObservationIgnored` — session plumbing.
+    @ObservationIgnored let contacts = ContactsModel()
+
     /// Bounds how long a TERMINAL transfer card lingers before it self-clears. `@ObservationIgnored` —
     /// imperative plumbing, not observable UI state.
     @ObservationIgnored private var transferClearTask: Task<Void, Never>?
@@ -316,6 +322,7 @@ final class OnboardingModel {
         fileTransfers.detach()   // and no file transfers until a session + the files capability.
         photoGallery.detach()    // and no gallery browsing until a session + the photos capability.
         messages.detach()        // and no messaging until a session + the messages capability.
+        contacts.detach()        // and no contacts browsing until a session + the contacts capability.
         guard let channel else { return }   // loopback / channel-less reconnect: connected, no live loop.
         let session = LiveSession(
             channel: channel,
@@ -359,6 +366,14 @@ final class OnboardingModel {
             onSmsIncoming: { [weak self] incoming in
                 Task { @MainActor in self?.messages.applyIncoming(incoming) }
             },
+            // Contacts frames (§8.10) feed the contacts model on the main actor. Names/numbers/emails
+            // are never logged; held in memory only.
+            onContactsList: { [weak self] list in
+                Task { @MainActor in self?.contacts.applyContactsList(list) }
+            },
+            onContactDetail: { [weak self] detail in
+                Task { @MainActor in self?.contacts.applyContactDetail(detail) }
+            },
             onDrop: { [weak self] in
                 Task { @MainActor in self?.sessionDropped() }
             })
@@ -366,6 +381,7 @@ final class OnboardingModel {
         fileTransfers.attach(sender: session)   // bind the outbound seam; `files` gate applied on update.
         photoGallery.attach(requester: session)   // bind the photos seam; `photos` gate applied on update.
         messages.attach(sender: session)   // bind the messages seam; `messages` gate applied on update.
+        contacts.attach(requester: session)   // bind the contacts seam; `contacts` gate applied on update.
     }
 
     /// Applies the phone's authoritative live capability set. When `notifications` FIRST becomes
@@ -402,6 +418,10 @@ final class OnboardingModel {
         // once (privacy). Requires a live session (the outbound seam) — a channel-less loopback
         // reconnect stays messaging-inert. A Play-flavor phone never confirms `messages`, so it stays off.
         messages.setEnabled(appState?.messagesEnabled == true && liveSession != nil)
+        // Follow the phone's live `contacts` capability: enabling lets the Contacts screen list, search,
+        // and open detail; disabling clears the in-memory contact book at once (privacy). Requires a
+        // live session (the outbound seam) — a channel-less loopback reconnect stays contacts-inert.
+        contacts.setEnabled(appState?.contactsEnabled == true && liveSession != nil)
     }
 
     /// Inbound `Clipboard` from the phone: apply it to the pasteboard via `ClipboardSync` (which also
@@ -483,6 +503,7 @@ final class OnboardingModel {
         fileTransfers.detach()   // any in-flight transfer unwinds as interrupted (part retained for resume).
         photoGallery.detach()    // drop the in-memory listing/thumbnails (privacy).
         messages.detach()        // drop the in-memory conversations/threads/bodies (privacy).
+        contacts.detach()        // drop the in-memory contact book (privacy).
         appState?.peerWentOffline()
     }
 
@@ -496,6 +517,7 @@ final class OnboardingModel {
         fileTransfers.detach()
         photoGallery.detach()
         messages.detach()
+        contacts.detach()
         appState?.peerWentOffline()
     }
 
@@ -520,6 +542,7 @@ final class OnboardingModel {
         fileTransfers.detach()
         photoGallery.detach()
         messages.detach()
+        contacts.detach()
         transferClearTask?.cancel()
         transferClearTask = nil
         pairing.cancel()

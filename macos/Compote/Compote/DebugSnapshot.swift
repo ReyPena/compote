@@ -69,6 +69,13 @@ enum DebugSnapshot {
             }
             return
         }
+        if CommandLine.arguments.contains("--contacts-snapshot") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                performContacts()
+            }
+            return
+        }
         guard CommandLine.arguments.contains("--snapshot") else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
@@ -253,6 +260,25 @@ enum DebugSnapshot {
                 .environment(messages)
             renderPolish(view, 840, 620, scheme,
                          to: out.appendingPathComponent("sms-macos-\(tag).png"))
+        }
+        NSApp.terminate(nil)
+    }
+
+    /// Contacts deliverable render (Task 3): the two-column Contacts browser — a search box over an
+    /// alphabetically-sectioned list (monogram/avatar, name, primary number/email) alongside the open
+    /// contact's detail (all phones/emails/org, labeled) — driven by a demo `ContactsModel`, in light +
+    /// dark. The full screen is rendered directly (the live app reaches it via the Connected screen's
+    /// Contacts panel → a sheet, which needs a hosting window to composite). Read-only. Neutral glass.
+    @MainActor private static func performContacts() {
+        let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        NSLog("COMPOTE_CONTACTS_DIR=%@", out.path)
+        for scheme in [ColorScheme.light, .dark] {
+            let tag = scheme == .light ? "light" : "dark"
+            let contacts = ContactsModel(); contacts.setDemo()
+            let view = ContactsView(peerName: "Rey's Pixel 8")
+                .environment(contacts)
+            renderPolish(view, 840, 620, scheme,
+                         to: out.appendingPathComponent("contacts-macos-\(tag).png"))
         }
         NSApp.terminate(nil)
     }

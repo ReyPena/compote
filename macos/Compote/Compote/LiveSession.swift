@@ -58,6 +58,13 @@ final class LiveSession: @unchecked Sendable {
     /// An inbound `SmsIncoming` (phone → Mac): a live new SMS pushed by the phone. Bodies/addresses are
     /// NEVER logged here.
     private let onSmsIncoming: @Sendable (CompoteSmsIncoming) -> Void
+    /// An inbound `ContactsList` (phone → Mac, PROTOCOL.md §8.10): one page of contact summaries.
+    /// Delivered off-main; the app hops to the main actor to feed the contacts model. Contact names/
+    /// numbers/emails are NEVER logged here.
+    private let onContactsList: @Sendable (CompoteContactsList) -> Void
+    /// An inbound `ContactDetail` (phone → Mac): the full detail for a requested contact. Delivered
+    /// off-main; contact PII is NEVER logged here.
+    private let onContactDetail: @Sendable (CompoteContactDetail) -> Void
     private let onDrop: @Sendable () -> Void
 
     private let lock = NSLock()
@@ -89,6 +96,8 @@ final class LiveSession: @unchecked Sendable {
          onSmsThread: @escaping @Sendable (CompoteSmsThread) -> Void = { _ in },
          onSmsSendResult: @escaping @Sendable (CompoteSmsSendResult) -> Void = { _ in },
          onSmsIncoming: @escaping @Sendable (CompoteSmsIncoming) -> Void = { _ in },
+         onContactsList: @escaping @Sendable (CompoteContactsList) -> Void = { _ in },
+         onContactDetail: @escaping @Sendable (CompoteContactDetail) -> Void = { _ in },
          onDrop: @escaping @Sendable () -> Void) {
         self.channel = channel
         self.onBattery = onBattery
@@ -103,6 +112,8 @@ final class LiveSession: @unchecked Sendable {
         self.onSmsThread = onSmsThread
         self.onSmsSendResult = onSmsSendResult
         self.onSmsIncoming = onSmsIncoming
+        self.onContactsList = onContactsList
+        self.onContactDetail = onContactDetail
         self.onDrop = onDrop
         start(sendHeartbeat: sendHeartbeat)
     }
@@ -208,6 +219,16 @@ final class LiveSession: @unchecked Sendable {
         _ = send(env)
     }
 
+    /// Sends a contacts-plugin request frame (PROTOCOL.md §8.10 — Mac → phone): `ContactsRequest`
+    /// (browse/search a page) or `ContactRequest` (full detail for one contact). The caller has already
+    /// gated on the live `contacts` capability. Contact names/numbers/emails are NEVER logged. A no-op
+    /// once ended; a write failure is left to the heartbeat / read loop to surface as a drop (a
+    /// transient browse/search never itself tears the session down).
+    func sendContactRequest(_ env: CompoteEnvelope) {
+        if isEnded { return }
+        _ = send(env)
+    }
+
     /// Serialized write of one file-transfer frame (PROTOCOL.md §8.7 — bidirectional), used by
     /// `FileTransferService` via the `FileFrameChannel` bridge so file chunks can never interleave
     /// mid-frame with a heartbeat ping. Throws on a dead session / transport failure so the engine
@@ -290,6 +311,13 @@ final class LiveSession: @unchecked Sendable {
         case .smsIncoming(let incoming):
             // A live new SMS pushed by the phone (§8.9). Appended to the open thread + bumps the list.
             onSmsIncoming(incoming)
+        case .contactsList(let list):
+            // One page of contact summaries (§8.10). Feed the contacts model off-main; gating on the
+            // `contacts` capability lives there. Names/numbers/emails are never logged.
+            onContactsList(list)
+        case .contactDetail(let detail):
+            // Full detail for a requested contact (§8.10). Held in memory only; PII is never logged.
+            onContactDetail(detail)
         default:
             break   // ping / identity / pairing / request / action / unknown — nothing to do here.
         }
@@ -331,3 +359,6 @@ extension LiveSession: PhotoRequesting {}
 
 /// `LiveSession` is also the live outbound seam for messages-plugin request frames.
 extension LiveSession: MessageSending {}
+
+/// `LiveSession` is also the live outbound seam for contacts-plugin request frames.
+extension LiveSession: ContactRequesting {}
