@@ -1,8 +1,12 @@
 <svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-  <title>Compote icon — "Merge" (phone + Mac fusing into one), designer-revised</title>
-  <desc>Two distinct teal tones so the overlap reads as two devices; Mac form has a screen bezel + base
-        so it reads as a display next to the portrait phone; amber reduced to one small large-size-only
-        highlight; forms enlarged in the safe area; seam is a light knockout, not a stripe.</desc>
+  <title>Compote icon — "Merge" (phone + Mac fusing into one), designer-revised v2</title>
+  <desc>A portrait phone (deeper teal) and a landscape Mac screen (lighter cyan-teal)
+        meaningfully interpenetrate: the phone crosses ~37% into the Mac's body so the two
+        forms fuse rather than sit side-by-side. Two distinct teal tones plus a tight ~8px
+        light knockout seam keep it reading as two devices becoming one. The Mac has no
+        separate stand/base — a bare landscape screen that fuses with the phone, so it no
+        longer reads as an external monitor. One small camera cue + a single soft gloss
+        (large sizes only). Frosted-neutral squircle tile.</desc>
   <defs>
     <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#F1F5F6"/>
@@ -24,22 +28,21 @@
   <rect x="0" y="0" width="1024" height="1024" rx="224" fill="url(#ground)"/>
   <rect x="0" y="0" width="1024" height="520" rx="224" fill="#FFFFFF" opacity="0.30"/>
 
-  <!-- Mac: landscape screen + slim base, drawn first (behind) -->
+  <!-- Mac: bare landscape screen (no stand), drawn first (behind) -->
   <g>
-    <rect x="470" y="392" width="392" height="262" rx="40" fill="url(#mac)"/>
-    <rect x="556" y="654" width="220" height="34" rx="16" fill="url(#mac)"/>            <!-- base/deck -->
-    <rect x="520" y="430" width="300" height="150" rx="18" fill="#FFFFFF" opacity="0.16"/> <!-- screen inset -->
+    <rect x="302" y="462" width="500" height="300" rx="46" fill="url(#mac)"/>
+    <rect x="456" y="520" width="306" height="188" rx="22" fill="#FFFFFF" opacity="0.16"/> <!-- screen inset -->
   </g>
 
-  <!-- light knockout ring so the overlap reads as two separate devices -->
-  <rect x="316" y="252" width="248" height="520" rx="66" fill="url(#ground)"/>
+  <!-- tight light knockout seam so the interpenetration reads as two devices fusing -->
+  <rect x="214" y="254" width="236" height="486" rx="64" fill="url(#ground)"/>
 
-  <!-- Phone: portrait, deeper teal, in front -->
+  <!-- Phone: portrait, deeper teal, in front; its lower corner sinks into the Mac -->
   <g>
-    <rect x="332" y="268" width="216" height="488" rx="58" fill="url(#phone)"/>
-    <circle cx="440" cy="306" r="11" fill="#8FE9F2" opacity="0.85"/>                     <!-- camera cue -->
+    <rect x="222" y="262" width="220" height="470" rx="56" fill="url(#phone)"/>
+    <circle cx="332" cy="302" r="11" fill="#8FE9F2" opacity="0.85"/>                     <!-- camera cue -->
   </g>
 
   <!-- single soft gloss highlight (large-size only) -->
-  <circle cx="392" cy="330" r="70" fill="#FFFFFF" opacity="0.10"/>
+  <circle cx="280" cy="330" r="72" fill="#FFFFFF" opacity="0.10"/>
 </svg>
