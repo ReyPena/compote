@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Compote app icon — vector source of truth.
+     Neutral frosted-glass identity: two overlapping rounded squares (two forms
+     preserved into one) on a slate tile; their overlap brightens into a single
+     luminous "seam" (the one accent). Rasterized to PNGs by scripts/render.swift
+     (CoreGraphics), which mirrors this geometry exactly. macOS-style 100px margin
+     + 185px corner radius on a 1024 canvas. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#45525F"/>
+      <stop offset="1" stop-color="#222B36"/>
+    </linearGradient>
+    <linearGradient id="topHighlight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="clipTile"><rect x="100" y="100" width="824" height="824" rx="185" ry="185"/></clipPath>
+    <clipPath id="clipA"><rect x="289.78" y="289.78" width="306.5" height="306.5" rx="104.2" ry="104.2"/></clipPath>
+  </defs>
+
+  <!-- slate frosted tile -->
+  <g clip-path="url(#clipTile)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#tile)"/>
+    <rect x="100" y="100" width="824" height="346" fill="url(#topHighlight)"/>
+  </g>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="185" ry="185"
+        fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="6"/>
+
+  <!-- the mark: two frosted rounded squares -->
+  <rect x="289.78" y="289.78" width="306.5" height="306.5" rx="104.2" ry="104.2"
+        fill="#FFFFFF" fill-opacity="0.22"/>
+  <rect x="427.72" y="427.72" width="306.5" height="306.5" rx="104.2" ry="104.2"
+        fill="#FFFFFF" fill-opacity="0.15"/>
+  <!-- luminous seam: exact intersection (B clipped to A) -->
+  <g clip-path="url(#clipA)">
+    <rect x="427.72" y="427.72" width="306.5" height="306.5" rx="104.2" ry="104.2"
+          fill="#E4EAF2" fill-opacity="0.92"/>
+  </g>
+  <!-- glass hairlines -->
+  <rect x="289.78" y="289.78" width="306.5" height="306.5" rx="104.2" ry="104.2"
+        fill="none" stroke="#FFFFFF" stroke-opacity="0.58" stroke-width="15"/>
+  <rect x="427.72" y="427.72" width="306.5" height="306.5" rx="104.2" ry="104.2"
+        fill="none" stroke="#FFFFFF" stroke-opacity="0.42" stroke-width="15"/>
+</svg>

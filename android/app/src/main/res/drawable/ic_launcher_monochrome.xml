@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Compote themed-icon monochrome layer: single-color silhouette (two rounded-
+     square outlines + a solid seam). The launcher tints this for themed icons;
+     only the shape/alpha matter. Mirrors compote-mark-mono.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- solid seam -->
+    <path
+        android:pathData="M50.515,43.110 H57.485 A7.405,7.405 0 0 1 64.890,50.515 V57.485 A7.405,7.405 0 0 1 57.485,64.890 H50.515 A7.405,7.405 0 0 1 43.110,57.485 V50.515 A7.405,7.405 0 0 1 50.515,43.110 Z"
+        android:fillColor="#000000" />
+    <!-- outlines -->
+    <path
+        android:pathData="M38.754,25.290 H51.426 A13.464,13.464 0 0 1 64.890,38.754 V51.426 A13.464,13.464 0 0 1 51.426,64.890 H38.754 A13.464,13.464 0 0 1 25.290,51.426 V38.754 A13.464,13.464 0 0 1 38.754,25.290 Z"
+        android:strokeColor="#000000" android:strokeWidth="5.6" android:strokeLineJoin="round" />
+    <path
+        android:pathData="M56.574,43.110 H69.246 A13.464,13.464 0 0 1 82.710,56.574 V69.246 A13.464,13.464 0 0 1 69.246,82.710 H56.574 A13.464,13.464 0 0 1 43.110,69.246 V56.574 A13.464,13.464 0 0 1 56.574,43.110 Z"
+        android:strokeColor="#000000" android:strokeWidth="5.6" android:strokeLineJoin="round" />
+</vector>
