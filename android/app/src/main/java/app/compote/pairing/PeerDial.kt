@@ -41,20 +41,25 @@ sealed interface ConnectOutcome {
 class PeerDial(
     private val identity: DeviceIdentity,
     private val store: TrustStore,
+    private val localIdentity: Identity = defaultLocalIdentity(identity.deviceId),
     private val connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
     private val handshakeTimeoutMs: Int = HANDSHAKE_TIMEOUT_MS,
 ) {
     @Volatile private var socket: SSLSocket? = null
     @Volatile private var cancelled = false
 
-    private fun localIdentity(): Identity =
-        Identity.newBuilder()
-            .setDeviceId(identity.deviceId)
-            .setDeviceType(DeviceType.DEVICE_TYPE_PHONE)
-            .setProtocolVersion(1)
-            .addAllIncomingCapabilities(listOf("compote.pairing"))
-            .addAllOutgoingCapabilities(listOf("compote.pairing"))
-            .build()
+    /** True once [detachSocket] handed the live socket to a session; keeps [cancel] from closing it. */
+    @Volatile private var detached = false
+
+    /** Capabilities negotiated at the handshake (usable in at least one direction); null until dialed. */
+    @Volatile var negotiated: Set<String>? = null
+        private set
+
+    /** The peer's exchanged [Identity] (display name / maker / model); null until dialed. */
+    @Volatile var peerIdentity: Identity? = null
+        private set
+
+    private fun localIdentity(): Identity = localIdentity
 
     /** Opens + connects a TLS 1.3 socket with a bounded connect timeout, honoring [cancel]. */
     private fun connect(host: String, port: Int, expectedDeviceId: String?): SSLSocket {
@@ -80,8 +85,14 @@ class PeerDial(
         val s = connect(host, port, expectedDeviceId = null)
         return try {
             when (val est = Connection.establishOrPair(s, identity, localIdentity(), store)) {
-                is Established.NeedsPairing -> ConnectOutcome.NeedsConfirm(est.pending)
+                is Established.NeedsPairing -> {
+                    negotiated = est.negotiated
+                    peerIdentity = est.peer
+                    ConnectOutcome.NeedsConfirm(est.pending)
+                }
                 is Established.Ready -> {
+                    negotiated = est.session.negotiated
+                    peerIdentity = est.session.peer
                     closeQuietly(s)
                     ConnectOutcome.Resolved(PairingResult.PINNED)
                 }
@@ -97,25 +108,74 @@ class PeerDial(
      * exchange to a terminal [PairingResult]; the transport fails closed on a fingerprint mismatch
      * (no pin) so the QR path never false-pins. The socket is ALWAYS closed before returning.
      */
-    fun qr(token: QrToken): PairingResult {
+    fun qr(token: QrToken, keepOpen: Boolean = false): PairingResult {
         val s = connect(token.host, token.port, expectedDeviceId = token.deviceId)
+        var pinned = false
         return try {
-            when (val est = Connection.establishOrPair(
+            val result = when (val est = Connection.establishOrPair(
                 s, identity, localIdentity(), store,
                 token = token.token, expectedFingerprint = token.fingerprint,
             )) {
-                is Established.NeedsPairing -> est.pending.let { it.result ?: it.confirm() }
-                is Established.Ready -> PairingResult.PINNED
+                is Established.NeedsPairing -> {
+                    negotiated = est.negotiated
+                    peerIdentity = est.peer
+                    est.pending.let { it.result ?: it.confirm() }
+                }
+                is Established.Ready -> {
+                    negotiated = est.session.negotiated
+                    peerIdentity = est.session.peer
+                    PairingResult.PINNED
+                }
             }
+            pinned = result == PairingResult.PINNED
+            result
         } finally {
+            // On a session-bound QR pair the socket is KEPT OPEN for the caller to [detachSocket].
+            if (!(keepOpen && pinned)) closeQuietly(s)
+        }
+    }
+
+    /**
+     * Hands the still-open, post-pairing socket to a persistent session. The dialer relinquishes
+     * ownership (so a later [cancel]/close won't tear the session's socket down) and returns it, or
+     * null if no live socket is available. Raises the read timeout to infinite for the session loop.
+     */
+    fun detachSocket(): SSLSocket? {
+        val s = socket ?: return null
+        detached = true
+        runCatching { s.soTimeout = 0 } // blocking reads for the persistent session loop
+        return s
+    }
+
+    /**
+     * Liveness reconnect (task §5). Re-dials an ALREADY-PINNED peer and, iff the transport evaluates
+     * it TRUSTED (no re-pairing, no false pin), hands back the kept-open socket for a fresh session.
+     * An [Established.NeedsPairing] outcome (unknown / changed identity) is closed and null returned —
+     * a reconnect NEVER silently re-pairs. Bounded by the connect + handshake timeouts.
+     */
+    fun reconnect(host: String, port: Int, expectedDeviceId: String): SSLSocket? {
+        val s = connect(host, port, expectedDeviceId = expectedDeviceId)
+        return try {
+            when (val est = Connection.establishOrPair(s, identity, localIdentity(), store)) {
+                is Established.Ready -> {
+                    negotiated = est.session.negotiated
+                    peerIdentity = est.session.peer
+                    detached = true
+                    runCatching { s.soTimeout = 0 }
+                    s
+                }
+                is Established.NeedsPairing -> { closeQuietly(s); null }
+            }
+        } catch (t: Throwable) {
             closeQuietly(s)
+            null
         }
     }
 
     /** Tears the dial down from any thread: closes the socket, unblocking a stalled I/O thread. */
     fun cancel() {
         cancelled = true
-        socket?.let { closeQuietly(it) }
+        if (!detached) socket?.let { closeQuietly(it) }
     }
 
     /**
@@ -131,6 +191,18 @@ class PeerDial(
     }
 
     companion object {
+        /** Minimal fallback [Identity] (pairing-only caps) used when the caller passes none — keeps
+         *  the transport tests that construct a bare [PeerDial] working; production passes a populated
+         *  Identity (name / maker / model / battery cap) via the constructor. */
+        fun defaultLocalIdentity(deviceId: String): Identity =
+            Identity.newBuilder()
+                .setDeviceId(deviceId)
+                .setDeviceType(DeviceType.DEVICE_TYPE_PHONE)
+                .setProtocolVersion(1)
+                .addAllIncomingCapabilities(listOf("compote.pairing"))
+                .addAllOutgoingCapabilities(listOf("compote.pairing"))
+                .build()
+
         /** Bounded connect (task §3): a dead endpoint fails fast instead of hanging the I/O thread. */
         const val CONNECT_TIMEOUT_MS: Int = 10_000
 

@@ -8,6 +8,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import app.compote.BuildConfig
+import app.compote.protocol.gen.Identity
+import app.compote.session.BatteryReporter
+import app.compote.session.Capabilities
+import app.compote.session.ConnectionCoordinator
+import app.compote.session.ConnectionState
+import app.compote.session.PluginRegistry
+import app.compote.session.SessionChannel
+import app.compote.session.buildLocalIdentity
+import app.compote.session.deviceMetadata
+import app.compote.session.BatteryPlugin
 import app.compote.transport.DeviceIdentity
 import app.compote.transport.FileTrustStore
 import app.compote.transport.InMemoryTrustStore
@@ -16,6 +26,7 @@ import app.compote.transport.PairingResult
 import app.compote.transport.PendingPairing
 import app.compote.transport.QrToken
 import app.compote.transport.TrustStore
+import javax.net.ssl.SSLSocket
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
@@ -131,6 +142,9 @@ internal fun parseManualEndpoint(input: String): FoundDevice? {
 /** Default discovery-empty delay before surfacing the troubleshooter entry (design D1: ~10–15s). */
 private const val DISCOVERY_TIMEOUT_MS_DEFAULT = 12_000L
 
+/** Best-effort single reconnect delay after a live session drops (task §5, minimal backoff). */
+private const val RECONNECT_DELAY_MS = 3_000L
+
 /** Bounded window to mDNS-resolve a QR `.local` endpoint to a numeric IP before falling back to DNS. */
 private const val QR_NSD_RESOLVE_MS = 6_000L
 
@@ -164,6 +178,14 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     var pairedWith by mutableStateOf<String?>(null)
         private set
     var identityChangedName by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * Live post-pairing connection state (A7 "Connected" ⇄ "Paired · offline"). Driven by the
+     * [ConnectionCoordinator] for a REAL session; set cosmetically to CONNECTED for the DEBUG loopback
+     * pair (which has no live peer to keep a channel with).
+     */
+    var connectionState by mutableStateOf(ConnectionState.PAIRED_OFFLINE)
         private set
 
     /** D1: becomes true after [discoveryTimeoutMs] of empty discovery → shows "Can't see your Mac?" */
@@ -229,9 +251,39 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     private var pairingWatchdog: Runnable? = null
     private var discoveryWatchdog: Runnable? = null
 
+    // ---- Persistent post-pairing session ------------------------------------------------------
+
+    /** Plugins hosted over the live control channel; battery is a producer (advertises OUTGOING). */
+    private val registry = PluginRegistry().apply { register(BatteryPlugin) }
+
+    /** Drives [connectionState] + owns the live [SessionChannel]; never touches the trust store. */
+    private val coordinator = ConnectionCoordinator { st -> onMain { connectionState = st } }
+
+    /** Live battery producer for the current session; unregistered on disconnect/drop/onCleared. */
+    private var batteryReporter: BatteryReporter? = null
+
+    /** True while the CURRENT attempt is a REAL network dial (vs the DEBUG loopback) — gates the
+     *  persistent session + reconnect (loopback has no live peer to keep a channel with). */
+    private var currentAttemptReal = false
+
+    /** Suppresses auto-reconnect after a user-initiated Disconnect (stays paired-offline until re-pair). */
+    private var userDisconnected = false
+
+    // Last real endpoint, kept for a best-effort liveness reconnect (task §5).
+    private var lastHost: String? = null
+    private var lastPort: Int = 0
+
+    /** The populated outgoing Identity (name / maker / model / battery cap), built once off-main. */
+    @Volatile private var cachedLocalIdentity: Identity? = null
+
+    private fun localIdentityProto(): Identity =
+        cachedLocalIdentity ?: buildLocalIdentity(identity().deviceId, deviceMetadata(appCtx))
+            .also { cachedLocalIdentity = it }
+
     init {
-        // Warm the identity so the first real dial is fast (off-main; Keystore + BC key work).
-        io.execute { runCatching { identity() } }
+        // Warm the identity + populated Identity proto so the first real dial is fast (off-main;
+        // Keystore + BC key work + Settings/Build metadata read).
+        io.execute { runCatching { localIdentityProto() } }
     }
 
     private fun identity(): DeviceIdentity =
@@ -301,6 +353,8 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         }
         qrError = null
         val store = activeStore
+        val real = store === productionStore
+        currentAttemptReal = real
         currentPeerName = "your Mac"
         lastPeerDeviceId = parsed.deviceId // pin key for F3 "forget & pair again" on the QR path
         screen = PairingScreen.QR_PAIRING
@@ -312,11 +366,14 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                 // raw TLS socket never dials `.local` (unreliable on Android → hang → "code expired").
                 val target = resolveQrTarget(parsed.host, parsed.deviceId)
                 val name = target.name ?: "your Mac"
-                onMainIfCurrent(gen) { currentPeerName = name }
-                val dialer = PeerDial(identity(), store)
+                onMainIfCurrent(gen) {
+                    currentPeerName = name
+                    if (real) { lastHost = target.ip; lastPort = parsed.port }
+                }
+                val dialer = PeerDial(identity(), store, localIdentityProto())
                 dial = dialer
                 val toDial = if (target.ip == parsed.host) parsed else parsed.copy(host = target.ip)
-                val result = dialer.qr(toDial)
+                val result = dialer.qr(toDial, keepOpen = real)
                 onMainIfCurrent(gen) { resolveResult(result, name) }
             } catch (t: Throwable) {
                 onMainIfCurrent(gen) {
@@ -508,11 +565,14 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         stopNsd()
         cancelDiscoveryWatchdog()
         armPairingWatchdog(generation)
+        currentAttemptReal = true
+        lastHost = host
+        lastPort = port
         val gen = generation
         val store = productionStore
         io.execute {
             try {
-                val dialer = PeerDial(identity(), store)
+                val dialer = PeerDial(identity(), store, localIdentityProto())
                 dial = dialer
                 when (val oc = dialer.sas(host, port)) {
                     is ConnectOutcome.NeedsConfirm -> {
@@ -538,6 +598,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     private fun dialLoopback(harness: LoopbackPairing) {
         cancelDiscoveryWatchdog()
         armPairingWatchdog(generation)
+        currentAttemptReal = false
         val gen = generation
         io.execute {
             try {
@@ -607,7 +668,13 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
             PairingScreen.PAIRED -> {
                 pairedWith = name
                 screen = PairingScreen.PAIRED
-                teardownActivePeer()
+                if (currentAttemptReal) {
+                    startSession(name)
+                } else {
+                    // DEBUG loopback: no live peer to keep a channel with — show Connected cosmetically.
+                    connectionState = ConnectionState.CONNECTED
+                    teardownActivePeer()
+                }
             }
             PairingScreen.FAILED_IDENTITY -> {
                 identityChangedName = name
@@ -699,6 +766,8 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         cancelPairingWatchdog()
         cancelDiscoveryWatchdog()
         stopNsd()
+        teardownSession() // a new pairing attempt ends any prior live session (stays paired)
+        userDisconnected = false
         val priorLoop = loopback
         val priorDial = dial
         loopback = null
@@ -734,6 +803,111 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         val d = nsd
         nsd = null
         d?.stop()
+    }
+
+    // ---- Persistent session (post-pair control channel) ---------------------------------------
+
+    /**
+     * A real pair completed: KEEP the socket open and run a persistent session over it. Detaches the
+     * live socket from the [dial] (so it survives the dialer's teardown), builds a [SessionChannel]
+     * off-main, moves [connectionState] → CONNECTED, and — iff the peer negotiated
+     * [Capabilities.BATTERY] — starts the [BatteryReporter].
+     */
+    private fun startSession(name: String) {
+        userDisconnected = false
+        val dialer = dial ?: run { connectionState = ConnectionState.PAIRED_OFFLINE; return }
+        val negotiated = dialer.negotiated ?: emptySet()
+        val peerId = lastPeerDeviceId ?: dialer.peerIdentity?.deviceId ?: "peer"
+        val socket = dialer.detachSocket()
+        dial = null
+        if (socket == null) { coordinator.onDrop(); return }
+        buildSession(socket, negotiated, peerId)
+    }
+
+    /** Builds + starts a [SessionChannel] over [socket] off-main, then wires state/battery on main. */
+    private fun buildSession(socket: SSLSocket, negotiated: Set<String>, peerId: String) {
+        io.execute {
+            val channel = try {
+                SessionChannel(
+                    input = socket.inputStream,
+                    output = socket.outputStream,
+                    negotiated = negotiated,
+                    registry = registry,
+                    peerDeviceId = peerId,
+                    onClose = { runCatching { socket.close() } },
+                    onDropped = { onMain { onSessionDropped() } },
+                )
+            } catch (t: Throwable) {
+                runCatching { socket.close() }
+                onMain { coordinator.onDrop() }
+                return@execute
+            }
+            channel.start()
+            onMain {
+                coordinator.connected(channel)
+                if (Capabilities.BATTERY in negotiated) startBattery(channel)
+            }
+        }
+    }
+
+    private fun startBattery(channel: SessionChannel) {
+        stopBattery()
+        val reporter = BatteryReporter(appCtx, sink = { env -> channel.send(env) })
+        batteryReporter = reporter
+        reporter.start()
+    }
+
+    private fun stopBattery() {
+        batteryReporter?.stop()
+        batteryReporter = null
+    }
+
+    /**
+     * A7 Disconnect (task §4): cleanly end the live session (close the channel, stop battery reports)
+     * but STAY paired — the pin is untouched (only Forget/unpair removes it). Local state →
+     * paired-offline; auto-reconnect is suppressed until the next pair.
+     */
+    fun onDisconnect() {
+        userDisconnected = true
+        stopBattery()
+        coordinator.disconnect()
+        connectionState = ConnectionState.PAIRED_OFFLINE // also covers the DEBUG cosmetic-Connected case
+    }
+
+    /** Liveness (task §5): the session dropped (socket EOF/error) → paired-offline, then try once to
+     *  reconnect if the peer is reachable again. Stays paired throughout. */
+    private fun onSessionDropped() {
+        stopBattery()
+        coordinator.onDrop()
+        attemptReconnect()
+    }
+
+    /** Best-effort single reconnect to the last real endpoint. Only re-establishes a TRUSTED peer
+     *  ([PeerDial.reconnect] never re-pairs); a failure just stays paired-offline (no retry storm). */
+    private fun attemptReconnect() {
+        if (userDisconnected || !currentAttemptReal) return
+        val host = lastHost ?: return
+        val port = lastPort.takeIf { it > 0 } ?: return
+        val devId = lastPeerDeviceId ?: return
+        coordinator.connecting()
+        val gen = generation
+        main.postDelayed({
+            if (gen != generation || userDisconnected) return@postDelayed
+            io.execute {
+                val dialer = PeerDial(identity(), productionStore, localIdentityProto())
+                dial = dialer
+                val socket = runCatching { dialer.reconnect(host, port, devId) }.getOrNull()
+                if (socket == null) { dial = null; onMain { coordinator.onDrop() }; return@execute }
+                val negotiated = dialer.negotiated ?: emptySet()
+                dial = null
+                buildSession(socket, negotiated, devId)
+            }
+        }, RECONNECT_DELAY_MS)
+    }
+
+    private fun teardownSession() {
+        stopBattery()
+        coordinator.disconnect()
     }
 
     // ---- Watchdogs -----------------------------------------------------------------------------
@@ -795,6 +969,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         cancelPairingWatchdog()
         cancelDiscoveryWatchdog()
         stopNsd()
+        teardownSession() // close the live control channel + unregister the battery receiver
         val h = loopback
         val d = dial
         loopback = null
