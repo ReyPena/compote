@@ -3,12 +3,13 @@ package app.compote.pairing
 import app.compote.protocol.gen.Identity
 import app.compote.transport.Connection
 import app.compote.transport.DeviceIdentity
-import app.compote.transport.Established
 import app.compote.transport.PinningTrustManager
 import app.compote.transport.Session
 import app.compote.transport.Tls
+import app.compote.transport.Trust
 import app.compote.transport.TrustStore
 import android.util.Log
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -24,16 +25,20 @@ private const val TAG = "TetherListener"
  *
  * Over Wi-Fi the phone is the dialer ([PeerDial]) and the Mac is the server. Over USB the phone is the
  * network gateway (`192.168.42.129`), so the Mac dials the phone; this class is the accepter for that
- * dial. It binds an [SSLServerSocket] on the **wildcard address** (`0.0.0.0`) so the SAME listener is
- * reachable on EVERY interface — the USB-tether link as well as Wi-Fi — and a dial over the USB subnet
- * is accepted exactly like one over Wi-Fi.
+ * dial. As the phone's FIRST inbound listener its attack surface is minimized on two axes:
  *
- * PINNED-ONLY, no new trust path: each accepted socket runs [Connection.establishOrPair] in the
- * RESPONDER role against the app's persistent identity + real trust store, and ONLY an
- * [Established.Ready] (already-TRUSTED / pinned peer) outcome is adopted (handed to [onReady]). An
- * [Established.NeedsPairing] outcome (an unknown OR identity-changed peer) is DROPPED — the USB path
- * NEVER re-pairs or pins. Pairing continues to happen solely through the QR/SAS flow. This confines the
- * inbound exposure to the already-pinned Mac, matching the security-review requirement in the plan.
+ * 1. **Bound to the tether interface only** ([bindAddress] — the phone's `192.168.42.x` address), NEVER
+ *    the wildcard `0.0.0.0`. The socket is therefore unreachable from Wi-Fi/LAN. If no tether IP is
+ *    known ([bindAddress] == null) the listener refuses to arm — no tether means nothing to bind to,
+ *    and it self-corrects when USB is unplugged (a later re-arm has no address to bind).
+ *
+ * 2. **Trust-only, no pairing state machine on this path.** Each accepted socket runs
+ *    [Connection.establish] (mTLS + `Identity` exchange + `trustStore.evaluate` ONLY) and is adopted
+ *    (handed to [onReady]) ONLY when `trust == TRUSTED` (pinned + DER match). An UNKNOWN or CHANGED peer
+ *    is DROPPED at the handshake timeout — the responder pairing choreography is NEVER entered, so
+ *    nonce_r is never revealed and a stranger can occupy a worker for ~15s, not the ~120s pairing
+ *    window. The USB path NEVER re-pairs or pins; pairing happens solely through the QR/SAS flow. This
+ *    confines the inbound exposure to the already-pinned Mac, matching the security-review requirement.
  *
  * Lifecycle: [start] is idempotent (a second call while running is a no-op); [close] is idempotent,
  * unblocks the parked `accept()` by closing the server socket, and joins the accept thread so no
@@ -43,6 +48,8 @@ class TetherListener(
     private val identity: DeviceIdentity,
     private val store: TrustStore,
     private val localIdentity: Identity,
+    /** The tether-interface IP to bind (the phone's `192.168.42.x`). Null → not tethered → do not arm. */
+    private val bindAddress: String?,
     private val port: Int = USB_TETHER_PORT,
     private val handshakeTimeoutMs: Int = HANDSHAKE_TIMEOUT_MS,
     /** Invoked (off the caller's thread) with a live, adopted socket once a PINNED peer is Ready. The
@@ -64,15 +71,18 @@ class TetherListener(
     /** The bound port (valid after [start]); the Mac dials `192.168.42.129:<this>`. -1 before bind. */
     val boundPort: Int get() = serverSocket?.localPort ?: -1
 
-    /** The bound local address — the wildcard `0.0.0.0` (`isAnyLocalAddress`), so ALL interfaces (incl.
-     *  the USB-tether link) accept the dial. Null before [start]. */
+    /** The bound local address — the tether-interface IP ([bindAddress]), NOT the wildcard, so the
+     *  socket is unreachable from Wi-Fi/LAN. Null before [start] or when the listener refused to arm. */
     val boundAddress: java.net.InetAddress? get() = serverSocket?.inetAddress
 
     /** True while the accept loop is live. */
     val isRunning: Boolean get() = started.get() && !closed.get()
 
-    /** Binds the wildcard TLS server socket and starts the accept loop. Idempotent. */
+    /** Binds the TLS server socket to the tether IP and starts the accept loop. Idempotent. Refuses to
+     *  arm (no-op) when there is no tether address to bind to. */
     fun start() {
+        // No tether IP → not tethered → nothing to bind → do not arm (self-correcting on unplug).
+        val host = bindAddress ?: return
         if (!started.compareAndSet(false, true)) return
         val ss = try {
             val ctx = Tls.sslContext(identity, PinningTrustManager(store, expectedDeviceId = null))
@@ -80,9 +90,9 @@ class TetherListener(
                 reuseAddress = true
                 needClientAuth = true
                 enabledProtocols = arrayOf("TLSv1.3")
-                // Bind to the wildcard address (all interfaces): a null host in InetSocketAddress binds
-                // 0.0.0.0, so the listener is reachable on the USB-tether link and Wi-Fi alike.
-                bind(InetSocketAddress(null as java.net.InetAddress?, port))
+                // Bind ONLY to the tether-interface address: the socket is reachable over the USB link
+                // but NOT from Wi-Fi/LAN, shrinking the inbound attack surface to the cable.
+                bind(InetSocketAddress(InetAddress.getByName(host), port))
             }
         } catch (t: Throwable) {
             Log.w(TAG, "bind failed on port $port")
@@ -110,17 +120,18 @@ class TetherListener(
         try {
             socket.enabledProtocols = arrayOf("TLSv1.3")
             socket.soTimeout = handshakeTimeoutMs
-            when (val est = Connection.establishOrPair(socket, identity, localIdentity, store)) {
-                is Established.Ready -> {
-                    // Already-pinned peer → adopt. Blocking reads for the persistent session loop.
-                    runCatching { socket.soTimeout = 0 }
-                    onReady(socket, est.session)
-                }
-                is Established.NeedsPairing -> {
-                    // PINNED-ONLY: an unknown/changed peer over the USB path is NEVER paired here. Drop
-                    // it — pairing happens only through the QR/SAS flow, never over this listener.
-                    closeQuietly(socket)
-                }
+            // Trust-only path: establish() does mTLS + Identity exchange + trustStore.evaluate ONLY. It
+            // NEVER enters the pairing state machine, so nonce_r is never revealed and the socket timeout
+            // is never raised to the ~120s pairing window — a non-trusted peer is bounded to ~15s.
+            val session = Connection.establish(socket, localIdentity, store)
+            if (session.trust == Trust.TRUSTED) {
+                // Already-pinned peer (pinned + DER match) → adopt. Blocking reads for the session loop.
+                runCatching { socket.soTimeout = 0 }
+                onReady(socket, session)
+            } else {
+                // PINNED-ONLY: an UNKNOWN or CHANGED peer is dropped IMMEDIATELY — never paired, never
+                // pinned. Pairing happens only through the QR/SAS flow, never over this listener.
+                closeQuietly(socket)
             }
         } catch (t: Throwable) {
             closeQuietly(socket)

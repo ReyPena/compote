@@ -1071,6 +1071,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         ContactsBridge.setSession(null)
         smsSupport.setSession(null)
         coordinator.disconnect()
+        stopTetherListener() // Fix 2: honor the "armed only while !userDisconnected" contract
         connectionState = ConnectionState.PAIRED_OFFLINE // also covers the DEBUG cosmetic-Connected case
         // Unblock a reconnect currently parked in dialer.reconnect(...) — close its socket from a
         // SEPARATE thread (the io thread may be blocked IN that dial, so a queued io task wouldn't run).
@@ -1188,11 +1189,16 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshUsbListener() {
         runCatching {
             io.execute {
-                val active = runCatching { detectUsbTether(scanInterfaces()) is UsbTetherState.Active }
-                    .getOrDefault(false)
-                if (active && rememberedDevice != null && !userDisconnected) {
-                    runCatching { startTetherListener() }
-                } else if (!active) {
+                // The tether IP doubles as the arm signal AND the bind address (Fix 1(a)): present → a
+                // USB tether is up; null → not tethered, so tear any listener down. This is also the
+                // teardown for a tether-down (Fix 3): each refresh re-evaluates, and with no tether IP a
+                // re-arm has nothing to bind — no bound socket outlives a detected unplug. Kept simple (a
+                // ConnectivityManager callback was not added); the launch / Reconnect / affordance
+                // ON_RESUME refreshes drive re-evaluation.
+                val tetherIp = runCatching { tetherIp(scanInterfaces()) }.getOrNull()
+                if (tetherIp != null && rememberedDevice != null && !userDisconnected) {
+                    runCatching { startTetherListener(tetherIp) }
+                } else {
                     stopTetherListener()
                 }
             }
@@ -1200,9 +1206,13 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     @Synchronized
-    private fun startTetherListener() {
+    private fun startTetherListener(tetherIp: String) {
         if (tetherListener?.isRunning == true) return
-        val listener = TetherListener(identity(), productionStore, localIdentityProto()) { socket, session ->
+        stopTetherListener() // clear any dead reference before re-arming
+        // Bind ONLY to the tether IP (Fix 1(a)) — unreachable from Wi-Fi; adopts pinned peers only.
+        val listener = TetherListener(
+            identity(), productionStore, localIdentityProto(), bindAddress = tetherIp,
+        ) { socket, session ->
             adoptTetherSocket(socket, session)
         }
         tetherListener = listener
