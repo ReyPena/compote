@@ -15,7 +15,8 @@ import CompoteTransport
 ///     replaces the rows;
 ///   • detail: tapping emits `ContactRequest{id}`; a `ContactDetail` renders the full fields; a stale
 ///     detail for a since-closed contact is dropped;
-///   • gated OFF: with `contacts` disabled the model is inert (no requests) and its state is cleared;
+///   • gated OFF: with `contacts` disabled the model is inert (no requests), its state is cleared, and
+///     a late inbound list/detail (in flight when the capability dropped) is dropped rather than applied;
 ///   • routing: `LiveSession` routes inbound `ContactsList`/`ContactDetail` to its callbacks.
 ///
 /// Compiled out of Release; never runs in a normal launch (mirrors `MessagesSelfTest`). NEVER logs
@@ -158,6 +159,13 @@ enum ContactsSelfTest {
         model.openDetail(ContactRow(id: "z", displayName: "Z"))
         check("gated.no-requests",
               (fake.listRequests.count, fake.detailRequests.count) == before)
+
+        // A late inbound list/detail (already in flight when the capability dropped) is DROPPED —
+        // it must not repopulate state while disabled.
+        model.applyContactsList(list(names: ["Late", "Frame"], next: "c", startID: 300))
+        model.applyContactDetail(detail(id: "z", name: "Late", phones: [("mobile", "9")], emails: [], org: ""))
+        check("gated.late-frames-dropped",
+              model.contacts.isEmpty && model.detail == nil && model.openContactID == nil)
     }
 
     // MARK: - E) LiveSession routes inbound contacts frames to its callbacks

@@ -244,6 +244,9 @@ final class ContactsModel {
     /// One page of contacts: append (de-duped, order-preserving) and advance the cursor. Names/numbers/
     /// emails are never logged.
     func applyContactsList(_ list: CompoteContactsList) {
+        // Re-gate late frames: a list already in flight when the capability dropped (after `clearAll`)
+        // must NOT repopulate `contacts` — drop it so nothing sensitive lingers while disabled.
+        guard enabled else { return }
         isLoading = false
         for wire in list.contacts where !wire.id.isEmpty && !contactIDs.contains(wire.id) {
             contacts.append(ContactRow(wire))
@@ -256,6 +259,8 @@ final class ContactsModel {
     /// The full detail for a requested contact: replace the open detail if it still matches the open id
     /// (a stale answer for a since-closed / re-tapped contact is dropped). Never logged.
     func applyContactDetail(_ detail: CompoteContactDetail) {
+        // Re-gate late frames: a detail in flight when the capability dropped must NOT resurrect state.
+        guard enabled else { return }
         guard detail.hasContact else { return }
         let row = ContactRow(detail.contact)
         guard openContactID == row.id else { return }
