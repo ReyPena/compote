@@ -576,6 +576,14 @@ private fun ConnectedDeviceScreen(vm: PairingViewModel, showContinue: Boolean) {
                 Text("Reconnect")
             }
         }
+        // Send clipboard to Mac — the manual (always-works-while-foreground) path for Android's
+        // foreground-only clipboard limit. Offered only while connected AND clipboard is enabled.
+        if (vm.clipboardShareAvailable) {
+            Button(
+                onClick = vm::sendClipboardToMac,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("Send clipboard to Mac") }
+        }
         // Disconnect ends the live session but STAYS paired (distinct from Forget). Live-link only.
         if (connected || connecting) {
             OutlinedButton(

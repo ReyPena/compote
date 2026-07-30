@@ -176,7 +176,12 @@ private fun capabilityMeta(cap: ToggleableCapability): CapabilityMeta = when (ca
     ToggleableCapability.PHOTOS ->
         CapabilityMeta("Photos", "Share your photos with the Mac.")
     ToggleableCapability.CLIPBOARD ->
-        CapabilityMeta("Clipboard", "Sync clipboard between phone and Mac. No permission needed.")
+        CapabilityMeta(
+            "Clipboard",
+            "Sync clipboard between phone and Mac. No permission needed. Android only lets apps read " +
+                "the clipboard while open, so phone → Mac syncs while Compote is on screen (or tap " +
+                "“Send clipboard to Mac”); Mac → phone applies next time you open Compote.",
+        )
 }
 
 private fun statusLabel(status: CapabilityStatus): String = when (status) {

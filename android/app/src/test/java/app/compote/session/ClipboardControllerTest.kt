@@ -11,11 +11,11 @@ import org.junit.Test
 class ClipboardControllerTest {
 
     /** In-memory fake for the Android ClipboardManager. */
-    private class FakeClipboard(var text: String? = null) : ClipboardAccess {
+    private class FakeClipboard(var stored: String? = null) : ClipboardAccess {
         var setCount = 0
-        override fun currentText(): String? = text
+        override fun currentText(): String? = stored
         override fun setText(text: String) {
-            this.text = text
+            stored = text
             setCount++
         }
     }
@@ -70,7 +70,7 @@ class ClipboardControllerTest {
         val clip = FakeClipboard()
         val c = controller(clip).apply { onForeground() }
         c.onInbound(inbound("from-mac"))
-        assertEquals("from-mac", clip.text)
+        assertEquals("from-mac", clip.stored)
         assertEquals(1, clip.setCount)
     }
 
@@ -79,10 +79,10 @@ class ClipboardControllerTest {
         val clip = FakeClipboard()
         val c = controller(clip) // starts backgrounded
         c.onInbound(inbound("later"))
-        assertNull("must NOT modify the clip while backgrounded", clip.text)
+        assertNull("must NOT modify the clip while backgrounded", clip.stored)
         assertEquals(0, clip.setCount)
         c.onForeground()
-        assertEquals("later", clip.text)
+        assertEquals("later", clip.stored)
         assertEquals(1, clip.setCount)
     }
 
@@ -91,7 +91,7 @@ class ClipboardControllerTest {
         val clip = FakeClipboard()
         val c = ClipboardController(clip).apply { onForeground() } // enabled defaults false
         c.onInbound(inbound("blocked"))
-        assertNull(clip.text)
+        assertNull(clip.stored)
     }
 
     // ---- outbound listener (one send; no echo of a just-applied value) ------------------------
@@ -101,7 +101,7 @@ class ClipboardControllerTest {
         val clip = FakeClipboard()
         val sender = FakeSender()
         val c = controller(clip, sender).apply { onForeground() }
-        clip.text = "copied on phone"
+        clip.stored = "copied on phone"
         assertTrue(c.onLocalClipChange())
         assertEquals(listOf("copied on phone"), sender.sent)
         // A second identical change is deduped (lastSent guard) — no double send.
@@ -116,7 +116,7 @@ class ClipboardControllerTest {
         val c = controller(clip, sender).apply { onForeground() }
         // Mac → phone: applying sets the clip, which on a device fires the listener.
         c.onInbound(inbound("from-mac"))
-        assertEquals("from-mac", clip.text)
+        assertEquals("from-mac", clip.stored)
         // The listener fires for exactly that value → must NOT be sent back (no echo loop).
         assertFalse(c.onLocalClipChange())
         assertTrue("no echo", sender.sent.isEmpty())
@@ -138,9 +138,9 @@ class ClipboardControllerTest {
         val clip = FakeClipboard()
         val sender = FakeSender()
         val c = controller(clip, sender).apply { onForeground() }
-        clip.text = ""
+        clip.stored = ""
         assertFalse(c.onLocalClipChange())
-        clip.text = "x".repeat(CLIPBOARD_MAX_BYTES + 1)
+        clip.stored = "x".repeat(CLIPBOARD_MAX_BYTES + 1)
         assertFalse(c.onLocalClipChange())
         assertTrue(sender.sent.isEmpty())
     }
@@ -204,7 +204,7 @@ class ClipboardControllerTest {
         val clip = FakeClipboard("")
         val c = controller(clip, sender).apply { onForeground() }
         assertFalse(c.sendCurrentClipboard())
-        clip.text = "x".repeat(CLIPBOARD_MAX_BYTES + 1)
+        clip.stored = "x".repeat(CLIPBOARD_MAX_BYTES + 1)
         assertFalse(c.sendCurrentClipboard())
         assertTrue(sender.sent.isEmpty())
     }

@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.compote.session.ClipboardBridge
 import app.compote.settings.AppearanceScreen
 import app.compote.settings.FeaturesScreen
 import app.compote.settings.SettingsMenuScreen
@@ -54,6 +55,9 @@ import kotlin.concurrent.thread
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Bind the clipboard bridge to the process ClipboardManager once. Foreground/background below
+        // drive the Android-10+ read/modify window (best-effort inbound apply + the clip listener).
+        ClipboardBridge.init(this)
         setContent {
             val context = LocalContext.current
             val store = remember { ThemePreferenceStore(context) }
@@ -107,6 +111,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // Clipboard on Android 10+ may only be read/modified while foreground: flush any stashed inbound
+    // value and (subject to the capability + connection gate) start the outbound clip listener here.
+    override fun onResume() {
+        super.onResume()
+        ClipboardBridge.onForeground()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        ClipboardBridge.onBackground()
     }
 }
 
