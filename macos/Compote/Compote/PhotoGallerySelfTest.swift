@@ -237,6 +237,12 @@ enum PhotoGallerySelfTest {
         gallery.download(id: "x")
         check("gated.no-requests",
               fake.libraryRequests.isEmpty && fake.thumbnailRequests.isEmpty && fake.downloadRequests.isEmpty)
+
+        // SF-3: a late listing/thumbnail frame (queued before the toggle, applied after) must NOT
+        // re-materialize the in-memory library/thumbnail cache while `photos` is off.
+        gallery.applyListing(listing(ids: ["late-x", "late-y"], next: "z"))
+        gallery.applyThumbnail(thumbnail(id: "late-x", jpeg: makeJPEG()))
+        check("gated.late-frames-ignored", gallery.items.isEmpty && gallery.thumbnails.isEmpty)
     }
 
     // MARK: - E) LiveSession routes inbound PhotoListing / PhotoThumbnail to its callbacks

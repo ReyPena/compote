@@ -32,7 +32,38 @@ enum FileTransferSelfTest {
         await roundTrip()
         await declineTooBig()
         await gatedOff()
+        partialHygiene()
         NSLog("COMPOTE_FILES_SELFTEST=DONE")
+    }
+
+    // MARK: - SF-1) `.part` hygiene: stale swept on init; Forget purges all partials
+
+    @MainActor private static func partialHygiene() {
+        guard let env = makeEnv() else { return check("partial.setup", false) }
+        defer { env.cleanup() }
+        let fm = FileManager.default
+
+        // A stale `.part` (mtime 48 h ago) in the scratch dir is swept on service init.
+        let stale = env.scratch.appendingPathComponent("leftover.abcdef0123456789.part")
+        fm.createFile(atPath: stale.path, contents: Data([0xDE, 0xAD]))
+        try? fm.setAttributes([.modificationDate: Date().addingTimeInterval(-48 * 3600)],
+                              ofItemAtPath: stale.path)
+        // A fresh `.part` is kept by the TTL sweep (an in-flight transfer may still resume this run).
+        let fresh = env.scratch.appendingPathComponent("inflight.fedcba9876543210.part")
+        fm.createFile(atPath: fresh.path, contents: Data([0x01]))
+
+        let svc = FileTransferService(destinationDir: env.dest, tempDir: env.scratch)   // init sweeps
+        check("partial.stale-swept-on-init", !fm.fileExists(atPath: stale.path))
+        check("partial.fresh-kept-on-init", fm.fileExists(atPath: fresh.path))
+
+        // A non-`.part` file is NEVER touched (only our staging files).
+        let keep = env.scratch.appendingPathComponent("notes.txt")
+        fm.createFile(atPath: keep.path, contents: Data([0x02]))
+
+        // Forget purges ALL partials immediately (peer gone → no resume across a re-pair).
+        svc.purgePartials()
+        check("partial.fresh-purged-on-forget", !fm.fileExists(atPath: fresh.path))
+        check("partial.nonpart-untouched-on-forget", fm.fileExists(atPath: keep.path))
     }
 
     // MARK: - A) Round-trip: send → receive, verified + atomic-renamed, progress on both ends

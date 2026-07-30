@@ -198,6 +198,9 @@ final class PhotoGalleryModel {
     /// One page of library metadata: append (de-duped) newest-first and advance the cursor. Photo
     /// names/ids are never logged.
     func applyListing(_ listing: CompotePhotoListing) {
+        // Re-gate late frames: a listing in flight when `photos` dropped (after `clearAll`) must NOT
+        // re-materialize the in-memory library — drop it so nothing sensitive lingers while disabled.
+        guard enabled else { return }
         isLoadingPage = false
         for wire in listing.items where !itemIDs.contains(wire.id) {
             items.append(PhotoGridItem(wire))
@@ -210,6 +213,8 @@ final class PhotoGalleryModel {
     /// One downscaled JPEG for a requested cell: decode into the in-memory-only cache (NEVER persisted
     /// to disk). Enforces the thumbnail size budget and drops undecodable / over-budget payloads.
     func applyThumbnail(_ thumb: CompotePhotoThumbnail) {
+        // Re-gate late frames: a thumbnail arriving after the capability dropped must not re-cache pixels.
+        guard enabled else { return }
         pendingThumbnailIDs.remove(thumb.id)
         requestedThumbnailIDs.insert(thumb.id)
         guard thumbnails[thumb.id] == nil else { return }

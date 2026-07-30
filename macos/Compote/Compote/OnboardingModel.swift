@@ -590,6 +590,7 @@ final class OnboardingModel {
         liveSession = nil
         clipboardSync.stop()
         fileTransfers.detach()
+        fileTransfers.purgePartials()   // SF-1: peer gone — no resume across a re-pair; purge partials now.
         photoGallery.detach()
         messages.detach()
         contacts.detach()

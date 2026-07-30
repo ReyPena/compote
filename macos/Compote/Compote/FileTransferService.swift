@@ -58,6 +58,11 @@ final class FileTransferService: @unchecked Sendable {
     /// Hard ceiling on an accepted incoming file (declines larger offers with a `FileCancel`).
     static let maxIncomingBytes: Int64 = 4 * 1024 * 1024 * 1024   // 4 GiB — shared cross-device cap (matches Android)
 
+    /// Launch-sweep TTL for orphaned `.part` staging files. An interrupted transfer's part is kept for
+    /// resume within the SAME app run, but a part can NEVER resume across a relaunch — so on init we
+    /// delete parts older than this so sensitive plaintext does not linger at rest indefinitely (SF-1).
+    static let partialTTL: TimeInterval = 24 * 60 * 60
+
     /// Where verified received files are atomically renamed (default ~/Downloads — see entitlements).
     let destinationDir: URL
     /// App-scoped scratch for the in-progress `.part` (never the destination volume's user area).
@@ -95,6 +100,39 @@ final class FileTransferService: @unchecked Sendable {
         self.tempDir = tempDir
             ?? fm.temporaryDirectory.appendingPathComponent("compote-filetransfer", isDirectory: true)
         self.maxBytes = maxBytes
+        // SF-1: on service init (app launch), sweep orphaned partials that can never resume this run.
+        sweepStalePartials(olderThan: Self.partialTTL)
+    }
+
+    // MARK: - Partial (`.part`) staging hygiene (SF-1)
+
+    /// Deletes stale `.part` staging files (last modified more than `ttl` ago) from OUR scratch dir
+    /// only. Called on init: an interrupted transfer's part can never resume across a relaunch, so
+    /// orphaned plaintext must not linger at rest. Best-effort; only ever touches `*.part` in `tempDir`.
+    func sweepStalePartials(olderThan ttl: TimeInterval) {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(
+            at: tempDir, includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]) else { return }
+        let cutoff = Date().addingTimeInterval(-ttl)
+        for url in entries where url.pathExtension == "part" {
+            let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate
+            if let mtime, mtime > cutoff { continue }   // recent — may still resume within this run
+            try? fm.removeItem(at: url)
+        }
+    }
+
+    /// Purges ALL `.part` staging files from OUR scratch dir immediately — called on Forget/unpair:
+    /// the peer relationship is gone and resume across a re-pair is impossible, so retained partial
+    /// plaintext is dead weight that must not survive the unpair. Best-effort; only touches `*.part`.
+    func purgePartials() {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(
+            at: tempDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return }
+        for url in entries where url.pathExtension == "part" {
+            try? fm.removeItem(at: url)
+        }
     }
 
     /// Sets the progress/lifecycle sink. Set once by the owner before the first session; read on the

@@ -203,6 +203,15 @@ enum MessagesSelfTest {
         _ = model.send(body: "hi")
         check("gated.no-requests",
               (fake.conversationRequests.count, fake.threadRequests.count, fake.sendRequests.count) == before)
+
+        // SF-2: a late inbound frame (queued before the toggle, applied after) must NOT re-materialize
+        // any SMS state while the capability is off — all four appliers early-return on `!enabled`.
+        model.applyConversationList(list(ids: ["late-a", "late-b"], next: "x"))
+        model.applyThread(thread(threadID: "a", ids: ["late-m"], next: ""))
+        model.applySendResult(result(clientRef: "late-ref", id: "srv-x", ok: true))
+        model.applyIncoming(incoming(id: "late-in", threadID: "late-t", body: "2FA code 123456"))
+        check("gated.late-frames-ignored",
+              model.conversations.isEmpty && model.messages.isEmpty && model.openThreadID == nil)
     }
 
     // MARK: - F) LiveSession routes inbound SMS frames to its callbacks
