@@ -274,6 +274,61 @@ phase_d
 echo
 
 # =================================================================================================
+# Phase E — photos: browse (listing + thumbnails) + download over the encrypted session (§8.8).
+# =================================================================================================
+E_DIR="$(mktemp -d "${TMPDIR:-/tmp}/compote-interop-photos.XXXXXX")"
+E_JVM_LOG="$E_DIR/jvm.log"; E_SWIFT_LOG="$E_DIR/swift.log"
+echo "[Phase E] photos — browse (listing+thumbnails) + download over encrypted TLS ..."
+echo "  workdir: $E_DIR"
+run_scenario "$E_DIR" \
+    "app.compote.transport.InteropPhotosServerTest" \
+    "InteropPhotosClientTests" \
+    "$E_JVM_LOG" "$E_SWIFT_LOG"
+
+phase_e() {
+    [ "$SCENARIO_SWIFT_RC" -eq 0 ] || { fail_phase E "Swift photos test exited non-zero ($SCENARIO_SWIFT_RC)" "$E_JVM_LOG" "$E_SWIFT_LOG"; return; }
+    [ "$SCENARIO_JVM_RC"   -eq 0 ] || { fail_phase E "JVM photos test exited non-zero ($SCENARIO_JVM_RC)" "$E_JVM_LOG" "$E_SWIFT_LOG"; return; }
+    local f
+    for f in jvm-photos-result.txt swift-photos-result.txt; do
+        [ -s "$E_DIR/$f" ] || { fail_phase E "missing/empty coordination file: $f" "$E_JVM_LOG" "$E_SWIFT_LOG"; return; }
+    done
+
+    # E1 listing: the ids the JVM served must equal the ids Swift received, newest-first, with a cursor.
+    local jvm_ids swift_ids jvm_cursor swift_cursor
+    jvm_ids="$(grep '^listed-ids=' "$E_DIR/jvm-photos-result.txt" | head -1 | cut -d= -f2)"
+    swift_ids="$(grep '^listing-ids=' "$E_DIR/swift-photos-result.txt" | head -1 | cut -d= -f2)"
+    if [ -z "$jvm_ids" ] || [ "$jvm_ids" != "$swift_ids" ]; then
+        fail_phase E "listing id mismatch: jvm='$jvm_ids' swift='$swift_ids'" "$E_JVM_LOG" "$E_SWIFT_LOG"; return
+    fi
+    [ "$jvm_ids" = "ph-1001,ph-1000,vid-0999" ] || { fail_phase E "listing not newest-first (got '$jvm_ids')" "$E_JVM_LOG" "$E_SWIFT_LOG"; return; }
+    grep -q "^newest-first=true" "$E_DIR/swift-photos-result.txt" || { fail_phase E "Swift did not assert newest-first order" "$E_JVM_LOG" "$E_SWIFT_LOG"; return; }
+    jvm_cursor="$(grep '^next-cursor=' "$E_DIR/jvm-photos-result.txt" | head -1 | cut -d= -f2)"
+    swift_cursor="$(grep '^next-cursor=' "$E_DIR/swift-photos-result.txt" | head -1 | cut -d= -f2)"
+    if [ -z "$jvm_cursor" ] || [ "$jvm_cursor" != "$swift_cursor" ]; then
+        fail_phase E "next_cursor mismatch: jvm='$jvm_cursor' swift='$swift_cursor'" "$E_JVM_LOG" "$E_SWIFT_LOG"; return
+    fi
+    # The video item + its duration must have survived the round-trip.
+    grep -q "^video=vid-0999/12345" "$E_DIR/swift-photos-result.txt" || { fail_phase E "video item / duration_ms not received" "$E_JVM_LOG" "$E_SWIFT_LOG"; return; }
+    echo "  E1 listing — 3 items newest-first + next_cursor, video+duration . PASS  (cursor=$jvm_cursor)"
+
+    # E2 thumbnails: Swift decoded every JPEG within the <= 32 KiB budget.
+    grep -q "^thumbs-ok=true" "$E_DIR/swift-photos-result.txt" || { fail_phase E "Swift did not decode all thumbnails within budget" "$E_JVM_LOG" "$E_SWIFT_LOG"; return; }
+    echo "  E2 thumbnails — each id decoded as JPEG, all <= 32 KiB ......... PASS"
+
+    # E3 download: the SHA-256 Swift received must equal the SHA the JVM sent, bytes byte-exact.
+    local jvm_dl_sha swift_dl_sha
+    jvm_dl_sha="$(grep '^download-sha=' "$E_DIR/jvm-photos-result.txt" | head -1 | cut -d= -f2 | cut -d/ -f1)"
+    swift_dl_sha="$(grep '^download-recv=' "$E_DIR/swift-photos-result.txt" | head -1 | cut -d= -f2 | cut -d/ -f1)"
+    if [ -z "$jvm_dl_sha" ] || [ "$jvm_dl_sha" != "$swift_dl_sha" ]; then
+        fail_phase E "download SHA mismatch: jvm-sent='$jvm_dl_sha' swift-recv='$swift_dl_sha'" "$E_JVM_LOG" "$E_SWIFT_LOG"; return
+    fi
+    grep -q "^download-bytes-ok=true" "$E_DIR/swift-photos-result.txt" || { fail_phase E "Swift did not verify the downloaded original bytes" "$E_JVM_LOG" "$E_SWIFT_LOG"; return; }
+    echo "  E3 download — original via §8.7 engine, hash + bytes verified .. PASS  (sha=${jvm_dl_sha:0:12}…)"
+}
+phase_e
+echo
+
+# =================================================================================================
 # Summary
 # =================================================================================================
 echo "== summary =="
@@ -283,6 +338,7 @@ if [ "$FAILED" -eq 0 ]; then
     echo "         live SAS (byte-identical both stacks): ${B_SAS:-?}"
     echo "Phase C (QR-token pairing) ............................ PASS"
     echo "Phase D (file transfer: round-trip + resume, §8.7) ... PASS"
+    echo "Phase E (photos: listing + thumbnails + download, §8.8) PASS"
     echo
     echo "RESULT: PASS — JVM <-> Swift complete the full M1 sequence over localhost"
     exit 0
