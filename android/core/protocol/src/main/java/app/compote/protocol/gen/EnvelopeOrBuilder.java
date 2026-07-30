@@ -359,5 +359,49 @@ public interface EnvelopeOrBuilder extends
    */
   app.compote.protocol.gen.SmsIncoming getSmsIncoming();
 
+  /**
+   * <code>.compote.v1.ContactsRequest contacts_request = 45;</code>
+   * @return Whether the contactsRequest field is set.
+   */
+  boolean hasContactsRequest();
+  /**
+   * <code>.compote.v1.ContactsRequest contacts_request = 45;</code>
+   * @return The contactsRequest.
+   */
+  app.compote.protocol.gen.ContactsRequest getContactsRequest();
+
+  /**
+   * <code>.compote.v1.ContactsList contacts_list = 46;</code>
+   * @return Whether the contactsList field is set.
+   */
+  boolean hasContactsList();
+  /**
+   * <code>.compote.v1.ContactsList contacts_list = 46;</code>
+   * @return The contactsList.
+   */
+  app.compote.protocol.gen.ContactsList getContactsList();
+
+  /**
+   * <code>.compote.v1.ContactRequest contact_request = 47;</code>
+   * @return Whether the contactRequest field is set.
+   */
+  boolean hasContactRequest();
+  /**
+   * <code>.compote.v1.ContactRequest contact_request = 47;</code>
+   * @return The contactRequest.
+   */
+  app.compote.protocol.gen.ContactRequest getContactRequest();
+
+  /**
+   * <code>.compote.v1.ContactDetail contact_detail = 48;</code>
+   * @return Whether the contactDetail field is set.
+   */
+  boolean hasContactDetail();
+  /**
+   * <code>.compote.v1.ContactDetail contact_detail = 48;</code>
+   * @return The contactDetail.
+   */
+  app.compote.protocol.gen.ContactDetail getContactDetail();
+
   public app.compote.protocol.gen.Envelope.BodyCase getBodyCase();
 }
