@@ -50,14 +50,21 @@ struct ConnectedView: View {
                         canAsk: isLive,
                         onAsk: onAskCapability)
             // File transfer: an in-flight transfer's progress+cancel, else a Finder drop zone +
-            // "Send file…". Shown only while the phone shares `files` (gated on the capability).
-            if model.filesEnabled {
+            // "Send file…". Shown while the phone shares `files`, OR whenever a transfer is active —
+            // a photo download (gated on `photos`) rides the same receiver and surfaces here too.
+            // Sending stays gated on `files` (a photos-only session can receive but not push files).
+            if model.filesEnabled || model.activeTransfer != nil {
                 FileTransferPanel(peerName: peerName,
                                   transfer: model.activeTransfer,
-                                  canSend: isLive,
+                                  canSend: isLive && model.filesEnabled,
                                   onSendFile: onSendFile,
                                   onDropFiles: onDropFiles,
                                   onCancel: onCancelTransfer)
+            }
+            // Photos: browse the phone's gallery (thumbnails + download). Shown only while the phone
+            // shares `photos` (gated on the capability — never enumerated/rendered otherwise).
+            if model.photosEnabled {
+                PhotosPanel(peerName: peerName, canBrowse: isLive)
             }
             // Only surface mirrored notifications when the phone currently shares them.
             if model.notificationsEnabled {

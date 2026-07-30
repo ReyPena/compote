@@ -317,6 +317,46 @@ public nonisolated struct CompoteEnvelope: Sendable {
     set {body = .fileCancel(newValue)}
   }
 
+  public var photoLibraryRequest: CompotePhotoLibraryRequest {
+    get {
+      if case .photoLibraryRequest(let v)? = body {return v}
+      return CompotePhotoLibraryRequest()
+    }
+    set {body = .photoLibraryRequest(newValue)}
+  }
+
+  public var photoListing: CompotePhotoListing {
+    get {
+      if case .photoListing(let v)? = body {return v}
+      return CompotePhotoListing()
+    }
+    set {body = .photoListing(newValue)}
+  }
+
+  public var photoThumbnailRequest: CompotePhotoThumbnailRequest {
+    get {
+      if case .photoThumbnailRequest(let v)? = body {return v}
+      return CompotePhotoThumbnailRequest()
+    }
+    set {body = .photoThumbnailRequest(newValue)}
+  }
+
+  public var photoThumbnail: CompotePhotoThumbnail {
+    get {
+      if case .photoThumbnail(let v)? = body {return v}
+      return CompotePhotoThumbnail()
+    }
+    set {body = .photoThumbnail(newValue)}
+  }
+
+  public var photoDownloadRequest: CompotePhotoDownloadRequest {
+    get {
+      if case .photoDownloadRequest(let v)? = body {return v}
+      return CompotePhotoDownloadRequest()
+    }
+    set {body = .photoDownloadRequest(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Body: Equatable, Sendable {
@@ -337,6 +377,11 @@ public nonisolated struct CompoteEnvelope: Sendable {
     case fileChunk(CompoteFileChunk)
     case fileComplete(CompoteFileComplete)
     case fileCancel(CompoteFileCancel)
+    case photoLibraryRequest(CompotePhotoLibraryRequest)
+    case photoListing(CompotePhotoListing)
+    case photoThumbnailRequest(CompotePhotoThumbnailRequest)
+    case photoThumbnail(CompotePhotoThumbnail)
+    case photoDownloadRequest(CompotePhotoDownloadRequest)
 
   }
 
@@ -730,6 +775,137 @@ public nonisolated struct CompoteFileCancel: Sendable {
   public init() {}
 }
 
+/// Step 1: Mac asks for a page of the library, newest photo/video first. All fields optional.
+public nonisolated struct CompotePhotoLibraryRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// max items to return in this page (server clamps; 0 => server default)
+  public var limit: Int32 = 0
+
+  /// only items taken strictly before this epoch-millis (0 => most recent)
+  public var beforeMs: Int64 = 0
+
+  /// opaque continuation from a prior PhotoListing.next_cursor (empty => first page)
+  public var cursor: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Step 2: one page of library metadata (NO pixels). Ordered newest-first; `next_cursor` is empty
+/// when there are no more items. Thumbnails/originals are fetched separately (steps 3–6).
+public nonisolated struct CompotePhotoListing: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// this page's items, newest-first
+  public var items: [CompotePhotoItem] = []
+
+  /// opaque continuation for the next page; empty => end of library
+  public var nextCursor: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Metadata for one photo or video in the phone's library. `id` is an opaque phone-local handle
+/// (e.g. a MediaStore id) used to request the thumbnail and the original; never a filesystem path.
+public nonisolated struct CompotePhotoItem: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// opaque phone-local id; used in PhotoThumbnailRequest/PhotoDownloadRequest
+  public var id: String = String()
+
+  /// display name (advisory; the download receiver still sanitizes to a basename)
+  public var name: String = String()
+
+  /// capture time, epoch millis (the newest-first sort key)
+  public var takenAtMs: Int64 = 0
+
+  /// original size in bytes (>= 0)
+  public var size: Int64 = 0
+
+  /// MIME type, e.g. "image/jpeg" / "video/mp4"
+  public var mime: String = String()
+
+  /// original pixel width (0 if unknown)
+  public var width: Int32 = 0
+
+  /// original pixel height (0 if unknown)
+  public var height: Int32 = 0
+
+  /// true iff this is a video (show a badge + duration)
+  public var isVideo: Bool = false
+
+  /// video duration in millis (0 for stills)
+  public var durationMs: Int64 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Step 3: Mac asks for downscaled thumbnails of specific items (typically the visible grid cells).
+public nonisolated struct CompotePhotoThumbnailRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// PhotoItem.id values to thumbnail; the phone answers one PhotoThumbnail each
+  public var ids: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Step 4: one downscaled JPEG thumbnail. Budget: long edge <= ~256 px and payload <= ~32 KB, so a
+/// grid of cells stays within the frame-size budget. NOT the original — originals ride §8.7.
+public nonisolated struct CompotePhotoThumbnail: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// the PhotoItem.id this thumbnail is for
+  public var id: String = String()
+
+  /// downscaled JPEG bytes (<= ~32 KB; long edge <= ~256 px)
+  public var jpeg: Data = Data()
+
+  /// thumbnail pixel width
+  public var width: Int32 = 0
+
+  /// thumbnail pixel height
+  public var height: Int32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Step 5: Mac requests the full-resolution original for one item. The phone does NOT answer with a
+/// photos-specific body — it resolves the id and REUSES the file engine (§8.7): it sends a FileOffer
+/// (name/size/sha256) and streams FileChunks, verified + resumable, exactly like any file transfer.
+public nonisolated struct CompotePhotoDownloadRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// the PhotoItem.id to download; answered via FileOffer/FileChunk/... (§8.7)
+  public var id: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "compote.v1"
@@ -748,7 +924,7 @@ nonisolated extension CompotePairingRejectReason: SwiftProtobuf._ProtoNameProvid
 
 nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Envelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}protocol_version\0\u{3}message_id\0\u{2}\u{e}identity\0\u{1}ping\0\u{1}battery\0\u{3}pairing_request\0\u{3}pairing_response\0\u{3}pairing_confirm\0\u{3}capability_update\0\u{3}capability_request\0\u{1}notification\0\u{3}notification_removed\0\u{3}notification_action\0\u{1}clipboard\0\u{3}file_offer\0\u{3}file_accept\0\u{3}file_chunk\0\u{3}file_complete\0\u{3}file_cancel\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}protocol_version\0\u{3}message_id\0\u{2}\u{e}identity\0\u{1}ping\0\u{1}battery\0\u{3}pairing_request\0\u{3}pairing_response\0\u{3}pairing_confirm\0\u{3}capability_update\0\u{3}capability_request\0\u{1}notification\0\u{3}notification_removed\0\u{3}notification_action\0\u{1}clipboard\0\u{3}file_offer\0\u{3}file_accept\0\u{3}file_chunk\0\u{3}file_complete\0\u{3}file_cancel\0\u{3}photo_library_request\0\u{3}photo_listing\0\u{3}photo_thumbnail_request\0\u{3}photo_thumbnail\0\u{3}photo_download_request\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -979,6 +1155,71 @@ nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._Mes
           self.body = .fileCancel(v)
         }
       }()
+      case 33: try {
+        var v: CompotePhotoLibraryRequest?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .photoLibraryRequest(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .photoLibraryRequest(v)
+        }
+      }()
+      case 34: try {
+        var v: CompotePhotoListing?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .photoListing(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .photoListing(v)
+        }
+      }()
+      case 35: try {
+        var v: CompotePhotoThumbnailRequest?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .photoThumbnailRequest(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .photoThumbnailRequest(v)
+        }
+      }()
+      case 36: try {
+        var v: CompotePhotoThumbnail?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .photoThumbnail(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .photoThumbnail(v)
+        }
+      }()
+      case 37: try {
+        var v: CompotePhotoDownloadRequest?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .photoDownloadRequest(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .photoDownloadRequest(v)
+        }
+      }()
       default: break
       }
     }
@@ -1063,6 +1304,26 @@ nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._Mes
     case .fileCancel?: try {
       guard case .fileCancel(let v)? = self.body else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 32)
+    }()
+    case .photoLibraryRequest?: try {
+      guard case .photoLibraryRequest(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 33)
+    }()
+    case .photoListing?: try {
+      guard case .photoListing(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 34)
+    }()
+    case .photoThumbnailRequest?: try {
+      guard case .photoThumbnailRequest(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 35)
+    }()
+    case .photoThumbnail?: try {
+      guard case .photoThumbnail(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 36)
+    }()
+    case .photoDownloadRequest?: try {
+      guard case .photoDownloadRequest(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 37)
     }()
     case nil: break
     }
@@ -1752,6 +2013,256 @@ nonisolated extension CompoteFileCancel: SwiftProtobuf.Message, SwiftProtobuf._M
   public static func ==(lhs: CompoteFileCancel, rhs: CompoteFileCancel) -> Bool {
     if lhs.transferID != rhs.transferID {return false}
     if lhs.reason != rhs.reason {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompotePhotoLibraryRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".PhotoLibraryRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}limit\0\u{3}before_ms\0\u{1}cursor\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularInt32Field(value: &self.limit) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self.beforeMs) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.cursor) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.limit != 0 {
+      try visitor.visitSingularInt32Field(value: self.limit, fieldNumber: 1)
+    }
+    if self.beforeMs != 0 {
+      try visitor.visitSingularInt64Field(value: self.beforeMs, fieldNumber: 2)
+    }
+    if !self.cursor.isEmpty {
+      try visitor.visitSingularStringField(value: self.cursor, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompotePhotoLibraryRequest, rhs: CompotePhotoLibraryRequest) -> Bool {
+    if lhs.limit != rhs.limit {return false}
+    if lhs.beforeMs != rhs.beforeMs {return false}
+    if lhs.cursor != rhs.cursor {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompotePhotoListing: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".PhotoListing"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}items\0\u{3}next_cursor\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.items) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.nextCursor) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.items.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.items, fieldNumber: 1)
+    }
+    if !self.nextCursor.isEmpty {
+      try visitor.visitSingularStringField(value: self.nextCursor, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompotePhotoListing, rhs: CompotePhotoListing) -> Bool {
+    if lhs.items != rhs.items {return false}
+    if lhs.nextCursor != rhs.nextCursor {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompotePhotoItem: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".PhotoItem"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{3}taken_at_ms\0\u{1}size\0\u{1}mime\0\u{1}width\0\u{1}height\0\u{3}is_video\0\u{3}duration_ms\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self.takenAtMs) }()
+      case 4: try { try decoder.decodeSingularInt64Field(value: &self.size) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.mime) }()
+      case 6: try { try decoder.decodeSingularInt32Field(value: &self.width) }()
+      case 7: try { try decoder.decodeSingularInt32Field(value: &self.height) }()
+      case 8: try { try decoder.decodeSingularBoolField(value: &self.isVideo) }()
+      case 9: try { try decoder.decodeSingularInt64Field(value: &self.durationMs) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if self.takenAtMs != 0 {
+      try visitor.visitSingularInt64Field(value: self.takenAtMs, fieldNumber: 3)
+    }
+    if self.size != 0 {
+      try visitor.visitSingularInt64Field(value: self.size, fieldNumber: 4)
+    }
+    if !self.mime.isEmpty {
+      try visitor.visitSingularStringField(value: self.mime, fieldNumber: 5)
+    }
+    if self.width != 0 {
+      try visitor.visitSingularInt32Field(value: self.width, fieldNumber: 6)
+    }
+    if self.height != 0 {
+      try visitor.visitSingularInt32Field(value: self.height, fieldNumber: 7)
+    }
+    if self.isVideo != false {
+      try visitor.visitSingularBoolField(value: self.isVideo, fieldNumber: 8)
+    }
+    if self.durationMs != 0 {
+      try visitor.visitSingularInt64Field(value: self.durationMs, fieldNumber: 9)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompotePhotoItem, rhs: CompotePhotoItem) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.takenAtMs != rhs.takenAtMs {return false}
+    if lhs.size != rhs.size {return false}
+    if lhs.mime != rhs.mime {return false}
+    if lhs.width != rhs.width {return false}
+    if lhs.height != rhs.height {return false}
+    if lhs.isVideo != rhs.isVideo {return false}
+    if lhs.durationMs != rhs.durationMs {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompotePhotoThumbnailRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".PhotoThumbnailRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ids\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.ids) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.ids.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.ids, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompotePhotoThumbnailRequest, rhs: CompotePhotoThumbnailRequest) -> Bool {
+    if lhs.ids != rhs.ids {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompotePhotoThumbnail: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".PhotoThumbnail"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}jpeg\0\u{1}width\0\u{1}height\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularBytesField(value: &self.jpeg) }()
+      case 3: try { try decoder.decodeSingularInt32Field(value: &self.width) }()
+      case 4: try { try decoder.decodeSingularInt32Field(value: &self.height) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    if !self.jpeg.isEmpty {
+      try visitor.visitSingularBytesField(value: self.jpeg, fieldNumber: 2)
+    }
+    if self.width != 0 {
+      try visitor.visitSingularInt32Field(value: self.width, fieldNumber: 3)
+    }
+    if self.height != 0 {
+      try visitor.visitSingularInt32Field(value: self.height, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompotePhotoThumbnail, rhs: CompotePhotoThumbnail) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.jpeg != rhs.jpeg {return false}
+    if lhs.width != rhs.width {return false}
+    if lhs.height != rhs.height {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompotePhotoDownloadRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".PhotoDownloadRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompotePhotoDownloadRequest, rhs: CompotePhotoDownloadRequest) -> Bool {
+    if lhs.id != rhs.id {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

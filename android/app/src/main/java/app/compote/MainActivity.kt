@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.compote.session.ClipboardBridge
 import app.compote.session.FileTransferBridge
+import app.compote.session.PhotoBridge
 import app.compote.settings.AppearanceScreen
 import app.compote.settings.FeaturesScreen
 import app.compote.settings.SettingsMenuScreen
@@ -62,6 +63,9 @@ class MainActivity : ComponentActivity() {
         // Build the file-transfer controller (staging dir in app cache + MediaStore/Downloads store)
         // before the VM is created so it can subscribe to progress snapshots and route inbound offers.
         FileTransferBridge.init(this)
+        // Build the photos controller (MediaStore source; originals reuse the file engine) before the
+        // VM is created so it can route inbound library/thumbnail/download requests.
+        PhotoBridge.init(this)
         setContent {
             val context = LocalContext.current
             val store = remember { ThemePreferenceStore(context) }

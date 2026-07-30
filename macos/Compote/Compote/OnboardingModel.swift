@@ -119,6 +119,12 @@ final class OnboardingModel {
     /// `AppState`. `@ObservationIgnored` — session plumbing, not observable UI state.
     @ObservationIgnored private let fileTransfers = FileTransferService()
 
+    /// The phone-gallery browser (§8.8): enumerates the phone's photos/videos into a lazy grid and
+    /// requests thumbnails/downloads over the live session. Owned here so it binds to the session AND
+    /// the `photos` capability; the listing + thumbnails live in memory only. Exposed so the Connected
+    /// screen can inject it into the environment. `@ObservationIgnored` — session plumbing.
+    @ObservationIgnored let photoGallery = PhotoGalleryModel()
+
     /// Bounds how long a TERMINAL transfer card lingers before it self-clears. `@ObservationIgnored` —
     /// imperative plumbing, not observable UI state.
     @ObservationIgnored private var transferClearTask: Task<Void, Never>?
@@ -190,6 +196,10 @@ final class OnboardingModel {
         fileTransfers.setProgressHandler { [weak self] progress in
             Task { @MainActor in self?.applyTransferProgress(progress) }
         }
+        // A gallery photo download is answered by a FileOffer over the shared file engine. Arm the
+        // receiver's correlation gate on each download so a photos-only session (files off) accepts
+        // that answering offer — and ONLY that offer, never an unsolicited one.
+        photoGallery.onDownloadRequested = { [fileTransfers] in fileTransfers.notePhotoDownloadRequested() }
     }
 
     /// Applies one file-transfer progress/lifecycle tick to `AppState` and, on a terminal outcome,
@@ -298,6 +308,7 @@ final class OnboardingModel {
         liveSession = nil
         clipboardSync.stop()   // no clipboard sync until a fresh CapabilityUpdate re-enables it.
         fileTransfers.detach()   // and no file transfers until a session + the files capability.
+        photoGallery.detach()    // and no gallery browsing until a session + the photos capability.
         guard let channel else { return }   // loopback / channel-less reconnect: connected, no live loop.
         let session = LiveSession(
             channel: channel,
@@ -317,13 +328,22 @@ final class OnboardingModel {
                 Task { @MainActor in self?.handleInboundClipboard(text: text) }
             },
             // File frames route straight into the service off-main, in order (never a per-chunk main
-            // hop, which could reorder). Gating + destination/size policy live in the service.
+            // hop, which could reorder). Gating + destination/size policy live in the service. A photo
+            // download's answering `FileOffer` (§8.8) rides this same receiver — no separate path.
             onFileFrame: { [fileTransfers] env in fileTransfers.handleInboundFrame(env) },
+            // Photos frames (§8.8) feed the gallery grid on the main actor. Names/ids are never logged.
+            onPhotoListing: { [weak self] listing in
+                Task { @MainActor in self?.photoGallery.applyListing(listing) }
+            },
+            onPhotoThumbnail: { [weak self] thumb in
+                Task { @MainActor in self?.photoGallery.applyThumbnail(thumb) }
+            },
             onDrop: { [weak self] in
                 Task { @MainActor in self?.sessionDropped() }
             })
         liveSession = session
         fileTransfers.attach(sender: session)   // bind the outbound seam; `files` gate applied on update.
+        photoGallery.attach(requester: session)   // bind the photos seam; `photos` gate applied on update.
     }
 
     /// Applies the phone's authoritative live capability set. When `notifications` FIRST becomes
@@ -342,8 +362,19 @@ final class OnboardingModel {
         }
         // Follow the phone's live `files` capability: enabling lets the drop zone / picker send and
         // lets inbound offers save to ~/Downloads; disabling cancels any active transfer and declines
-        // new offers. Requires a live session (the outbound seam) — a channel-less loopback stays inert.
-        fileTransfers.setEnabled(appState?.filesEnabled == true && liveSession != nil)
+        // new offers. The `photos` capability ALSO arms the receiver, because a photo download (§8.8)
+        // is answered with a `FileOffer` over this same engine — but ONLY to catch that answering offer:
+        // under a photos-only session (files off) an offer is accepted only when it correlates to a
+        // pending PhotoDownloadRequest, so an unsolicited offer can never save an arbitrary file. When
+        // `files` is on, any offer is accepted (unchanged). Requires a live session (the outbound seam).
+        let live = liveSession != nil
+        let filesLive = appState?.filesEnabled == true && live
+        let photosLive = appState?.photosEnabled == true && live
+        fileTransfers.setReceivePolicy(filesEnabled: filesLive, photosOnly: !filesLive && photosLive)
+        // Follow the phone's live `photos` capability: enabling lets the gallery enumerate + thumbnail
+        // + download; disabling clears the in-memory listing/thumbnails at once (privacy). Requires a
+        // live session (the outbound seam) — a channel-less loopback reconnect stays gallery-inert.
+        photoGallery.setEnabled(appState?.photosEnabled == true && liveSession != nil)
     }
 
     /// Inbound `Clipboard` from the phone: apply it to the pasteboard via `ClipboardSync` (which also
@@ -423,6 +454,7 @@ final class OnboardingModel {
         liveSession = nil
         clipboardSync.stop()
         fileTransfers.detach()   // any in-flight transfer unwinds as interrupted (part retained for resume).
+        photoGallery.detach()    // drop the in-memory listing/thumbnails (privacy).
         appState?.peerWentOffline()
     }
 
@@ -434,6 +466,7 @@ final class OnboardingModel {
         liveSession = nil
         clipboardSync.stop()
         fileTransfers.detach()
+        photoGallery.detach()
         appState?.peerWentOffline()
     }
 
@@ -456,6 +489,7 @@ final class OnboardingModel {
         liveSession = nil
         clipboardSync.stop()
         fileTransfers.detach()
+        photoGallery.detach()
         transferClearTask?.cancel()
         transferClearTask = nil
         pairing.cancel()

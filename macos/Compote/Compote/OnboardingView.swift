@@ -39,6 +39,7 @@ struct OnboardingView: View {
                         onSendFile: { onboarding.presentSendPanel() },
                         onDropFiles: { onboarding.sendDroppedFiles($0) },
                         onCancelTransfer: { onboarding.cancelTransfer() })
+                        .environment(onboarding.photoGallery)
                 case .doctor:
                     ConnectionDoctorView(
                         deviceName: onboarding.deviceName,

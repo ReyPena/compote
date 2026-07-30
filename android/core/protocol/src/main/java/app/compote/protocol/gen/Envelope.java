@@ -42,6 +42,11 @@ public  final class Envelope extends
     FILE_CHUNK(30),
     FILE_COMPLETE(31),
     FILE_CANCEL(32),
+    PHOTO_LIBRARY_REQUEST(33),
+    PHOTO_LISTING(34),
+    PHOTO_THUMBNAIL_REQUEST(35),
+    PHOTO_THUMBNAIL(36),
+    PHOTO_DOWNLOAD_REQUEST(37),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -74,6 +79,11 @@ public  final class Envelope extends
         case 30: return FILE_CHUNK;
         case 31: return FILE_COMPLETE;
         case 32: return FILE_CANCEL;
+        case 33: return PHOTO_LIBRARY_REQUEST;
+        case 34: return PHOTO_LISTING;
+        case 35: return PHOTO_THUMBNAIL_REQUEST;
+        case 36: return PHOTO_THUMBNAIL;
+        case 37: return PHOTO_DOWNLOAD_REQUEST;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -1080,6 +1090,266 @@ public  final class Envelope extends
    */
   private void clearFileCancel() {
     if (bodyCase_ == 32) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int PHOTO_LIBRARY_REQUEST_FIELD_NUMBER = 33;
+  /**
+   * <code>.compote.v1.PhotoLibraryRequest photo_library_request = 33;</code>
+   */
+  @java.lang.Override
+  public boolean hasPhotoLibraryRequest() {
+    return bodyCase_ == 33;
+  }
+  /**
+   * <code>.compote.v1.PhotoLibraryRequest photo_library_request = 33;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.PhotoLibraryRequest getPhotoLibraryRequest() {
+    if (bodyCase_ == 33) {
+       return (app.compote.protocol.gen.PhotoLibraryRequest) body_;
+    }
+    return app.compote.protocol.gen.PhotoLibraryRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.PhotoLibraryRequest photo_library_request = 33;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setPhotoLibraryRequest(app.compote.protocol.gen.PhotoLibraryRequest value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 33;
+  }
+  /**
+   * <code>.compote.v1.PhotoLibraryRequest photo_library_request = 33;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergePhotoLibraryRequest(app.compote.protocol.gen.PhotoLibraryRequest value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 33 &&
+        body_ != app.compote.protocol.gen.PhotoLibraryRequest.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.PhotoLibraryRequest.newBuilder((app.compote.protocol.gen.PhotoLibraryRequest) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 33;
+  }
+  /**
+   * <code>.compote.v1.PhotoLibraryRequest photo_library_request = 33;</code>
+   */
+  private void clearPhotoLibraryRequest() {
+    if (bodyCase_ == 33) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int PHOTO_LISTING_FIELD_NUMBER = 34;
+  /**
+   * <code>.compote.v1.PhotoListing photo_listing = 34;</code>
+   */
+  @java.lang.Override
+  public boolean hasPhotoListing() {
+    return bodyCase_ == 34;
+  }
+  /**
+   * <code>.compote.v1.PhotoListing photo_listing = 34;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.PhotoListing getPhotoListing() {
+    if (bodyCase_ == 34) {
+       return (app.compote.protocol.gen.PhotoListing) body_;
+    }
+    return app.compote.protocol.gen.PhotoListing.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.PhotoListing photo_listing = 34;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setPhotoListing(app.compote.protocol.gen.PhotoListing value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 34;
+  }
+  /**
+   * <code>.compote.v1.PhotoListing photo_listing = 34;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergePhotoListing(app.compote.protocol.gen.PhotoListing value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 34 &&
+        body_ != app.compote.protocol.gen.PhotoListing.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.PhotoListing.newBuilder((app.compote.protocol.gen.PhotoListing) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 34;
+  }
+  /**
+   * <code>.compote.v1.PhotoListing photo_listing = 34;</code>
+   */
+  private void clearPhotoListing() {
+    if (bodyCase_ == 34) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int PHOTO_THUMBNAIL_REQUEST_FIELD_NUMBER = 35;
+  /**
+   * <code>.compote.v1.PhotoThumbnailRequest photo_thumbnail_request = 35;</code>
+   */
+  @java.lang.Override
+  public boolean hasPhotoThumbnailRequest() {
+    return bodyCase_ == 35;
+  }
+  /**
+   * <code>.compote.v1.PhotoThumbnailRequest photo_thumbnail_request = 35;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.PhotoThumbnailRequest getPhotoThumbnailRequest() {
+    if (bodyCase_ == 35) {
+       return (app.compote.protocol.gen.PhotoThumbnailRequest) body_;
+    }
+    return app.compote.protocol.gen.PhotoThumbnailRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.PhotoThumbnailRequest photo_thumbnail_request = 35;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setPhotoThumbnailRequest(app.compote.protocol.gen.PhotoThumbnailRequest value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 35;
+  }
+  /**
+   * <code>.compote.v1.PhotoThumbnailRequest photo_thumbnail_request = 35;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergePhotoThumbnailRequest(app.compote.protocol.gen.PhotoThumbnailRequest value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 35 &&
+        body_ != app.compote.protocol.gen.PhotoThumbnailRequest.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.PhotoThumbnailRequest.newBuilder((app.compote.protocol.gen.PhotoThumbnailRequest) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 35;
+  }
+  /**
+   * <code>.compote.v1.PhotoThumbnailRequest photo_thumbnail_request = 35;</code>
+   */
+  private void clearPhotoThumbnailRequest() {
+    if (bodyCase_ == 35) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int PHOTO_THUMBNAIL_FIELD_NUMBER = 36;
+  /**
+   * <code>.compote.v1.PhotoThumbnail photo_thumbnail = 36;</code>
+   */
+  @java.lang.Override
+  public boolean hasPhotoThumbnail() {
+    return bodyCase_ == 36;
+  }
+  /**
+   * <code>.compote.v1.PhotoThumbnail photo_thumbnail = 36;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.PhotoThumbnail getPhotoThumbnail() {
+    if (bodyCase_ == 36) {
+       return (app.compote.protocol.gen.PhotoThumbnail) body_;
+    }
+    return app.compote.protocol.gen.PhotoThumbnail.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.PhotoThumbnail photo_thumbnail = 36;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setPhotoThumbnail(app.compote.protocol.gen.PhotoThumbnail value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 36;
+  }
+  /**
+   * <code>.compote.v1.PhotoThumbnail photo_thumbnail = 36;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergePhotoThumbnail(app.compote.protocol.gen.PhotoThumbnail value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 36 &&
+        body_ != app.compote.protocol.gen.PhotoThumbnail.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.PhotoThumbnail.newBuilder((app.compote.protocol.gen.PhotoThumbnail) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 36;
+  }
+  /**
+   * <code>.compote.v1.PhotoThumbnail photo_thumbnail = 36;</code>
+   */
+  private void clearPhotoThumbnail() {
+    if (bodyCase_ == 36) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int PHOTO_DOWNLOAD_REQUEST_FIELD_NUMBER = 37;
+  /**
+   * <code>.compote.v1.PhotoDownloadRequest photo_download_request = 37;</code>
+   */
+  @java.lang.Override
+  public boolean hasPhotoDownloadRequest() {
+    return bodyCase_ == 37;
+  }
+  /**
+   * <code>.compote.v1.PhotoDownloadRequest photo_download_request = 37;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.PhotoDownloadRequest getPhotoDownloadRequest() {
+    if (bodyCase_ == 37) {
+       return (app.compote.protocol.gen.PhotoDownloadRequest) body_;
+    }
+    return app.compote.protocol.gen.PhotoDownloadRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.PhotoDownloadRequest photo_download_request = 37;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setPhotoDownloadRequest(app.compote.protocol.gen.PhotoDownloadRequest value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 37;
+  }
+  /**
+   * <code>.compote.v1.PhotoDownloadRequest photo_download_request = 37;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergePhotoDownloadRequest(app.compote.protocol.gen.PhotoDownloadRequest value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 37 &&
+        body_ != app.compote.protocol.gen.PhotoDownloadRequest.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.PhotoDownloadRequest.newBuilder((app.compote.protocol.gen.PhotoDownloadRequest) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 37;
+  }
+  /**
+   * <code>.compote.v1.PhotoDownloadRequest photo_download_request = 37;</code>
+   */
+  private void clearPhotoDownloadRequest() {
+    if (bodyCase_ == 37) {
       bodyCase_ = 0;
       body_ = null;
     }
@@ -2123,6 +2393,246 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <code>.compote.v1.PhotoLibraryRequest photo_library_request = 33;</code>
+     */
+    @java.lang.Override
+    public boolean hasPhotoLibraryRequest() {
+      return instance.hasPhotoLibraryRequest();
+    }
+    /**
+     * <code>.compote.v1.PhotoLibraryRequest photo_library_request = 33;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.PhotoLibraryRequest getPhotoLibraryRequest() {
+      return instance.getPhotoLibraryRequest();
+    }
+    /**
+     * <code>.compote.v1.PhotoLibraryRequest photo_library_request = 33;</code>
+     */
+    public Builder setPhotoLibraryRequest(app.compote.protocol.gen.PhotoLibraryRequest value) {
+      copyOnWrite();
+      instance.setPhotoLibraryRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PhotoLibraryRequest photo_library_request = 33;</code>
+     */
+    public Builder setPhotoLibraryRequest(
+        app.compote.protocol.gen.PhotoLibraryRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPhotoLibraryRequest(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PhotoLibraryRequest photo_library_request = 33;</code>
+     */
+    public Builder mergePhotoLibraryRequest(app.compote.protocol.gen.PhotoLibraryRequest value) {
+      copyOnWrite();
+      instance.mergePhotoLibraryRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PhotoLibraryRequest photo_library_request = 33;</code>
+     */
+    public Builder clearPhotoLibraryRequest() {
+      copyOnWrite();
+      instance.clearPhotoLibraryRequest();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.PhotoListing photo_listing = 34;</code>
+     */
+    @java.lang.Override
+    public boolean hasPhotoListing() {
+      return instance.hasPhotoListing();
+    }
+    /**
+     * <code>.compote.v1.PhotoListing photo_listing = 34;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.PhotoListing getPhotoListing() {
+      return instance.getPhotoListing();
+    }
+    /**
+     * <code>.compote.v1.PhotoListing photo_listing = 34;</code>
+     */
+    public Builder setPhotoListing(app.compote.protocol.gen.PhotoListing value) {
+      copyOnWrite();
+      instance.setPhotoListing(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PhotoListing photo_listing = 34;</code>
+     */
+    public Builder setPhotoListing(
+        app.compote.protocol.gen.PhotoListing.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPhotoListing(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PhotoListing photo_listing = 34;</code>
+     */
+    public Builder mergePhotoListing(app.compote.protocol.gen.PhotoListing value) {
+      copyOnWrite();
+      instance.mergePhotoListing(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PhotoListing photo_listing = 34;</code>
+     */
+    public Builder clearPhotoListing() {
+      copyOnWrite();
+      instance.clearPhotoListing();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.PhotoThumbnailRequest photo_thumbnail_request = 35;</code>
+     */
+    @java.lang.Override
+    public boolean hasPhotoThumbnailRequest() {
+      return instance.hasPhotoThumbnailRequest();
+    }
+    /**
+     * <code>.compote.v1.PhotoThumbnailRequest photo_thumbnail_request = 35;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.PhotoThumbnailRequest getPhotoThumbnailRequest() {
+      return instance.getPhotoThumbnailRequest();
+    }
+    /**
+     * <code>.compote.v1.PhotoThumbnailRequest photo_thumbnail_request = 35;</code>
+     */
+    public Builder setPhotoThumbnailRequest(app.compote.protocol.gen.PhotoThumbnailRequest value) {
+      copyOnWrite();
+      instance.setPhotoThumbnailRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PhotoThumbnailRequest photo_thumbnail_request = 35;</code>
+     */
+    public Builder setPhotoThumbnailRequest(
+        app.compote.protocol.gen.PhotoThumbnailRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPhotoThumbnailRequest(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PhotoThumbnailRequest photo_thumbnail_request = 35;</code>
+     */
+    public Builder mergePhotoThumbnailRequest(app.compote.protocol.gen.PhotoThumbnailRequest value) {
+      copyOnWrite();
+      instance.mergePhotoThumbnailRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PhotoThumbnailRequest photo_thumbnail_request = 35;</code>
+     */
+    public Builder clearPhotoThumbnailRequest() {
+      copyOnWrite();
+      instance.clearPhotoThumbnailRequest();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.PhotoThumbnail photo_thumbnail = 36;</code>
+     */
+    @java.lang.Override
+    public boolean hasPhotoThumbnail() {
+      return instance.hasPhotoThumbnail();
+    }
+    /**
+     * <code>.compote.v1.PhotoThumbnail photo_thumbnail = 36;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.PhotoThumbnail getPhotoThumbnail() {
+      return instance.getPhotoThumbnail();
+    }
+    /**
+     * <code>.compote.v1.PhotoThumbnail photo_thumbnail = 36;</code>
+     */
+    public Builder setPhotoThumbnail(app.compote.protocol.gen.PhotoThumbnail value) {
+      copyOnWrite();
+      instance.setPhotoThumbnail(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PhotoThumbnail photo_thumbnail = 36;</code>
+     */
+    public Builder setPhotoThumbnail(
+        app.compote.protocol.gen.PhotoThumbnail.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPhotoThumbnail(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PhotoThumbnail photo_thumbnail = 36;</code>
+     */
+    public Builder mergePhotoThumbnail(app.compote.protocol.gen.PhotoThumbnail value) {
+      copyOnWrite();
+      instance.mergePhotoThumbnail(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PhotoThumbnail photo_thumbnail = 36;</code>
+     */
+    public Builder clearPhotoThumbnail() {
+      copyOnWrite();
+      instance.clearPhotoThumbnail();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.PhotoDownloadRequest photo_download_request = 37;</code>
+     */
+    @java.lang.Override
+    public boolean hasPhotoDownloadRequest() {
+      return instance.hasPhotoDownloadRequest();
+    }
+    /**
+     * <code>.compote.v1.PhotoDownloadRequest photo_download_request = 37;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.PhotoDownloadRequest getPhotoDownloadRequest() {
+      return instance.getPhotoDownloadRequest();
+    }
+    /**
+     * <code>.compote.v1.PhotoDownloadRequest photo_download_request = 37;</code>
+     */
+    public Builder setPhotoDownloadRequest(app.compote.protocol.gen.PhotoDownloadRequest value) {
+      copyOnWrite();
+      instance.setPhotoDownloadRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PhotoDownloadRequest photo_download_request = 37;</code>
+     */
+    public Builder setPhotoDownloadRequest(
+        app.compote.protocol.gen.PhotoDownloadRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPhotoDownloadRequest(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PhotoDownloadRequest photo_download_request = 37;</code>
+     */
+    public Builder mergePhotoDownloadRequest(app.compote.protocol.gen.PhotoDownloadRequest value) {
+      copyOnWrite();
+      instance.mergePhotoDownloadRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.PhotoDownloadRequest photo_download_request = 37;</code>
+     */
+    public Builder clearPhotoDownloadRequest() {
+      copyOnWrite();
+      instance.clearPhotoDownloadRequest();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:compote.v1.Envelope)
   }
   @java.lang.Override
@@ -2160,12 +2670,18 @@ public  final class Envelope extends
             app.compote.protocol.gen.FileChunk.class,
             app.compote.protocol.gen.FileComplete.class,
             app.compote.protocol.gen.FileCancel.class,
+            app.compote.protocol.gen.PhotoLibraryRequest.class,
+            app.compote.protocol.gen.PhotoListing.class,
+            app.compote.protocol.gen.PhotoThumbnailRequest.class,
+            app.compote.protocol.gen.PhotoThumbnail.class,
+            app.compote.protocol.gen.PhotoDownloadRequest.class,
           };
           java.lang.String info =
-              "\u0000\u0013\u0001\u0000\u0001 \u0013\u0000\u0000\u0000\u0001\u000b\u0002\u0208\u0010" +
+              "\u0000\u0018\u0001\u0000\u0001%\u0018\u0000\u0000\u0000\u0001\u000b\u0002\u0208\u0010" +
               "<\u0000\u0011<\u0000\u0012<\u0000\u0013<\u0000\u0014<\u0000\u0015<\u0000\u0016<\u0000" +
               "\u0017<\u0000\u0018<\u0000\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001d" +
-              "<\u0000\u001e<\u0000\u001f<\u0000 <\u0000";
+              "<\u0000\u001e<\u0000\u001f<\u0000 <\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

@@ -95,6 +95,13 @@ public object FileTransferBridge {
      */
     public fun sendSource(source: FileSource): String? = controller?.sendFile(source)
 
+    /**
+     * Photos reuse (§8.8): stream a resolved photo/video original over the SAME verified engine +
+     * session as a file send, but gated by the caller (the [PhotoController]: `photos` + a live
+     * session) rather than the `files` toggle. No-op if there is no session. Returns the transfer id.
+     */
+    public fun sendPhotoOriginal(source: FileSource): String? = controller?.sendResolved(source)
+
     /** UI: cancel a live transfer (cleans up its temp part + tells the peer). */
     public fun cancel(id: String) {
         controller?.cancel(id)

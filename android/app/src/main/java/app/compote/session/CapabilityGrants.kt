@@ -29,4 +29,17 @@ object CapabilityGrants {
     /** Whether this app currently holds notification-listener access (the Notifications capability). */
     fun notificationAccessGranted(context: Context): Boolean =
         NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+
+    /**
+     * Whether the app currently holds read access to VIDEO in the shared media library — READ_MEDIA_VIDEO
+     * on Tiramisu+ (33+), else READ_EXTERNAL_STORAGE (which covered all media pre-33). Scopes the photo
+     * enumeration ([MediaStorePhotoSource.page]) so a partial / images-only grant (e.g. Android 14's
+     * READ_MEDIA_VISUAL_USER_SELECTED, or images-only) never queries video the user did not permit.
+     */
+    fun videoMediaGranted(context: Context): Boolean {
+        val perm =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) PERM_READ_MEDIA_VIDEO
+            else PERM_READ_EXTERNAL_STORAGE
+        return ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+    }
 }

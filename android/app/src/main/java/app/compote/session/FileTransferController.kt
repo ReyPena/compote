@@ -144,9 +144,21 @@ public class FileTransferController(
      * `transfer_id`, or null if gated off, the size is unknown, or it exceeds [maxBytes]. Runs entirely
      * off the caller's thread; progress + terminal state surface via [onUpdate].
      */
-    public fun sendFile(source: FileSource): String? {
+    public fun sendFile(source: FileSource): String? = startSend(source, requireCapability = true)
+
+    /**
+     * Photos reuse (§8.8): stream an already-resolved original over the SAME verified engine + session
+     * as [sendFile], but gated by the CALLER (the [PhotoController]: `photos` enabled + live session)
+     * rather than the `files` toggle — a photo download must not require the files capability. Still
+     * requires a live session and respects the same size caps. Returns the transfer id, or null if
+     * there is no session, the size is unknown, or it exceeds [maxBytes].
+     */
+    public fun sendResolved(source: FileSource): String? = startSend(source, requireCapability = false)
+
+    private fun startSend(source: FileSource, requireCapability: Boolean): String? {
         val send = sink
-        if (!enabled || send == null) return null
+        if (send == null) return null
+        if (requireCapability && !enabled) return null
         if (source.size < 0 || source.size > maxBytes) return null
         val id = newTransferId()
         val name = FileName.sanitize(source.displayName)

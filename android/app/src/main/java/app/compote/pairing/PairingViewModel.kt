@@ -25,6 +25,8 @@ import app.compote.session.FileTransferInfo
 import app.compote.session.ConnectionCoordinator
 import app.compote.session.NotificationBridge
 import app.compote.session.NotificationPlugin
+import app.compote.session.PhotoBridge
+import app.compote.session.PhotoPlugin
 import app.compote.session.ConnectionState
 import app.compote.session.DeviceMetadata
 import app.compote.session.PluginRegistry
@@ -332,6 +334,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         // controller (via the bridge), which demuxes by transfer_id — a Mac offer starts a gated
         // receive, and accept/chunk/complete/cancel feed a transfer in flight. Runs on the reader thread.
         register(FilePlugin { env -> FileTransferBridge.onInboundFrame(env) })
+        // Photos (phone → Mac browse + download): owns the Photo* body cases; every inbound request
+        // routes to the photo controller (via the bridge), which answers library/thumbnail requests and
+        // serves originals by REUSING the file engine. Gated on `photos` + a live session. Reader thread.
+        register(PhotoPlugin { env -> PhotoBridge.onInboundFrame(env) })
     }
 
     /** Drives [connectionState] + owns the live [SessionChannel]; never touches the trust store. */
@@ -384,6 +390,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         // MainActivity.onCreate before this VM is created.
         FileTransferBridge.setCapabilityEnabled(filesCapabilityEnabled())
         FileTransferBridge.setListener { list -> onMain { fileTransfers = list } }
+        // Seed the photo bridge's capability gate (photos toggle on AND READ_MEDIA_* granted). Its
+        // controller is stood up in MainActivity.onCreate before this VM is created; originals reuse
+        // the file engine, so nothing else to wire here.
+        PhotoBridge.setCapabilityEnabled(photosCapabilityEnabled())
 
         // Warm the identity + populated Identity proto so the first real dial is fast (off-main;
         // Keystore + BC key work + Settings/Build metadata read).
@@ -987,6 +997,8 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                     // Adopt this channel for file transfer (subject to the bridge's capability gate);
                     // inbound Mac offers + in-flight transfer frames route through it.
                     FileTransferBridge.setSession { env -> channel.send(env) }
+                    // Photos share the same session: library/thumbnail replies + served originals ride it.
+                    PhotoBridge.setSession { env -> channel.send(env) }
                     // Announce the live enabled set once on connect (§8.3), then again on every change.
                     lastSentCapabilities = null
                     sendCapabilityUpdate(channel)
@@ -1021,6 +1033,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         NotificationBridge.setSession(null)
         ClipboardBridge.setSession(null)
         FileTransferBridge.setSession(null)
+        PhotoBridge.setSession(null)
         coordinator.disconnect()
         connectionState = ConnectionState.PAIRED_OFFLINE // also covers the DEBUG cosmetic-Connected case
         // Unblock a reconnect currently parked in dialer.reconnect(...) — close its socket from a
@@ -1037,6 +1050,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         NotificationBridge.setSession(null) // no channel to mirror through until the reconnect adopts one
         ClipboardBridge.setSession(null)
         FileTransferBridge.setSession(null)
+        PhotoBridge.setSession(null)
         coordinator.onDrop()
         attemptReconnect()
     }
@@ -1073,6 +1087,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         NotificationBridge.setSession(null) // stop mirroring; the listener service leaks nothing
         ClipboardBridge.setSession(null)
         FileTransferBridge.setSession(null)
+        PhotoBridge.setSession(null)
         coordinator.disconnect()
     }
 
@@ -1144,6 +1159,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         NotificationBridge.setSession(null)
         ClipboardBridge.setSession(null)
         FileTransferBridge.setSession(null)
+        PhotoBridge.setSession(null)
         coordinator.disconnect()
         stopNsd()
         rememberedDevice = null
@@ -1191,6 +1207,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         NotificationBridge.setCapabilityEnabled(notificationsCapabilityEnabled())
         ClipboardBridge.setCapabilityEnabled(clipboardCapabilityEnabled())
         FileTransferBridge.setCapabilityEnabled(filesCapabilityEnabled())
+        PhotoBridge.setCapabilityEnabled(photosCapabilityEnabled())
         sendCapabilityUpdate(coordinator.channel)
     }
 
@@ -1205,6 +1222,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     /** True iff the `files` capability is currently enabled (toggle on AND storage permission granted). */
     private fun filesCapabilityEnabled(): Boolean =
         ToggleableCapability.FILES.id in enabledCapabilityIds(capabilityIntents, capabilityGranted)
+
+    /** True iff the `photos` capability is currently enabled (toggle on AND READ_MEDIA_* granted). */
+    private fun photosCapabilityEnabled(): Boolean =
+        ToggleableCapability.PHOTOS.id in enabledCapabilityIds(capabilityIntents, capabilityGranted)
 
     /**
      * Drives the "Send clipboard to Mac" action's visibility (Task 3): the manual path is offered only
