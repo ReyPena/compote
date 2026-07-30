@@ -83,6 +83,13 @@ enum DebugSnapshot {
             }
             return
         }
+        if CommandLine.arguments.contains("--updater-snapshot") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                performUpdater()
+            }
+            return
+        }
         guard CommandLine.arguments.contains("--snapshot") else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
@@ -301,6 +308,40 @@ enum DebugSnapshot {
                 .environment(contacts)
             renderPolish(view, 840, 620, scheme,
                          to: out.appendingPathComponent("contacts-macos-\(tag).png"))
+        }
+        NSApp.terminate(nil)
+    }
+
+    /// "Check for Updates" deliverable render (`feat/release-prep`): the About row's honest
+    /// status line in each state — up-to-date, update-available, and check-failed — proving
+    /// the `UpdateStatusLabel` renders. Simple HStack/Label content composites faithfully via
+    /// ImageRenderer (unlike the live `Form(.grouped)`, which needs a hosting window).
+    @MainActor private static func performUpdater() {
+        let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        NSLog("COMPOTE_UPDATER_DIR=%@", out.path)
+        let url = URL(string: "https://github.com/compote-app/compote/releases/latest")!
+        let states: [(String, UpdateChecker.State)] = [
+            ("uptodate", .upToDate(current: "0.1.0")),
+            ("available", .updateAvailable(latest: "0.2.0", url: url)),
+            ("failed", .failed("Couldn't reach the update server. Check your connection and try again.")),
+        ]
+        for scheme in [ColorScheme.light, .dark] {
+            let tag = scheme == .light ? "light" : "dark"
+            let view = VStack(alignment: .leading, spacing: 16) {
+                Text("Check for Updates — states").font(.headline)
+                ForEach(states, id: \.0) { name, state in
+                    HStack(spacing: 12) {
+                        Text(name).font(.system(.caption, design: .monospaced))
+                            .frame(width: 90, alignment: .leading).foregroundStyle(.secondary)
+                        UpdateStatusLabel(state: state)
+                    }
+                }
+            }
+            .padding(24)
+            .frame(width: 460, alignment: .leading)
+            .background(Color(nsColor: .windowBackgroundColor))
+            renderPolish(view, 460, 220, scheme,
+                         to: out.appendingPathComponent("updater-macos-\(tag).png"))
         }
         NSApp.terminate(nil)
     }

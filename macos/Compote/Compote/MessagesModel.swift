@@ -47,14 +47,14 @@ struct SmsConversationRow: Identifiable, Equatable, Sendable {
         unreadCount = c.unreadCount
     }
 
-    #if DEBUG
-    /// Direct initializer for demo/self-test fixtures (no wire round-trip needed).
+    /// Direct initializer used by `bumpConversation` (locally minting/refreshing a summary row
+    /// for a just-sent or freshly-received thread) and by demo/self-test fixtures — no wire
+    /// round-trip needed. Not DEBUG-gated: the production send/incoming paths depend on it.
     init(threadID: String, address: String = "", displayName: String = "", snippet: String = "",
          dateMs: Int64 = 0, unreadCount: Int32 = 0) {
         self.threadID = threadID; self.address = address; self.displayName = displayName
         self.snippet = snippet; self.dateMs = dateMs; self.unreadCount = unreadCount
     }
-    #endif
 }
 
 /// One chat bubble within an open thread — a UI projection of a wire `SmsMessage` (PROTOCOL.md §8.9),
