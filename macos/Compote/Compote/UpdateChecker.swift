@@ -17,8 +17,13 @@ import AppKit
 /// To point the check at the real distribution repo, set `repositorySlug` to the
 /// `owner/repo` slug — that is the ONLY value that needs changing.
 enum UpdateConfig {
-    /// GitHub `owner/repo` slug the update check queries. Set this to the real repo
-    /// before shipping the beta. (Kept as a single easy-to-edit constant on purpose.)
+    /// GitHub `owner/repo` slug the update check queries.
+    ///
+    /// TODO(release): PLACEHOLDER — replace `compote-app/compote` with the real GitHub
+    /// distribution slug BEFORE cutting the first beta release (see docs/RELEASE.md
+    /// "Updater"). Until this points at the actual releases repo, "Check for Updates"
+    /// will resolve against a non-existent/other repo. Kept as a single easy-to-edit
+    /// constant on purpose so this is the ONLY line that changes.
     static let repositorySlug = "compote-app/compote"
 
     /// `releases/latest` REST endpoint. GitHub returns the most recent **non-draft,

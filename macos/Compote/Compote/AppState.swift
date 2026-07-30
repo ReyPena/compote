@@ -374,7 +374,7 @@ final class AppState {
 
     // MARK: - Version (read from the bundle Info.plist, never hardcoded in Swift)
 
-    /// Marketing version, e.g. `0.1.0` (`CFBundleShortVersionString`).
+    /// Marketing version, e.g. `1.0.0-beta.1` (`CFBundleShortVersionString`).
     var shortVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
     }
