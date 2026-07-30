@@ -34,6 +34,13 @@ message Envelope {
     PhotoThumbnailRequest photo_thumbnail_request = 35;
     PhotoThumbnail photo_thumbnail = 36;
     PhotoDownloadRequest photo_download_request = 37;
+    SmsConversationsRequest sms_conversations_request = 38;
+    SmsConversationList sms_conversation_list = 39;
+    SmsThreadRequest sms_thread_request = 40;
+    SmsThread sms_thread = 41;
+    SmsSendRequest sms_send_request = 42;
+    SmsSendResult sms_send_result = 43;
+    SmsIncoming sms_incoming = 44;
   }
 }
 
@@ -310,4 +317,92 @@ message PhotoThumbnail {
 // (name/size/sha256) and streams FileChunks, verified + resumable, exactly like any file transfer.
 message PhotoDownloadRequest {
   string id = 1;      // the PhotoItem.id to download; answered via FileOffer/FileChunk/... (§8.7)
+}
+
+// ---- Messages / SMS (phone → Mac mirror + send; see PROTOCOL.md §8.9) ----
+// Gated by the "messages" capability AND a BUILD FLAVOR: SMS ships in the sideload/`full` Android
+// flavor ONLY (READ_SMS/RECEIVE_SMS/SEND_SMS are Google-Play-restricted permissions), so the Play
+// flavor NEVER declares the permissions and NEVER advertises `messages`. Bodies are sent ONLY while
+// `messages` is enabled and negotiated (present in the live CapabilityUpdate, §8.3) and the phone
+// holds READ_SMS/RECEIVE_SMS (and SEND_SMS for sending). Text SMS only in the MVP; MMS/RCS/group
+// media are deferred (a future additive extension). Flow:
+//   1. Mac   -> phone: SmsConversationsRequest (paged, most-recent-first)
+//   2. phone -> Mac:   SmsConversationList     (a page of SmsConversation + next_cursor)
+//   3. Mac   -> phone: SmsThreadRequest        (a thread_id, paged)
+//   4. phone -> Mac:   SmsThread               (a page of SmsMessage within the thread + next_cursor)
+//   5. Mac   -> phone: SmsSendRequest          (thread_id/address + body + client_ref)
+//   6. phone -> Mac:   SmsSendResult           (client_ref echoed; ok/error)
+//   7. phone -> Mac:   SmsIncoming             (live push on a newly-received SMS)
+// PRIVACY: SMS bodies + addresses are HIGHLY sensitive (they carry 2FA/OTP codes and private
+// conversations). They flow ONLY over the encrypted, paired session while `messages` is enabled,
+// MUST NOT be persisted in plaintext at rest (in-memory only), and message bodies/addresses MUST
+// NOT appear in logs.
+
+// A conversation (thread) summary — one row in the conversation list.
+message SmsConversation {
+  string thread_id = 1;     // opaque phone-local thread id; used in SmsThreadRequest/SmsSendRequest
+  string address = 2;       // the peer phone number / short code (may be empty for some threads)
+  string display_name = 3;  // resolved contact name if `contacts` is granted, else empty (Mac shows address)
+  string snippet = 4;       // preview of the latest message body (may be empty)
+  int64 date_ms = 5;        // timestamp of the latest message in the thread, epoch millis (sort key)
+  int32 unread_count = 6;   // number of unread messages in this thread (0 if none)
+}
+
+// One SMS message within a thread. `status` values: 0 received, 1 sending, 2 sent, 3 failed.
+message SmsMessage {
+  string id = 1;         // opaque phone-local message id
+  string thread_id = 2;  // the SmsConversation.thread_id this message belongs to
+  string address = 3;    // the peer address for this message (may be empty)
+  string body = 4;       // the message text (HIGHLY sensitive; never logged, never cached at rest)
+  int64 date_ms = 5;     // message timestamp, epoch millis
+  bool inbound = 6;      // true iff received (incoming); false iff sent/outgoing
+  int32 status = 7;      // delivery status: 0 received, 1 sending, 2 sent, 3 failed
+}
+
+// Step 1: Mac asks for a page of conversations, most-recent-first. All fields optional.
+message SmsConversationsRequest {
+  int32 limit = 1;    // max conversations in this page (phone clamps; 0 => server default)
+  string cursor = 2;  // opaque continuation from a prior SmsConversationList.next_cursor (empty => first page)
+}
+
+// Step 2: one page of conversation summaries, most-recent-first. `next_cursor` empty => end.
+message SmsConversationList {
+  repeated SmsConversation conversations = 1;  // this page, most-recent-first
+  string next_cursor = 2;                      // opaque continuation; empty => no more conversations
+}
+
+// Step 3: Mac asks for a page of messages within one thread, most-recent-first.
+message SmsThreadRequest {
+  string thread_id = 1;  // the SmsConversation.thread_id to open
+  int32 limit = 2;       // max messages in this page (phone clamps; 0 => server default)
+  string cursor = 3;     // opaque continuation from a prior SmsThread.next_cursor (empty => first page)
+}
+
+// Step 4: one page of messages within a thread. `next_cursor` empty => no older messages.
+message SmsThread {
+  string thread_id = 1;              // the thread these messages belong to
+  repeated SmsMessage messages = 2;  // this page, most-recent-first
+  string next_cursor = 3;            // opaque continuation; empty => no more messages
+}
+
+// Step 5: Mac asks the phone to send a text SMS. `client_ref` is a Mac-minted opaque token echoed in
+// SmsSendResult (and any mirrored row) so the Mac can correlate the optimistic bubble it drew.
+message SmsSendRequest {
+  string thread_id = 1;   // target thread (may be empty for a brand-new conversation)
+  string address = 2;     // destination phone number (used when thread_id is empty / new thread)
+  string body = 3;        // the text to send (HIGHLY sensitive; never logged)
+  string client_ref = 4;  // Mac-minted correlation token; echoed in SmsSendResult
+}
+
+// Step 6: the phone reports the outcome of an SmsSendRequest. `client_ref` echoes the request.
+message SmsSendResult {
+  string client_ref = 1;  // the SmsSendRequest.client_ref this result is for
+  string id = 2;          // the phone-local message id of the sent row (empty on failure)
+  bool ok = 3;            // true iff the send succeeded
+  string error = 4;       // short diagnostic on failure (may be empty; never message content)
+}
+
+// Step 7: live push when a new SMS arrives on the phone (RECEIVE_SMS + `messages` enabled).
+message SmsIncoming {
+  SmsMessage message = 1;  // the newly-received message (inbound=true, status=0 received)
 }

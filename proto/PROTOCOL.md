@@ -338,7 +338,7 @@ accept is negotiated by the capability strings in `Identity.incoming_capabilitie
 | `battery` | `Battery` (Envelope field 18) | The advertiser (in its `outgoing_capabilities`) will send live `Battery` reports over the established session. A peer that wants to receive them lists `battery` in its `incoming_capabilities`; the capability is negotiated (present on both) before any report is sent. |
 | `ping` | `Ping` (Envelope field 17) | Liveness/echo. |
 | `notifications` | (plugin) | The phone mirrors its OS notifications to the desktop. Gated on notification-access being granted on the phone. |
-| `messages` | (plugin) | The phone shares SMS/messaging. Gated on `READ_SMS`/`RECEIVE_SMS` (full/sideload builds only). |
+| `messages` | `SmsConversationsRequest`/`SmsConversationList`/`SmsThreadRequest`/`SmsThread`/`SmsSendRequest`/`SmsSendResult`/`SmsIncoming` (Envelope fields 38–44) | Phone → Mac SMS browse + send + live receive (§8.9): the Mac pages conversations and threads, sends texts, and receives live incoming pushes. Gated on `READ_SMS`/`RECEIVE_SMS`/`SEND_SMS` **and shipped in the sideload/`full` Android flavor only** — the Play flavor never declares the permissions and never advertises `messages`. |
 | `contacts` | (plugin) | The phone shares contacts. Gated on `READ_CONTACTS`. |
 | `files` | `FileOffer`/`FileAccept`/`FileChunk`/`FileComplete`/`FileCancel` (Envelope fields 28–32) | Bidirectional file transfer (§8.7): either peer may offer a file, streamed in chunks over the established session, SHA-256-verified and offset-resumable. Gated on storage / `READ_MEDIA_*` on the phone. |
 | `photos` | `PhotoLibraryRequest`/`PhotoListing`/`PhotoThumbnailRequest`/`PhotoThumbnail`/`PhotoDownloadRequest` (Envelope fields 33–37) | Phone → Mac photo/video browse + download (§8.8): the Mac pages the phone's library (newest-first), fetches downscaled thumbnails, and pulls **originals over the file engine** (§8.7). Gated on `READ_MEDIA_IMAGES`/`READ_MEDIA_VIDEO`. |
@@ -582,3 +582,69 @@ phone photo push** (pushing files to the phone is the `files` plugin's share pat
 > only and are dropped when the session ends or `photos` is disabled. Do **not** log photo names,
 > paths, or EXIF (log ids/counts/outcomes only). Originals inherit §8.7's privacy handling. This
 > handling feeds the tracked security-review pass.
+
+### 8.9 Messages / SMS (phone → Mac mirror + send)
+
+Seven bodies let the Mac browse the phone's SMS conversations, open a thread, send a text, and
+receive live incoming messages, **gated by the `messages` capability** (§8.1) **AND a build
+flavor**. They are sent ONLY while `messages` is enabled and negotiated (present in the live
+`CapabilityUpdate`, §8.3) on both peers **and** the phone holds `READ_SMS`/`RECEIVE_SMS` (and
+`SEND_SMS` for the send path). When the toggle is off or a permission is revoked, none of these
+bodies are sent or served (the Mac MUST NOT render Messages until the phone has confirmed
+`messages` in a `CapabilityUpdate`).
+
+This is **phone → Mac only**: the Mac enumerates, reads, and drives sends; the phone owns the SMS
+subsystem. Sending is **Mac-driven and capability-gated** — the phone only sends a text in response
+to an `SmsSendRequest` on an established, `messages`-enabled session.
+
+**Flavor gate (normative, hard release-gate).** `READ_SMS`/`RECEIVE_SMS`/`SEND_SMS` are Google Play
+**restricted permissions**: an app needs to be the default SMS handler or pass a Permissions
+Declaration to use them, and Compote is a companion, not a default SMS app. Therefore **SMS ships
+in the sideload/`full` Android flavor ONLY**. The Play (`play`) flavor MUST NOT declare or reference
+the SMS permissions at all (permissions + the `SMS_RECEIVED` receiver live only in the `full`
+source set), MUST NOT include the `SmsPlugin`, and MUST NOT advertise `messages` in
+`Identity.*_capabilities` or any `CapabilityUpdate`. The merged `play` manifest therefore contains
+**zero** SMS permissions. This is an automatic must-fix if violated (store-rejection / policy risk).
+
+| Body | Envelope field | Direction | Meaning |
+|---|---|---|---|
+| `SmsConversationsRequest` | 38 | Mac → phone | "Give me a page of conversations" — `limit`, opaque `cursor`. |
+| `SmsConversationList` | 39 | phone → Mac | One page of `SmsConversation` summaries (most-recent-first) + `next_cursor`. |
+| `SmsThreadRequest` | 40 | Mac → phone | "Open this thread" — `thread_id`, `limit`, opaque `cursor`. |
+| `SmsThread` | 41 | phone → Mac | One page of `SmsMessage` within the thread (most-recent-first) + `next_cursor`. |
+| `SmsSendRequest` | 42 | Mac → phone | "Send this text" — `thread_id`/`address`, `body`, `client_ref`. |
+| `SmsSendResult` | 43 | phone → Mac | Outcome of an `SmsSendRequest` — `client_ref` echoed, `ok`/`error`. |
+| `SmsIncoming` | 44 | phone → Mac | Live push of a newly-received SMS (`inbound=true`, `status=0`). |
+
+- **Text SMS MVP (MMS/RCS deferred).** v1 carries **plain-text SMS only**. MMS, RCS, and
+  group/media messaging are **out of scope** and deferred to a future additive extension (new
+  fields/bodies per §2/§3); a v1 peer ignores what it can't render. Long messages are the sender's
+  concern (multipart send on the phone) — the wire still carries a single `body`.
+- **Paging (cursor, most-recent-first).** `SmsConversationList` and `SmsThread` are ordered
+  **most-recent-first**. `limit` bounds a page (the phone clamps to a server maximum; `0` ⇒ server
+  default); `cursor` is an **opaque** continuation — the Mac echoes back a prior `next_cursor` to
+  fetch the next page and stops when `next_cursor` is empty. The cursor is phone-defined; the Mac
+  MUST treat it as opaque, never parse it.
+- **`status` values.** `SmsMessage.status` is `0 received`, `1 sending`, `2 sent`, `3 failed`. An
+  inbound message is `received`; an outbound message the Mac just requested is `sending`, then
+  transitions to `sent` or `failed`. A receiver MUST tolerate unknown future status ints.
+- **Send correlation (`client_ref`).** `SmsSendRequest.client_ref` is a **Mac-minted opaque token**;
+  the phone echoes it in `SmsSendResult` (and in any mirrored sent row) so the Mac can match the
+  optimistic bubble it drew to the confirmed/failed outcome. The Mac never mints the phone-local
+  message `id`; the phone assigns it and returns it in `SmsSendResult.id`.
+- **Ids are opaque handles.** `SmsConversation.thread_id` and `SmsMessage.id` are phone-local
+  handles (e.g. MediaStore/Telephony ids), never anything the Mac parses.
+- **Contact names.** `SmsConversation.display_name` is populated only if the `contacts` capability
+  is granted on the phone; otherwise it is empty and the Mac shows the `address`.
+- **Forward-compat.** Ordinary feature bodies: unknown future fields and unknown `status` ints are
+  ignored (§2, §3); a peer that never negotiated `messages` never sends or expects them.
+
+> **PRIVACY (normative).** SMS `body` and `address` are **HIGHLY sensitive** — they routinely carry
+> 2FA/OTP codes and private conversations, and are among the most abuse-prone data on the device.
+> They flow **only** over the encrypted, paired session (§6) and **only** while the `messages`
+> capability is enabled. Implementations MUST NOT keep a **plaintext at-rest cache** of message
+> bodies, addresses, or conversation snippets — they live in an **in-memory** cache only and are
+> dropped when the session ends or `messages` is disabled. Message **bodies and addresses MUST NOT
+> appear in logs** (log ids/counts/outcomes only — never `body`, `address`, `snippet`, or
+> `display_name`). Combined with the flavor gate above, this handling feeds the tracked
+> security-review pass.

@@ -29,13 +29,14 @@ enum class ToggleableCapability(val id: String) {
 }
 
 /**
- * READ_SMS/RECEIVE_SMS are Google Play policy-restricted (SMS/Call-Log Permissions policy): a Play
- * Store build may NOT request them, so Messages is only offered in the full/sideload build. There is
- * no product flavor yet, so this is a single flag; the current sideload/debug build sets it true so the
- * toggle still requests SMS at runtime.
- * TODO(dist): gate on the real product flavor / BuildConfig before any Play submission.
+ * Whether the Messages/SMS capability is compiled into THIS build. SMS ships in the sideload/`full`
+ * product flavor ONLY (READ_SMS/RECEIVE_SMS/SEND_SMS are Google-Play-restricted; PROTOCOL.md §8.9),
+ * so the value is provided by the flavor seam [smsSupport]: `full` reports available, `play` reports
+ * unavailable. Shared code (e.g. the Features screen) reads this to hide/disable the Messages row in
+ * the Play flavor, and the Play merged manifest carries ZERO SMS permissions (they live only in
+ * `src/full`).
  */
-public const val MESSAGES_SUPPORTED_IN_BUILD: Boolean = true
+public val MESSAGES_SUPPORTED_IN_BUILD: Boolean get() = smsSupport.available
 
 // Runtime permission ids as literals (kept off android.Manifest so the mapping is JVM-testable).
 public const val PERM_READ_SMS: String = "android.permission.READ_SMS"
