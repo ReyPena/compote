@@ -1,8 +1,26 @@
 import com.android.build.api.artifact.SingleArtifact
+import java.util.Properties
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+/**
+ * Release signing (SF-7): credentials live in a gitignored `keystore.properties` at the repo root
+ * or the `android/` module dir (both patterns are in .gitignore), NEVER in the build script or VCS.
+ * Copy `keystore.properties.example`, fill in the four keys, and point `storeFile` at your keystore.
+ * If the file is absent (CI, a fresh clone, another dev's machine) the release build proceeds
+ * UNSIGNED rather than failing — install such an APK with `adb install -t`, or sign it out of band.
+ */
+val keystorePropsFile: java.io.File = listOf(
+    rootProject.file("keystore.properties"),        // android/keystore.properties
+    rootProject.file("../keystore.properties"),      // repo-root keystore.properties
+).firstOrNull { it.exists() } ?: rootProject.file("keystore.properties")
+val keystoreProps: Properties? = if (keystorePropsFile.exists()) {
+    Properties().apply { keystorePropsFile.inputStream().use { load(it) } }
+} else {
+    null
 }
 
 /**
@@ -44,13 +62,41 @@ android {
         applicationId = "app.compote"
         minSdk = 26
         targetSdk = 36
+        // v1 beta: 1 / "1.0.0-beta.1" (SemVer pre-release; About shows versionName).
+        // Bump versionCode on every distributed build so updates install over an older one.
         versionCode = 1
-        versionName = "0.0.1"
+        versionName = "1.0.0-beta.1"
     }
 
     buildFeatures {
         compose = true
         buildConfig = true // BuildConfig.DEBUG gates the loopback + dev scenarios out of release
+    }
+
+    signingConfigs {
+        // Populated only when keystore.properties is present (see top of file); otherwise the
+        // release build is left unsigned so CI / fresh clones still assemble.
+        if (keystoreProps != null) {
+            create("release") {
+                storeFile = file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true       // R8 code shrinking + obfuscation
+            isShrinkResources = true     // drop unreferenced resources (needs minify on)
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            // Sign with the release key when keystore.properties supplied it; else stay unsigned.
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
 
     // Distribution flavors gate Google-Play-restricted features (PROTOCOL.md §8.9):
