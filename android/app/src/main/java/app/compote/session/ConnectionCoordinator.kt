@@ -1,6 +1,16 @@
 package app.compote.session
 
 /**
+ * Decides whether a freshly-built (post-pair or reconnect) session may still be ADOPTED, given the
+ * fence captured when the attempt started. It is stale — and the caller MUST tear the just-built
+ * channel down instead of adopting it (no state revert, no battery re-register) — if the user has
+ * since Disconnected ([userDisconnected]) or a newer attempt superseded it ([capturedGen] !=
+ * [currentGen]). Pure so the Disconnect-during-reconnect race is unit-testable off-device.
+ */
+fun sessionIsStale(userDisconnected: Boolean, capturedGen: Int, currentGen: Int): Boolean =
+    userDisconnected || capturedGen != currentGen
+
+/**
  * Owns the phone's post-pairing [ConnectionState] and the live [SessionChannel], and drives every
  * legal transition through [ConnectionStateMachine]. Deliberately holds NO trust store: a
  * [disconnect] (or a liveness [onDrop]) only ends the live session and moves to

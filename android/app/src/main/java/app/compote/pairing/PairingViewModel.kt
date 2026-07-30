@@ -17,6 +17,7 @@ import app.compote.session.PluginRegistry
 import app.compote.session.SessionChannel
 import app.compote.session.buildLocalIdentity
 import app.compote.session.deviceMetadata
+import app.compote.session.sessionIsStale
 import app.compote.session.BatteryPlugin
 import app.compote.transport.DeviceIdentity
 import app.compote.transport.FileTrustStore
@@ -224,8 +225,9 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     /** Real LAN discovery; lifecycle-scoped (started per attempt, stopped on tap/cancel/clear). */
     private var nsd: NsdDiscovery? = null
 
-    /** The in-flight REAL dial (SAS or QR); [PeerDial.cancel] tears its socket down. */
-    private var dial: PeerDial? = null
+    /** The in-flight REAL dial (SAS or QR); [PeerDial.cancel] tears its socket down. Written on the io
+     *  thread, read on main — @Volatile for safe publication (the generation fence covers logic). */
+    @Volatile private var dial: PeerDial? = null
 
     // Injectable timeouts so debug scenarios (and Maestro) don't wait the real 120s / 12s.
     private var pairingTimeoutMs: Long = Pairing.PAIRING_TIMEOUT_MS
@@ -233,8 +235,9 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- DEBUG-only loopback state ------------------------------------------------------------
 
-    private var loopback: LoopbackPairing? = null
-    private var pending: PendingPairing? = null
+    // Written on the io thread, read on main — @Volatile for safe publication.
+    @Volatile private var loopback: LoopbackPairing? = null
+    @Volatile private var pending: PendingPairing? = null
 
     // The trust store backing the CURRENT attempt. Real path → productionStore; debug scenarios →
     // a fresh InMemory store (so scenario runs are hermetic and never touch persistent pins).
@@ -821,11 +824,17 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         val socket = dialer.detachSocket()
         dial = null
         if (socket == null) { coordinator.onDrop(); return }
-        buildSession(socket, negotiated, peerId)
+        buildSession(socket, negotiated, peerId, generation)
     }
 
-    /** Builds + starts a [SessionChannel] over [socket] off-main, then wires state/battery on main. */
-    private fun buildSession(socket: SSLSocket, negotiated: Set<String>, peerId: String) {
+    /**
+     * Builds + starts a [SessionChannel] over [socket] off-main, then wires state/battery on main —
+     * but ONLY if the attempt is still current. [gen] is captured on the calling (main) thread; before
+     * adopting the channel the main-thread hop re-checks [userDisconnected] AND the generation fence,
+     * so a Disconnect (or a new attempt) that raced a drop-triggered reconnect is not silently
+     * reverted: a stale session is torn down (socket closed, no battery receiver registered) instead.
+     */
+    private fun buildSession(socket: SSLSocket, negotiated: Set<String>, peerId: String, gen: Int) {
         io.execute {
             val channel = try {
                 SessionChannel(
@@ -839,13 +848,17 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                 )
             } catch (t: Throwable) {
                 runCatching { socket.close() }
-                onMain { coordinator.onDrop() }
+                onMain { if (!userDisconnected && gen == generation) coordinator.onDrop() }
                 return@execute
             }
             channel.start()
             onMain {
-                coordinator.connected(channel)
-                if (Capabilities.BATTERY in negotiated) startBattery(channel)
+                if (sessionIsStale(userDisconnected, gen, generation)) {
+                    channel.close() // disconnect / new attempt raced this reconnect — no revert, no leak
+                } else {
+                    coordinator.connected(channel)
+                    if (Capabilities.BATTERY in negotiated) startBattery(channel)
+                }
             }
         }
     }
@@ -869,9 +882,17 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun onDisconnect() {
         userDisconnected = true
+        generation++ // fence any in-flight reconnect: its buildSession main-hop will see a stale gen
+        val inflight = dial
+        dial = null
         stopBattery()
         coordinator.disconnect()
         connectionState = ConnectionState.PAIRED_OFFLINE // also covers the DEBUG cosmetic-Connected case
+        // Unblock a reconnect currently parked in dialer.reconnect(...) — close its socket from a
+        // SEPARATE thread (the io thread may be blocked IN that dial, so a queued io task wouldn't run).
+        if (inflight != null) {
+            thread(name = "disconnect-cancel", isDaemon = true) { runCatching { inflight.cancel() } }
+        }
     }
 
     /** Liveness (task §5): the session dropped (socket EOF/error) → paired-offline, then try once to
@@ -897,10 +918,14 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                 val dialer = PeerDial(identity(), productionStore, localIdentityProto())
                 dial = dialer
                 val socket = runCatching { dialer.reconnect(host, port, devId) }.getOrNull()
-                if (socket == null) { dial = null; onMain { coordinator.onDrop() }; return@execute }
+                if (socket == null) {
+                    dial = null
+                    onMain { if (!userDisconnected && gen == generation) coordinator.onDrop() }
+                    return@execute
+                }
                 val negotiated = dialer.negotiated ?: emptySet()
                 dial = null
-                buildSession(socket, negotiated, devId)
+                buildSession(socket, negotiated, devId, gen)
             }
         }, RECONNECT_DELAY_MS)
     }
