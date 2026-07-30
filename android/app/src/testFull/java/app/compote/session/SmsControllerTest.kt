@@ -10,8 +10,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Drives [SmsController] against a fake [SmsStore] / [SmsSender] (in-memory `content://sms` stand-ins):
@@ -253,5 +256,79 @@ class SmsControllerTest {
         c.setCapabilityEnabled(false)
         c.onIncoming(msg("in", "t", 1))
         noFrame()
+    }
+
+    // ---- send is bounded (abuse / resource) ----------------------------------------------------
+
+    @Test fun excessRapidSendsAreRejectedHonestlyByTheRateCap() {
+        // A chatty/malicious Mac firing many SmsSendRequests must not all go through: beyond the
+        // per-window cap the phone replies ok=false with an honest error (client_ref preserved), NEVER
+        // silently dropping and never invoking the sender for the excess.
+        val cap = 3
+        val attempted = CopyOnWriteArrayList<String>()
+        val c = SmsController(
+            store = FakeStore(),
+            sender = { addr, _ -> attempted.add(addr); SmsSendOutcome(ok = true) },
+            nowMs = { 1000L }, // frozen clock → sliding window never advances within the test
+            maxSendsPerWindow = cap,
+        ).apply {
+            setCapabilityEnabled(true)
+            setSession { env -> sink.put(env) }
+        }
+
+        val total = 5
+        repeat(total) { i -> c.onInboundFrame(sendReq("+1555000$i", "hi", ref = "r$i")) }
+
+        val results = ArrayList<Boolean>(total)
+        var rejectedRef: String? = null
+        repeat(total) {
+            val res = awaitFrame { it.hasSmsSendResult() }.smsSendResult
+            results.add(res.ok)
+            if (!res.ok) {
+                assertTrue("reject carries an honest error", res.error.isNotEmpty())
+                rejectedRef = res.clientRef
+            }
+        }
+        assertEquals("exactly cap sends succeed", cap, results.count { it })
+        assertEquals("the rest are rejected honestly", total - cap, results.count { !it })
+        assertEquals("sender is invoked ONLY for the accepted sends", cap, attempted.size)
+        assertTrue("a rejected result echoes its client_ref", rejectedRef!!.isNotEmpty())
+    }
+
+    @Test fun manyRapidSendsDoNotSpawnUnboundedThreads() {
+        // Each send blocks a worker up to 30s on the sent-PendingIntent latch; a bounded send executor
+        // must cap concurrent send threads (excess queue) so a flood can't spawn a thread per request.
+        val maxConcurrent = 2
+        val inFlight = AtomicInteger(0)
+        val peak = AtomicInteger(0)
+        val gate = CountDownLatch(1)
+        val running = CountDownLatch(maxConcurrent)
+        val c = SmsController(
+            store = FakeStore(),
+            sender = { _, _ ->
+                val n = inFlight.incrementAndGet()
+                peak.updateAndGet { if (n > it) n else it }
+                running.countDown()
+                gate.await() // hold the worker like a real blocking send
+                inFlight.decrementAndGet()
+                SmsSendOutcome(ok = true)
+            },
+            nowMs = { 1000L },
+            maxSendsPerWindow = 100, // don't let the rate cap mask the concurrency bound
+            sendExecutor = Executors.newFixedThreadPool(maxConcurrent) { r ->
+                java.lang.Thread(r, "sms-send-test").apply { isDaemon = true }
+            },
+        ).apply {
+            setCapabilityEnabled(true)
+            setSession { env -> sink.put(env) }
+        }
+
+        repeat(8) { i -> c.onInboundFrame(sendReq("+1555111$i", "hi", ref = "s$i")) }
+        assertTrue("bounded pool runs up to the cap", running.await(5, TimeUnit.SECONDS))
+        Thread.sleep(150) // give any (wrongly) unbounded worker a chance to start
+        assertTrue("concurrent send threads never exceed the bound", peak.get() <= maxConcurrent)
+
+        gate.countDown()
+        repeat(8) { awaitFrame { it.hasSmsSendResult() } } // all eventually complete (queued, not dropped)
     }
 }

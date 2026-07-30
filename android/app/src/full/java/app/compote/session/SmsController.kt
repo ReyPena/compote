@@ -2,8 +2,19 @@ package app.compote.session
 
 import app.compote.protocol.gen.Envelope
 import app.compote.protocol.gen.SmsSendRequest
+import java.util.ArrayDeque
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+
+/** Max SMS sends the phone will accept per [SMS_SEND_RATE_WINDOW_MS] window; excess is rejected honestly. */
+public const val SMS_SEND_RATE_LIMIT: Int = 10
+
+/** The sliding-window length for the send rate cap (ms). */
+public const val SMS_SEND_RATE_WINDOW_MS: Long = 60_000L
+
+/** Max send worker threads: each send blocks up to ~30s on the sent-PendingIntent latch, so this is
+ *  a small BOUNDED pool (excess sends queue) — a flood can never spawn a thread per request. */
+public const val SMS_MAX_CONCURRENT_SENDS: Int = 2
 
 /**
  * The Android-free core of the phone's MESSAGES / SMS feature (PROTOCOL.md §8.9): it answers the Mac's
@@ -21,6 +32,12 @@ import java.util.concurrent.Executors
  * - `SmsSendRequest` -> `SmsSender.send` (multipart for long bodies), an honest `SmsSendResult`
  *   (client_ref echoed; ok=false + error on failure), and a best-effort mirror of the sent row.
  *
+ * ABUSE/RESOURCE BOUND: [SmsSender.send] blocks a worker up to ~30s on the platform sent-callback, so
+ * sends run on a small BOUNDED [sendExecutor] (excess QUEUE — a flood can't spawn a thread per request)
+ * and a sliding-window rate cap ([maxSendsPerWindow] per [sendWindowMs]) rejects excess sends with an
+ * honest `SmsSendResult{ok=false, error="rate-limited"}` (client_ref preserved) — checked on the caller
+ * thread so an over-cap flood never even enqueues work. Reads/pushes use the separate [executor].
+ *
  * GATING: nothing is served or pushed unless `messages` is enabled (toggle on AND SMS permissions
  * granted) AND a session is live. Turning the capability off or dropping the session stops ALL flow
  * immediately (the [SmsBridge] also unregisters the receiver so no new SMS is even observed).
@@ -36,9 +53,18 @@ public class SmsController(
     private val executor: Executor = Executors.newCachedThreadPool { r ->
         Thread(r, "sms-serve").apply { isDaemon = true }
     },
+    private val sendExecutor: Executor = Executors.newFixedThreadPool(SMS_MAX_CONCURRENT_SENDS) { r ->
+        Thread(r, "sms-send").apply { isDaemon = true }
+    },
+    private val maxSendsPerWindow: Int = SMS_SEND_RATE_LIMIT,
+    private val sendWindowMs: Long = SMS_SEND_RATE_WINDOW_MS,
 ) {
     @Volatile private var enabled: Boolean = false
     @Volatile private var sink: ((Envelope) -> Unit)? = null
+
+    // Sliding window of accepted-send timestamps (ms), guarded by [rateLock]. Bounded by [maxSendsPerWindow].
+    private val rateLock = Any()
+    private val sendTimes = ArrayDeque<Long>()
 
     /** The `messages` capability is enabled (toggle on AND SMS permissions granted). */
     public fun setCapabilityEnabled(on: Boolean) {
@@ -111,13 +137,19 @@ public class SmsController(
         val body = req.body
         val threadId = req.threadId
         val clientRef = req.clientRef
-        executor.execute {
+        // Validate + rate-check on the caller (router) thread so bad/over-cap requests never enqueue a
+        // (possibly-blocking) send task. Neither check blocks. Invalid requests don't spend rate budget.
+        if (address.isEmpty() || body.isEmpty()) {
+            replySendResult(clientRef, "", ok = false, error = "invalid-request")
+            return
+        }
+        if (!acceptSend(nowMs())) {
+            replySendResult(clientRef, "", ok = false, error = "rate-limited")
+            return
+        }
+        sendExecutor.execute {
             val send = sink ?: return@execute
             if (!enabled) return@execute
-            if (address.isEmpty() || body.isEmpty()) {
-                send(smsSendResultEnvelope(clientRef, "", ok = false, error = "invalid-request"))
-                return@execute
-            }
             val outcome = runCatching { sender.send(address, body) }
                 .getOrElse { SmsSendOutcome(ok = false, error = "send-failed") }
             if (!outcome.ok) {
@@ -129,6 +161,32 @@ public class SmsController(
             val mirroredId = runCatching { store.mirrorSent(threadId, address, body, nowMs()) }.getOrNull()
             val id = outcome.id.ifEmpty { mirroredId ?: "" }
             send(smsSendResultEnvelope(clientRef, id, ok = true, error = ""))
+        }
+    }
+
+    /** Sliding-window rate cap: true (and records [now]) if under [maxSendsPerWindow] in the last
+     *  [sendWindowMs]; false when the cap is reached, so the caller replies with an honest rejection. */
+    private fun acceptSend(now: Long): Boolean = synchronized(rateLock) {
+        val cutoff = now - sendWindowMs
+        while (true) {
+            val head = sendTimes.peekFirst() ?: break
+            if (head <= cutoff) sendTimes.pollFirst() else break
+        }
+        if (sendTimes.size >= maxSendsPerWindow) {
+            false
+        } else {
+            sendTimes.addLast(now)
+            true
+        }
+    }
+
+    /** Emit an [SmsSendResult] on the quick serve [executor] (never the bounded send pool, so a reject
+     *  can't queue behind blocking sends). Honors the live gate. */
+    private fun replySendResult(clientRef: String, id: String, ok: Boolean, error: String) {
+        executor.execute {
+            val send = sink ?: return@execute
+            if (!enabled) return@execute
+            send(smsSendResultEnvelope(clientRef, id, ok = ok, error = error))
         }
     }
 

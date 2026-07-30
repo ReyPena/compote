@@ -41,6 +41,7 @@ public val MESSAGES_SUPPORTED_IN_BUILD: Boolean get() = smsSupport.available
 // Runtime permission ids as literals (kept off android.Manifest so the mapping is JVM-testable).
 public const val PERM_READ_SMS: String = "android.permission.READ_SMS"
 public const val PERM_RECEIVE_SMS: String = "android.permission.RECEIVE_SMS"
+public const val PERM_SEND_SMS: String = "android.permission.SEND_SMS"
 public const val PERM_READ_CONTACTS: String = "android.permission.READ_CONTACTS"
 public const val PERM_READ_MEDIA_IMAGES: String = "android.permission.READ_MEDIA_IMAGES"
 public const val PERM_READ_MEDIA_VIDEO: String = "android.permission.READ_MEDIA_VIDEO"
@@ -59,7 +60,11 @@ private const val SDK_TIRAMISU = 33
 public fun runtimePermissionsFor(cap: ToggleableCapability, sdkInt: Int): List<String> = when (cap) {
     ToggleableCapability.NOTIFICATIONS -> emptyList()
     ToggleableCapability.CLIPBOARD -> emptyList()
-    ToggleableCapability.MESSAGES -> listOf(PERM_READ_SMS, PERM_RECEIVE_SMS)
+    // All THREE SMS perms are requested together (same SMS permission group) so sending actually works:
+    // SEND_SMS is a distinct runtime grant on API 30+, so omitting it makes every SmsManager.send throw
+    // SecurityException while `messages` is advertised on read+receive alone (over-claim). CapabilityGrants
+    // requires ALL of these granted before MESSAGES is enabled/advertised.
+    ToggleableCapability.MESSAGES -> listOf(PERM_READ_SMS, PERM_RECEIVE_SMS, PERM_SEND_SMS)
     ToggleableCapability.CONTACTS -> listOf(PERM_READ_CONTACTS)
     ToggleableCapability.PHOTOS ->
         if (sdkInt >= SDK_TIRAMISU) listOf(PERM_READ_MEDIA_IMAGES, PERM_READ_MEDIA_VIDEO) else listOf(PERM_READ_EXTERNAL_STORAGE)
