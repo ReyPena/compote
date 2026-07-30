@@ -61,7 +61,7 @@ public fun runtimePermissionsFor(cap: ToggleableCapability, sdkInt: Int): List<S
     ToggleableCapability.MESSAGES -> listOf(PERM_READ_SMS, PERM_RECEIVE_SMS)
     ToggleableCapability.CONTACTS -> listOf(PERM_READ_CONTACTS)
     ToggleableCapability.PHOTOS ->
-        if (sdkInt >= SDK_TIRAMISU) listOf(PERM_READ_MEDIA_IMAGES) else listOf(PERM_READ_EXTERNAL_STORAGE)
+        if (sdkInt >= SDK_TIRAMISU) listOf(PERM_READ_MEDIA_IMAGES, PERM_READ_MEDIA_VIDEO) else listOf(PERM_READ_EXTERNAL_STORAGE)
     ToggleableCapability.FILES ->
         if (sdkInt >= SDK_TIRAMISU) listOf(PERM_READ_MEDIA_VIDEO) else listOf(PERM_READ_EXTERNAL_STORAGE)
 }

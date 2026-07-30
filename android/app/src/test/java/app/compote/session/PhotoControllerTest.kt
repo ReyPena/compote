@@ -13,6 +13,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.InputStream
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
@@ -64,7 +65,7 @@ class PhotoControllerTest {
 
     private fun controller(
         source: PhotoSource,
-        sendOriginal: (FileSource) -> Unit = {},
+        sendOriginal: (FileSource) -> String? = { null },
     ): PhotoController = PhotoController(source = source, sendOriginal = sendOriginal).apply {
         setCapabilityEnabled(true)
         setSession { env -> sink.put(env) }
@@ -190,7 +191,7 @@ class PhotoControllerTest {
     @Test
     fun servesNothingWhenCapabilityOff() {
         val lib = FakeLibrary(listOf(img("a", 10)))
-        val c = PhotoController(lib, sendOriginal = {}).apply { setSession { sink.put(it) } }
+        val c = PhotoController(lib, sendOriginal = { null }).apply { setSession { sink.put(it) } }
         c.setCapabilityEnabled(false)
         c.onInboundFrame(libReq(limit = 5))
         c.onInboundFrame(
@@ -204,13 +205,69 @@ class PhotoControllerTest {
     @Test
     fun servesNothingWhenDisconnected() {
         val lib = FakeLibrary(listOf(img("a", 10)))
-        val c = PhotoController(lib, sendOriginal = {}).apply { setCapabilityEnabled(true) }
+        val c = PhotoController(lib, sendOriginal = { null }).apply { setCapabilityEnabled(true) }
         c.setSession(null) // no live session
         c.onInboundFrame(libReq(limit = 5))
         Thread.sleep(200)
         assertNull("nothing may be served while disconnected", sink.poll())
         assertFalse(c.isActive)
     }
+
+    // ---- 5. photos toggled off mid-original-download cancels the in-flight transfer + cleans temp ---
+
+    @Test
+    fun disablingPhotosCancelsInFlightOriginalDownloadAndCleansTemp() {
+        val staging: Path = tmp.newFolder().toPath()
+        // A real file engine over the same sink; no peer sends FileAccept, so the sender parks after the
+        // offer with a staged temp part — i.e. the original download is genuinely in flight.
+        val fileController = FileTransferController(stagingDir = staging, store = NoopStore())
+        fileController.setSession { env -> sink.put(env) }
+        val payload = ByteArray(256 * 1024) { (it and 0x7f).toByte() }
+        val lib = FakeLibrary(
+            rows = emptyList(),
+            originals = mapOf("p1" to FakeSource("IMG_p1.jpg", "image/jpeg", payload)),
+        )
+        val c = PhotoController(
+            source = lib,
+            sendOriginal = { src -> fileController.sendResolved(src) },
+            cancelTransfer = { id -> fileController.cancel(id) },
+        ).apply { setCapabilityEnabled(true); setSession { /* live session */ } }
+
+        c.onInboundFrame(
+            Envelope.newBuilder().setPhotoDownloadRequest(
+                app.compote.protocol.gen.PhotoDownloadRequest.newBuilder().setId("p1"),
+            ).build(),
+        )
+
+        // In flight: the offer was emitted and a staged temp part exists.
+        awaitFrame { it.hasFileOffer() }
+        val d1 = System.currentTimeMillis() + 5_000
+        while (firstPart(staging) == null && System.currentTimeMillis() < d1) Thread.sleep(10)
+        assertNotNull("a staged temp part should exist mid-download", firstPart(staging))
+
+        // Photos toggled off mid-transfer → the outstanding original transfer must be cancelled.
+        c.setCapabilityEnabled(false)
+
+        val d2 = System.currentTimeMillis() + 5_000
+        while (fileController.snapshot().firstOrNull()?.status != FileStatus.CANCELLED &&
+            System.currentTimeMillis() < d2
+        ) {
+            Thread.sleep(10)
+        }
+        assertEquals(
+            "toggling photos off must cancel the in-flight original download",
+            FileStatus.CANCELLED,
+            fileController.snapshot().firstOrNull()?.status,
+        )
+        assertNull("the cancelled transfer's staged temp part must be cleaned up", firstPart(staging))
+    }
+
+    private fun firstPart(dir: Path): Path? =
+        if (!Files.exists(dir)) {
+            null
+        } else {
+            Files.list(dir).use { s -> s.filter { it.toString().endsWith(".part") }.findFirst().orElse(null) }
+        }
 
     /** A [FileStore] that never publishes (the receive side is the Mac in these tests). */
     private class NoopStore : FileStore {

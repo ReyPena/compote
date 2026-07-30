@@ -98,8 +98,12 @@ class CapabilityToggleTest {
     fun runtimePermissionMappingIsSdkAware() {
         assertEquals(listOf(PERM_READ_CONTACTS), runtimePermissionsFor(ToggleableCapability.CONTACTS, sdkInt = 34))
         assertEquals(listOf(PERM_READ_SMS, PERM_RECEIVE_SMS), runtimePermissionsFor(ToggleableCapability.MESSAGES, sdkInt = 34))
-        // Photos/Files use READ_MEDIA_* on 33+, storage below.
-        assertEquals(listOf(PERM_READ_MEDIA_IMAGES), runtimePermissionsFor(ToggleableCapability.PHOTOS, sdkInt = 33))
+        // Photos need BOTH image + video reads on 33+ (the feature enumerates and offers video too);
+        // Files use READ_MEDIA_VIDEO; storage below 33.
+        assertEquals(
+            listOf(PERM_READ_MEDIA_IMAGES, PERM_READ_MEDIA_VIDEO),
+            runtimePermissionsFor(ToggleableCapability.PHOTOS, sdkInt = 33),
+        )
         assertEquals(listOf(PERM_READ_MEDIA_VIDEO), runtimePermissionsFor(ToggleableCapability.FILES, sdkInt = 33))
         assertEquals(listOf(PERM_READ_EXTERNAL_STORAGE), runtimePermissionsFor(ToggleableCapability.PHOTOS, sdkInt = 32))
         // Notifications = listener access (not a runtime permission) and clipboard = none.

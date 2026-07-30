@@ -41,6 +41,8 @@ public object PhotoBridge {
             // Originals REUSE the verified file engine (§8.7); the shared FileTransferController streams
             // them over the SAME session, gated by us (photos + session), not the `files` toggle.
             sendOriginal = { source -> FileTransferBridge.sendPhotoOriginal(source) },
+            // Toggle photos off / revoke mid-download → cancel the in-flight transfer (cleans its temp).
+            cancelTransfer = { id -> FileTransferBridge.cancel(id) },
         )
     }
 
@@ -75,7 +77,16 @@ public object PhotoBridge {
  * PRIVACY: no name/id/EXIF is ever logged; thumbnails are decoded downscaled (loadThumbnail / inSampleSize),
  * never a full-res bitmap into RAM.
  */
-public class MediaStorePhotoSource(private val context: Context) : PhotoSource {
+public class MediaStorePhotoSource(
+    private val context: Context,
+    /**
+     * Whether VIDEO may be enumerated right now — defaults to the live [CapabilityGrants.videoMediaGranted]
+     * read so the query is scoped to the ACTUALLY-granted media types. Injectable for tests. Images are
+     * always in scope (photos requires READ_MEDIA_IMAGES); video is added ONLY when this holds, so a
+     * partial / images-only grant never queries video (never trips a scoped-storage SecurityException).
+     */
+    private val videoGranted: () -> Boolean = { CapabilityGrants.videoMediaGranted(context) },
+) : PhotoSource {
 
     private val imagesUri: Uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     private val videoUri: Uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
@@ -99,10 +110,9 @@ public class MediaStorePhotoSource(private val context: Context) : PhotoSource {
         // SAME expression backs the sort, the reported taken_at_ms, and the opaque paging cursor.
         val sortKey =
             "COALESCE(${MediaStore.Files.FileColumns.DATE_TAKEN}, ${MediaStore.Files.FileColumns.DATE_ADDED}*1000)"
-        val where = StringBuilder(
-            "(${MediaStore.Files.FileColumns.MEDIA_TYPE}=${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE} " +
-                "OR ${MediaStore.Files.FileColumns.MEDIA_TYPE}=${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO})",
-        )
+        // Scope the query to the media types the user ACTUALLY granted (defense-in-depth over the
+        // capability gate): images always; video only when READ_MEDIA_VIDEO is held.
+        val where = StringBuilder(mediaTypeSelection(includeVideo = videoGranted()))
         val args = ArrayList<String>()
         if (query.beforeMs > 0L) {
             where.append(" AND $sortKey < ?"); args.add(query.beforeMs.toString())
@@ -235,4 +245,20 @@ public class MediaStorePhotoSource(private val context: Context) : PhotoSource {
     private fun longOrZero(c: Cursor, i: Int): Long = if (i >= 0 && !c.isNull(i)) c.getLong(i) else 0L
     private fun intOrZero(c: Cursor, i: Int): Int = if (i >= 0 && !c.isNull(i)) c.getInt(i) else 0
     private fun stringOrEmpty(c: Cursor, i: Int): String = if (i >= 0 && !c.isNull(i)) c.getString(i) else ""
+}
+
+/**
+ * The MediaStore `MEDIA_TYPE` predicate for a photo-library page, scoped to the granted media types:
+ * images are always in scope; the video type is added ONLY when [includeVideo] (READ_MEDIA_VIDEO held).
+ * Pure (only inlined MediaStore int/String constants) so the scope-limiting is JVM-testable without a
+ * device — an images-only grant must NEVER emit the video type into the query.
+ */
+public fun mediaTypeSelection(includeVideo: Boolean): String {
+    val col = MediaStore.Files.FileColumns.MEDIA_TYPE
+    val image = "$col=${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE}"
+    return if (includeVideo) {
+        "($image OR $col=${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO})"
+    } else {
+        "($image)"
+    }
 }

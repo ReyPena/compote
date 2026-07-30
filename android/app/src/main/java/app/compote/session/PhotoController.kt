@@ -3,6 +3,7 @@ package app.compote.session
 import app.compote.protocol.gen.Envelope
 import app.compote.protocol.gen.PhotoLibraryRequest
 import app.compote.protocol.gen.PhotoThumbnailRequest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
@@ -21,12 +22,15 @@ import java.util.concurrent.Executors
  *   REUSES the verified file engine (§8.7). No parallel transfer path.
  *
  * GATING: nothing is served unless `photos` is enabled AND a session is live. Turning the capability
- * off or dropping the session immediately stops all serving (a mid-flight download is a file-engine
- * transfer, cancelled by its own controller's gate). PRIVACY: logs nothing — no name/id/EXIF.
+ * off or dropping the session cancels any in-flight ORIGINAL download: [sendOriginal] returns the file
+ * engine's transfer id, which is tracked and passed to [cancelTransfer] on disable so a mid-flight
+ * photo transfer is aborted (temp part cleaned) — not left streaming after the user revoked photos.
+ * PRIVACY: logs nothing — no name/id/EXIF.
  */
 public class PhotoController(
     private val source: PhotoSource,
-    private val sendOriginal: (FileSource) -> Unit,
+    private val sendOriginal: (FileSource) -> String?,
+    private val cancelTransfer: (String) -> Unit = {},
     private val executor: Executor = Executors.newCachedThreadPool { r ->
         Thread(r, "photo-serve").apply { isDaemon = true }
     },
@@ -36,15 +40,29 @@ public class PhotoController(
     @Volatile private var enabled: Boolean = false
     @Volatile private var sink: ((Envelope) -> Unit)? = null
 
+    /** Ids of ORIGINAL downloads handed to the file engine that may still be in flight (a completed
+     *  transfer's id is a harmless no-op when cancelled). Cleared on disable / disconnect. */
+    private val outstanding = ConcurrentHashMap.newKeySet<String>()
+
     /** The `photos` capability is enabled (toggle on AND READ_MEDIA_* granted). Turning it OFF stops
-     *  all serving; nothing more is read or replied. */
+     *  all serving AND cancels any in-flight original download (the FileSender only polls its own cancel,
+     *  so the photos gate must abort it explicitly). */
     public fun setCapabilityEnabled(on: Boolean) {
         enabled = on
+        if (!on) cancelOutstanding()
     }
 
-    /** Adopt the live session's send on connect, or clear it (null) on disconnect/drop/teardown. */
+    /** Adopt the live session's send on connect, or clear it (null) on disconnect/drop/teardown. A
+     *  disconnect already poisons the file engine's transfers, so just drop the tracked ids. */
     public fun setSession(send: ((Envelope) -> Unit)?) {
         sink = send
+        if (send == null) outstanding.clear()
+    }
+
+    private fun cancelOutstanding() {
+        val ids = outstanding.toList()
+        outstanding.clear()
+        ids.forEach { id -> runCatching { cancelTransfer(id) } }
     }
 
     /** True iff the phone may serve now (capability enabled AND a live session). */
@@ -96,7 +114,14 @@ public class PhotoController(
         executor.execute {
             if (!isActive) return@execute
             val src = runCatching { source.original(id) }.getOrNull() ?: return@execute
-            sendOriginal(src)
+            val transferId = sendOriginal(src) ?: return@execute
+            // Track it so a photos toggle-off cancels it. If the toggle raced ahead of this line
+            // (disable saw an empty set), abort right here so the transfer can't slip through.
+            outstanding.add(transferId)
+            if (!enabled) {
+                outstanding.remove(transferId)
+                runCatching { cancelTransfer(transferId) }
+            }
         }
     }
 }
