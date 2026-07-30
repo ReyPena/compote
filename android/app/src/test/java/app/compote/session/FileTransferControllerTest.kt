@@ -241,6 +241,33 @@ class FileTransferControllerTest {
         assertEquals(0, store.published.size)
     }
 
+    @Test
+    fun disablingCapabilityMidTransferCancelsAndCleansTemp() {
+        val staging = staging()
+        val store = FakeStore()
+        val c = controller(store, staging)
+        val peer = PeerChannel { env -> c.onInboundFrame(env) }
+        c.setCapabilityEnabled(true)
+        c.setSession { env -> peer.inbound.put(env) }
+
+        val payload = Random(6).nextBytes(256 * 1024)
+        exec.submit {
+            peer.send(offerEnv("rxD", "hold.bin", payload.size.toLong()))
+            val accept = peer.receive()!!
+            assertTrue(accept.hasFileAccept())
+            peer.send(chunkEnv("rxD", 0, payload, 64 * 1024))
+            Thread.sleep(10_000) // park — never send FileComplete
+        }
+        val deadline = System.currentTimeMillis() + 5_000
+        while (firstPart(staging) == null && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertNotNull("a temp part should exist mid-transfer", firstPart(staging))
+
+        c.setCapabilityEnabled(false)
+        awaitStatus(c, "rxD", FileStatus.CANCELLED)
+        assertNull("disabling the capability must delete the temp part", firstPart(staging))
+        assertEquals("nothing may be published when disabled mid-transfer", 0, store.published.size)
+    }
+
     // ---- helpers -------------------------------------------------------------------------------
 
     private fun firstPart(dir: Path): Path? =

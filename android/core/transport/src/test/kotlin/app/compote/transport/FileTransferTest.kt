@@ -48,6 +48,58 @@ class FileTransferTest {
         assertEquals("keeps name", FileName.sanitize("keeps name"))
     }
 
+    @Test
+    fun sanitizeCapsOverlongNamePreservingExtension() {
+        val longStem = "a".repeat(500)
+        val result = FileName.sanitize("$longStem.txt")
+        assertTrue(result.length <= 200, "sanitized name must be bounded, was ${result.length}")
+        assertTrue(result.endsWith(".txt"), "extension must be preserved: $result")
+        // room for the ".<sha16>.part" suffix must remain under NAME_MAX (255).
+        assertTrue(result.length + ".0123456789abcdef.part".length <= 255)
+
+        // No-extension over-long name is still bounded.
+        val noExt = FileName.sanitize("b".repeat(400))
+        assertTrue(noExt.length <= 200, "no-ext name must be bounded, was ${noExt.length}")
+    }
+
+    // ---- Overflow: chunks summing past the offered size must fail + delete the part -------------
+
+    @Test
+    fun chunksExceedingOfferedSizeFailDeletePartAndCancel(@TempDir tmp: Path) {
+        val destDir = tmp.resolve("dest")
+        val tempDir = tmp.resolve("scratch")
+        Files.createDirectories(destDir)
+        Files.createDirectories(tempDir)
+
+        val payload = Random(11).nextBytes(128 * 1024) // == offered size, 2 aligned chunks
+        val sha = sha256(payload) // honest sha of the OFFERED size
+        val (sChan, rChan) = pipePair()
+        val exec = Executors.newFixedThreadPool(2)
+        val recvFut = exec.submit<TransferResult> { FileReceiver.receive(rChan, destDir, tempDir) }
+        val cancelSeen = CompletableFuture<Envelope>()
+        exec.submit {
+            sChan.send(offerEnv("over", "over.bin", payload.size.toLong(), sha))
+            val accept = sChan.receive()!!
+            assertTrue(accept.hasFileAccept())
+            var off = 0
+            while (off < payload.size) {
+                sChan.send(chunkEnv("over", off.toLong(), payload, off, 64 * 1024))
+                off += 64 * 1024
+            }
+            // one extra chunk beyond the offered size — must be rejected.
+            sChan.send(chunkEnv("over", off.toLong(), Random(12).nextBytes(64 * 1024), 0, 64 * 1024))
+            cancelSeen.complete(sChan.receive())
+        }
+        val r = recvFut.get(30, TimeUnit.SECONDS)
+        exec.shutdownNow()
+
+        val failed = assertInstanceOf(TransferResult.Failed::class.java, r)
+        assertTrue(failed.reason.contains("size"), "reason: ${failed.reason}")
+        assertTrue(cancelSeen.get(5, TimeUnit.SECONDS).hasFileCancel(), "must send FileCancel on overflow")
+        assertEquals(0, Files.list(tempDir).use { it.count() }, "temp part must be deleted on overflow")
+        assertFalse(Files.exists(destDir.resolve("over.bin")), "nothing may land at destination")
+    }
+
     // ---- Round-trip: multi-chunk file, SHA-256 verified, atomic rename -------------------------
 
     @Test

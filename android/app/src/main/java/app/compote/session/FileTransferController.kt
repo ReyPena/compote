@@ -56,9 +56,14 @@ public class FileTransferController(
         @Volatile var lastEmitted: Long = -1L,
     )
 
-    /** The `files` capability is enabled (toggle on AND storage permission granted). */
+    /**
+     * The `files` capability is enabled (toggle on AND storage permission granted). Turning it OFF
+     * cancels every in-flight transfer (notifies the peer, deletes any temp part, publishes nothing) so
+     * a running receive can't still land in Downloads after the user disabled the feature.
+     */
     public fun setCapabilityEnabled(on: Boolean) {
         enabled = on
+        if (!on) channels.keys.toList().forEach { cancel(it) }
     }
 
     /**

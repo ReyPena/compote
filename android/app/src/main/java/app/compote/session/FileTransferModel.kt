@@ -16,7 +16,10 @@ import java.nio.file.Path
  * controller/bridge log at most a transfer id + size, never a path or content.
  */
 
-/** Hard cap on a single transfer (either direction). An offer larger than this is declined. */
+/**
+ * Hard cap on a single transfer (either direction). An offer larger than this is declined.
+ * SHARED cross-device ceiling — MUST equal the macOS agent's cap (see Swift FileTransferModel); 4 GiB.
+ */
 public const val FILE_MAX_BYTES: Long = 4L * 1024 * 1024 * 1024 // 4 GiB
 
 /** Headroom kept free at the staging (cache) location on top of the offered size before accepting. */

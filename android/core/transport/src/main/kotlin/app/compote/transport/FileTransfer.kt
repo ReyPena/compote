@@ -72,13 +72,29 @@ fun interface TransferProgress {
  * empty / dot-only names. The result is never a path — always a single path segment.
  */
 object FileName {
+    /** Basename cap: keeps name + the `.<sha16>.part` suffix well under NAME_MAX (255) on all targets. */
+    private const val MAX_BASENAME = 200
+
     fun sanitize(raw: String): String {
         var name = raw.replace('\\', '/')
         name = name.substringAfterLast('/') // basename: drops any directory prefix incl. "../"
         name = buildString(name.length) { for (c in name) if (c.code >= 0x20) append(c) }
         name = name.trim()
         if (name.isEmpty() || name.all { it == '.' }) return "file"
-        return name
+        return capLength(name, MAX_BASENAME)
+    }
+
+    /** Bounds an over-long basename to [max] chars, truncating the stem and preserving the extension. */
+    private fun capLength(name: String, max: Int): String {
+        if (name.length <= max) return name
+        val dot = name.lastIndexOf('.')
+        // Only treat a trailing dot as an extension if it is real (present, not leading) and short enough
+        // to leave room for at least one stem char.
+        if (dot > 0) {
+            val ext = name.substring(dot) // includes the dot
+            if (ext.length < max) return name.substring(0, max - ext.length) + ext
+        }
+        return name.substring(0, max)
     }
 }
 
@@ -260,6 +276,16 @@ object FileReceiver {
                                 return TransferResult.Failed("out-of-order chunk: got ${c.offset}, expected $written")
                             }
                             val data = c.data.toByteArray()
+                            // Bound the stream to the offered size: a peer must not write past what it
+                            // offered (disk-exhaustion / size-cap bypass). Reject + delete the part so it
+                            // is NOT retained as resumable.
+                            if (written + data.size > offer.size) {
+                                channel.send(cancelEnv(transferId, "size exceeded"))
+                                Files.deleteIfExists(part)
+                                return TransferResult.Failed(
+                                    "size exceeded: offered ${offer.size}, got ${written + data.size}",
+                                )
+                            }
                             raf.write(data)
                             md.update(data)
                             written += data.size
@@ -292,9 +318,20 @@ object FileReceiver {
 
     private fun atomicMove(src: Path, dest: Path) {
         try {
-            Files.move(src, dest, StandardCopyOption.ATOMIC_MOVE)
+            Files.move(src, dest, StandardCopyOption.ATOMIC_MOVE) // same volume: rename in place.
         } catch (_: Exception) {
-            Files.move(src, dest, StandardCopyOption.REPLACE_EXISTING)
+            // Cross-volume: ATOMIC_MOVE is unsupported. Copy into the DESTINATION dir under a unique temp
+            // name (same volume as dest), then ATOMIC_MOVE that onto the uniquely-reserved dest — never a
+            // REPLACE_EXISTING onto a path we didn't reserve (which could clobber on a TOCTOU race).
+            val tmp = Files.createTempFile(dest.parent, ".compote-", ".tmp")
+            try {
+                Files.copy(src, tmp, StandardCopyOption.REPLACE_EXISTING)
+                Files.move(tmp, dest, StandardCopyOption.ATOMIC_MOVE)
+                Files.deleteIfExists(src)
+            } catch (e: Exception) {
+                Files.deleteIfExists(tmp)
+                throw e
+            }
         }
     }
 
