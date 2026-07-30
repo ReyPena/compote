@@ -25,6 +25,8 @@ import app.compote.session.FileTransferInfo
 import app.compote.session.ConnectionCoordinator
 import app.compote.session.NotificationBridge
 import app.compote.session.NotificationPlugin
+import app.compote.session.ContactsBridge
+import app.compote.session.ContactsPlugin
 import app.compote.session.PhotoBridge
 import app.compote.session.PhotoPlugin
 import app.compote.session.ConnectionState
@@ -339,6 +341,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         // routes to the photo controller (via the bridge), which answers library/thumbnail requests and
         // serves originals by REUSING the file engine. Gated on `photos` + a live session. Reader thread.
         register(PhotoPlugin { env -> PhotoBridge.onInboundFrame(env) })
+        // Contacts (phone → Mac read-only browse + search): owns the Contact* body cases; every inbound
+        // request routes to the contacts controller (via the bridge), which answers browse/search + detail
+        // requests. Gated on `contacts` + a live session. Read-only — no write path. Reader thread.
+        register(ContactsPlugin { env -> ContactsBridge.onInboundFrame(env) })
         // Messages / SMS (phone → Mac mirror + send): registered via the FLAVOR seam so `src/main` never
         // references an SMS class. In the `full` flavor this registers the SmsPlugin (owns the Sms* body
         // cases; inbound requests route to the gated SmsController via the bridge). In the `play` flavor
@@ -400,6 +406,9 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         // controller is stood up in MainActivity.onCreate before this VM is created; originals reuse
         // the file engine, so nothing else to wire here.
         PhotoBridge.setCapabilityEnabled(photosCapabilityEnabled())
+        // Seed the contacts bridge's capability gate (contacts toggle on AND READ_CONTACTS granted). Its
+        // controller is stood up in MainActivity.onCreate before this VM is created.
+        ContactsBridge.setCapabilityEnabled(contactsCapabilityEnabled())
         // Seed the SMS flavor seam's capability gate (messages toggle on AND SMS permissions granted).
         // A no-op in the `play` flavor. The bridge's controller is stood up in MainActivity.onCreate.
         smsSupport.setCapabilityEnabled(messagesCapabilityEnabled())
@@ -1008,6 +1017,8 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                     FileTransferBridge.setSession { env -> channel.send(env) }
                     // Photos share the same session: library/thumbnail replies + served originals ride it.
                     PhotoBridge.setSession { env -> channel.send(env) }
+                    // Contacts share the same session: browse/search + detail replies ride it, gated on `contacts`.
+                    ContactsBridge.setSession { env -> channel.send(env) }
                     // Messages / SMS share the same session (flavor seam; no-op in `play`): conversation/
                     // thread replies, send results, and live SmsIncoming pushes ride it — gated on `messages`.
                     smsSupport.setSession { env -> channel.send(env) }
@@ -1046,6 +1057,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         ClipboardBridge.setSession(null)
         FileTransferBridge.setSession(null)
         PhotoBridge.setSession(null)
+        ContactsBridge.setSession(null)
         smsSupport.setSession(null)
         coordinator.disconnect()
         connectionState = ConnectionState.PAIRED_OFFLINE // also covers the DEBUG cosmetic-Connected case
@@ -1064,6 +1076,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         ClipboardBridge.setSession(null)
         FileTransferBridge.setSession(null)
         PhotoBridge.setSession(null)
+        ContactsBridge.setSession(null)
         smsSupport.setSession(null)
         coordinator.onDrop()
         attemptReconnect()
@@ -1102,6 +1115,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         ClipboardBridge.setSession(null)
         FileTransferBridge.setSession(null)
         PhotoBridge.setSession(null)
+        ContactsBridge.setSession(null)
         smsSupport.setSession(null)
         coordinator.disconnect()
     }
@@ -1175,6 +1189,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         ClipboardBridge.setSession(null)
         FileTransferBridge.setSession(null)
         PhotoBridge.setSession(null)
+        ContactsBridge.setSession(null)
         smsSupport.setSession(null)
         coordinator.disconnect()
         stopNsd()
@@ -1224,6 +1239,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         ClipboardBridge.setCapabilityEnabled(clipboardCapabilityEnabled())
         FileTransferBridge.setCapabilityEnabled(filesCapabilityEnabled())
         PhotoBridge.setCapabilityEnabled(photosCapabilityEnabled())
+        ContactsBridge.setCapabilityEnabled(contactsCapabilityEnabled())
         smsSupport.setCapabilityEnabled(messagesCapabilityEnabled())
         sendCapabilityUpdate(coordinator.channel)
     }
@@ -1243,6 +1259,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     /** True iff the `photos` capability is currently enabled (toggle on AND READ_MEDIA_* granted). */
     private fun photosCapabilityEnabled(): Boolean =
         ToggleableCapability.PHOTOS.id in enabledCapabilityIds(capabilityIntents, capabilityGranted)
+
+    /** True iff the `contacts` capability is currently enabled (toggle on AND READ_CONTACTS granted). */
+    private fun contactsCapabilityEnabled(): Boolean =
+        ToggleableCapability.CONTACTS.id in enabledCapabilityIds(capabilityIntents, capabilityGranted)
 
     /** True iff the `messages` capability is currently enabled (toggle on AND READ_SMS/RECEIVE_SMS
      *  granted). Always false in the `play` flavor (the toggle is never granted there / hidden). */

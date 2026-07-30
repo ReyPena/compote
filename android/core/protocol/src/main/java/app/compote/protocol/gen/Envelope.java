@@ -54,6 +54,10 @@ public  final class Envelope extends
     SMS_SEND_REQUEST(42),
     SMS_SEND_RESULT(43),
     SMS_INCOMING(44),
+    CONTACTS_REQUEST(45),
+    CONTACTS_LIST(46),
+    CONTACT_REQUEST(47),
+    CONTACT_DETAIL(48),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -98,6 +102,10 @@ public  final class Envelope extends
         case 42: return SMS_SEND_REQUEST;
         case 43: return SMS_SEND_RESULT;
         case 44: return SMS_INCOMING;
+        case 45: return CONTACTS_REQUEST;
+        case 46: return CONTACTS_LIST;
+        case 47: return CONTACT_REQUEST;
+        case 48: return CONTACT_DETAIL;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -1733,6 +1741,214 @@ public  final class Envelope extends
     }
   }
 
+  public static final int CONTACTS_REQUEST_FIELD_NUMBER = 45;
+  /**
+   * <code>.compote.v1.ContactsRequest contacts_request = 45;</code>
+   */
+  @java.lang.Override
+  public boolean hasContactsRequest() {
+    return bodyCase_ == 45;
+  }
+  /**
+   * <code>.compote.v1.ContactsRequest contacts_request = 45;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.ContactsRequest getContactsRequest() {
+    if (bodyCase_ == 45) {
+       return (app.compote.protocol.gen.ContactsRequest) body_;
+    }
+    return app.compote.protocol.gen.ContactsRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.ContactsRequest contacts_request = 45;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setContactsRequest(app.compote.protocol.gen.ContactsRequest value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 45;
+  }
+  /**
+   * <code>.compote.v1.ContactsRequest contacts_request = 45;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeContactsRequest(app.compote.protocol.gen.ContactsRequest value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 45 &&
+        body_ != app.compote.protocol.gen.ContactsRequest.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.ContactsRequest.newBuilder((app.compote.protocol.gen.ContactsRequest) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 45;
+  }
+  /**
+   * <code>.compote.v1.ContactsRequest contacts_request = 45;</code>
+   */
+  private void clearContactsRequest() {
+    if (bodyCase_ == 45) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int CONTACTS_LIST_FIELD_NUMBER = 46;
+  /**
+   * <code>.compote.v1.ContactsList contacts_list = 46;</code>
+   */
+  @java.lang.Override
+  public boolean hasContactsList() {
+    return bodyCase_ == 46;
+  }
+  /**
+   * <code>.compote.v1.ContactsList contacts_list = 46;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.ContactsList getContactsList() {
+    if (bodyCase_ == 46) {
+       return (app.compote.protocol.gen.ContactsList) body_;
+    }
+    return app.compote.protocol.gen.ContactsList.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.ContactsList contacts_list = 46;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setContactsList(app.compote.protocol.gen.ContactsList value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 46;
+  }
+  /**
+   * <code>.compote.v1.ContactsList contacts_list = 46;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeContactsList(app.compote.protocol.gen.ContactsList value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 46 &&
+        body_ != app.compote.protocol.gen.ContactsList.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.ContactsList.newBuilder((app.compote.protocol.gen.ContactsList) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 46;
+  }
+  /**
+   * <code>.compote.v1.ContactsList contacts_list = 46;</code>
+   */
+  private void clearContactsList() {
+    if (bodyCase_ == 46) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int CONTACT_REQUEST_FIELD_NUMBER = 47;
+  /**
+   * <code>.compote.v1.ContactRequest contact_request = 47;</code>
+   */
+  @java.lang.Override
+  public boolean hasContactRequest() {
+    return bodyCase_ == 47;
+  }
+  /**
+   * <code>.compote.v1.ContactRequest contact_request = 47;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.ContactRequest getContactRequest() {
+    if (bodyCase_ == 47) {
+       return (app.compote.protocol.gen.ContactRequest) body_;
+    }
+    return app.compote.protocol.gen.ContactRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.ContactRequest contact_request = 47;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setContactRequest(app.compote.protocol.gen.ContactRequest value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 47;
+  }
+  /**
+   * <code>.compote.v1.ContactRequest contact_request = 47;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeContactRequest(app.compote.protocol.gen.ContactRequest value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 47 &&
+        body_ != app.compote.protocol.gen.ContactRequest.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.ContactRequest.newBuilder((app.compote.protocol.gen.ContactRequest) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 47;
+  }
+  /**
+   * <code>.compote.v1.ContactRequest contact_request = 47;</code>
+   */
+  private void clearContactRequest() {
+    if (bodyCase_ == 47) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int CONTACT_DETAIL_FIELD_NUMBER = 48;
+  /**
+   * <code>.compote.v1.ContactDetail contact_detail = 48;</code>
+   */
+  @java.lang.Override
+  public boolean hasContactDetail() {
+    return bodyCase_ == 48;
+  }
+  /**
+   * <code>.compote.v1.ContactDetail contact_detail = 48;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.ContactDetail getContactDetail() {
+    if (bodyCase_ == 48) {
+       return (app.compote.protocol.gen.ContactDetail) body_;
+    }
+    return app.compote.protocol.gen.ContactDetail.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.ContactDetail contact_detail = 48;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setContactDetail(app.compote.protocol.gen.ContactDetail value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 48;
+  }
+  /**
+   * <code>.compote.v1.ContactDetail contact_detail = 48;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeContactDetail(app.compote.protocol.gen.ContactDetail value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 48 &&
+        body_ != app.compote.protocol.gen.ContactDetail.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.ContactDetail.newBuilder((app.compote.protocol.gen.ContactDetail) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 48;
+  }
+  /**
+   * <code>.compote.v1.ContactDetail contact_detail = 48;</code>
+   */
+  private void clearContactDetail() {
+    if (bodyCase_ == 48) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static app.compote.protocol.gen.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -3347,6 +3563,198 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <code>.compote.v1.ContactsRequest contacts_request = 45;</code>
+     */
+    @java.lang.Override
+    public boolean hasContactsRequest() {
+      return instance.hasContactsRequest();
+    }
+    /**
+     * <code>.compote.v1.ContactsRequest contacts_request = 45;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.ContactsRequest getContactsRequest() {
+      return instance.getContactsRequest();
+    }
+    /**
+     * <code>.compote.v1.ContactsRequest contacts_request = 45;</code>
+     */
+    public Builder setContactsRequest(app.compote.protocol.gen.ContactsRequest value) {
+      copyOnWrite();
+      instance.setContactsRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.ContactsRequest contacts_request = 45;</code>
+     */
+    public Builder setContactsRequest(
+        app.compote.protocol.gen.ContactsRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setContactsRequest(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.ContactsRequest contacts_request = 45;</code>
+     */
+    public Builder mergeContactsRequest(app.compote.protocol.gen.ContactsRequest value) {
+      copyOnWrite();
+      instance.mergeContactsRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.ContactsRequest contacts_request = 45;</code>
+     */
+    public Builder clearContactsRequest() {
+      copyOnWrite();
+      instance.clearContactsRequest();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.ContactsList contacts_list = 46;</code>
+     */
+    @java.lang.Override
+    public boolean hasContactsList() {
+      return instance.hasContactsList();
+    }
+    /**
+     * <code>.compote.v1.ContactsList contacts_list = 46;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.ContactsList getContactsList() {
+      return instance.getContactsList();
+    }
+    /**
+     * <code>.compote.v1.ContactsList contacts_list = 46;</code>
+     */
+    public Builder setContactsList(app.compote.protocol.gen.ContactsList value) {
+      copyOnWrite();
+      instance.setContactsList(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.ContactsList contacts_list = 46;</code>
+     */
+    public Builder setContactsList(
+        app.compote.protocol.gen.ContactsList.Builder builderForValue) {
+      copyOnWrite();
+      instance.setContactsList(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.ContactsList contacts_list = 46;</code>
+     */
+    public Builder mergeContactsList(app.compote.protocol.gen.ContactsList value) {
+      copyOnWrite();
+      instance.mergeContactsList(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.ContactsList contacts_list = 46;</code>
+     */
+    public Builder clearContactsList() {
+      copyOnWrite();
+      instance.clearContactsList();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.ContactRequest contact_request = 47;</code>
+     */
+    @java.lang.Override
+    public boolean hasContactRequest() {
+      return instance.hasContactRequest();
+    }
+    /**
+     * <code>.compote.v1.ContactRequest contact_request = 47;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.ContactRequest getContactRequest() {
+      return instance.getContactRequest();
+    }
+    /**
+     * <code>.compote.v1.ContactRequest contact_request = 47;</code>
+     */
+    public Builder setContactRequest(app.compote.protocol.gen.ContactRequest value) {
+      copyOnWrite();
+      instance.setContactRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.ContactRequest contact_request = 47;</code>
+     */
+    public Builder setContactRequest(
+        app.compote.protocol.gen.ContactRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setContactRequest(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.ContactRequest contact_request = 47;</code>
+     */
+    public Builder mergeContactRequest(app.compote.protocol.gen.ContactRequest value) {
+      copyOnWrite();
+      instance.mergeContactRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.ContactRequest contact_request = 47;</code>
+     */
+    public Builder clearContactRequest() {
+      copyOnWrite();
+      instance.clearContactRequest();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.ContactDetail contact_detail = 48;</code>
+     */
+    @java.lang.Override
+    public boolean hasContactDetail() {
+      return instance.hasContactDetail();
+    }
+    /**
+     * <code>.compote.v1.ContactDetail contact_detail = 48;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.ContactDetail getContactDetail() {
+      return instance.getContactDetail();
+    }
+    /**
+     * <code>.compote.v1.ContactDetail contact_detail = 48;</code>
+     */
+    public Builder setContactDetail(app.compote.protocol.gen.ContactDetail value) {
+      copyOnWrite();
+      instance.setContactDetail(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.ContactDetail contact_detail = 48;</code>
+     */
+    public Builder setContactDetail(
+        app.compote.protocol.gen.ContactDetail.Builder builderForValue) {
+      copyOnWrite();
+      instance.setContactDetail(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.ContactDetail contact_detail = 48;</code>
+     */
+    public Builder mergeContactDetail(app.compote.protocol.gen.ContactDetail value) {
+      copyOnWrite();
+      instance.mergeContactDetail(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.ContactDetail contact_detail = 48;</code>
+     */
+    public Builder clearContactDetail() {
+      copyOnWrite();
+      instance.clearContactDetail();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:compote.v1.Envelope)
   }
   @java.lang.Override
@@ -3396,13 +3804,18 @@ public  final class Envelope extends
             app.compote.protocol.gen.SmsSendRequest.class,
             app.compote.protocol.gen.SmsSendResult.class,
             app.compote.protocol.gen.SmsIncoming.class,
+            app.compote.protocol.gen.ContactsRequest.class,
+            app.compote.protocol.gen.ContactsList.class,
+            app.compote.protocol.gen.ContactRequest.class,
+            app.compote.protocol.gen.ContactDetail.class,
           };
           java.lang.String info =
-              "\u0000\u001f\u0001\u0000\u0001,\u001f\u0000\u0000\u0000\u0001\u000b\u0002\u0208\u0010" +
-              "<\u0000\u0011<\u0000\u0012<\u0000\u0013<\u0000\u0014<\u0000\u0015<\u0000\u0016<\u0000" +
-              "\u0017<\u0000\u0018<\u0000\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001d" +
-              "<\u0000\u001e<\u0000\u001f<\u0000 <\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000" +
-              "&<\u0000\'<\u0000(<\u0000)<\u0000*<\u0000+<\u0000,<\u0000";
+              "\u0000#\u0001\u0000\u00010#\u0000\u0000\u0000\u0001\u000b\u0002\u0208\u0010<\u0000" +
+              "\u0011<\u0000\u0012<\u0000\u0013<\u0000\u0014<\u0000\u0015<\u0000\u0016<\u0000\u0017" +
+              "<\u0000\u0018<\u0000\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001d<\u0000" +
+              "\u001e<\u0000\u001f<\u0000 <\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000" +
+              "\'<\u0000(<\u0000)<\u0000*<\u0000+<\u0000,<\u0000-<\u0000.<\u0000/<\u00000<\u0000" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

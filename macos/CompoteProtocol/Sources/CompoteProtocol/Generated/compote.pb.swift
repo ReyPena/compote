@@ -413,6 +413,38 @@ public nonisolated struct CompoteEnvelope: Sendable {
     set {body = .smsIncoming(newValue)}
   }
 
+  public var contactsRequest: CompoteContactsRequest {
+    get {
+      if case .contactsRequest(let v)? = body {return v}
+      return CompoteContactsRequest()
+    }
+    set {body = .contactsRequest(newValue)}
+  }
+
+  public var contactsList: CompoteContactsList {
+    get {
+      if case .contactsList(let v)? = body {return v}
+      return CompoteContactsList()
+    }
+    set {body = .contactsList(newValue)}
+  }
+
+  public var contactRequest: CompoteContactRequest {
+    get {
+      if case .contactRequest(let v)? = body {return v}
+      return CompoteContactRequest()
+    }
+    set {body = .contactRequest(newValue)}
+  }
+
+  public var contactDetail: CompoteContactDetail {
+    get {
+      if case .contactDetail(let v)? = body {return v}
+      return CompoteContactDetail()
+    }
+    set {body = .contactDetail(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Body: Equatable, Sendable {
@@ -445,6 +477,10 @@ public nonisolated struct CompoteEnvelope: Sendable {
     case smsSendRequest(CompoteSmsSendRequest)
     case smsSendResult(CompoteSmsSendResult)
     case smsIncoming(CompoteSmsIncoming)
+    case contactsRequest(CompoteContactsRequest)
+    case contactsList(CompoteContactsList)
+    case contactRequest(CompoteContactRequest)
+    case contactDetail(CompoteContactDetail)
 
   }
 
@@ -1174,6 +1210,130 @@ public nonisolated struct CompoteSmsIncoming: Sendable {
   fileprivate var _message: CompoteSmsMessage? = nil
 }
 
+/// One labeled value on a contact (a phone number or an email address). `label` is a human hint
+/// (e.g. "mobile"/"home"/"work", may be empty); `value` is the number/address itself.
+public nonisolated struct CompoteContactField: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// human label, e.g. "mobile"/"home"/"work" (may be empty)
+  public var label: String = String()
+
+  /// the phone number or email address
+  public var value: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// One contact aggregated from the phone's contact book. `id` is an opaque phone-local handle
+/// (e.g. a ContactsContract contact id), never a filesystem path. `avatar_thumb` is OPTIONAL — a
+/// small downscaled JPEG (long edge modest; payload ≤ ~16 KB) or empty (Mac falls back to a
+/// monogram). All string fields may be empty.
+public nonisolated struct CompoteContact: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// opaque phone-local id; used in ContactRequest
+  public var id: String = String()
+
+  /// resolved display name (may be empty; Mac falls back to a number)
+  public var displayName: String = String()
+
+  /// phone numbers (labeled), may be empty
+  public var phones: [CompoteContactField] = []
+
+  /// email addresses (labeled), may be empty
+  public var emails: [CompoteContactField] = []
+
+  /// organization / company (may be empty)
+  public var org: String = String()
+
+  /// OPTIONAL downscaled JPEG avatar (≤ ~16 KB); empty ⇒ monogram
+  public var avatarThumb: Data = Data()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Step 1: Mac asks for a page of contacts, alphabetical by display name. All fields optional.
+public nonisolated struct CompoteContactsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// max contacts in this page (phone clamps; 0 => server default)
+  public var limit: Int32 = 0
+
+  /// opaque continuation from a prior ContactsList.next_cursor (empty => first page)
+  public var cursor: String = String()
+
+  /// optional search filter over name/number/email (empty => all contacts)
+  public var query: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Step 2: one page of contacts, alphabetical by display name. `next_cursor` empty => end.
+public nonisolated struct CompoteContactsList: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// this page, alphabetical by display name
+  public var contacts: [CompoteContact] = []
+
+  /// opaque continuation; empty => no more contacts
+  public var nextCursor: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Step 3: Mac asks for the full detail of one contact (all phones/emails/org) by id.
+public nonisolated struct CompoteContactRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// the Contact.id to fetch full detail for
+  public var id: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Step 4: the phone returns the full Contact for a ContactRequest.
+public nonisolated struct CompoteContactDetail: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// the full contact (all fields populated)
+  public var contact: CompoteContact {
+    get {_contact ?? CompoteContact()}
+    set {_contact = newValue}
+  }
+  /// Returns true if `contact` has been explicitly set.
+  public var hasContact: Bool {self._contact != nil}
+  /// Clears the value of `contact`. Subsequent reads from it will return its default value.
+  public mutating func clearContact() {self._contact = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _contact: CompoteContact? = nil
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "compote.v1"
@@ -1192,7 +1352,7 @@ nonisolated extension CompotePairingRejectReason: SwiftProtobuf._ProtoNameProvid
 
 nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Envelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}protocol_version\0\u{3}message_id\0\u{2}\u{e}identity\0\u{1}ping\0\u{1}battery\0\u{3}pairing_request\0\u{3}pairing_response\0\u{3}pairing_confirm\0\u{3}capability_update\0\u{3}capability_request\0\u{1}notification\0\u{3}notification_removed\0\u{3}notification_action\0\u{1}clipboard\0\u{3}file_offer\0\u{3}file_accept\0\u{3}file_chunk\0\u{3}file_complete\0\u{3}file_cancel\0\u{3}photo_library_request\0\u{3}photo_listing\0\u{3}photo_thumbnail_request\0\u{3}photo_thumbnail\0\u{3}photo_download_request\0\u{3}sms_conversations_request\0\u{3}sms_conversation_list\0\u{3}sms_thread_request\0\u{3}sms_thread\0\u{3}sms_send_request\0\u{3}sms_send_result\0\u{3}sms_incoming\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}protocol_version\0\u{3}message_id\0\u{2}\u{e}identity\0\u{1}ping\0\u{1}battery\0\u{3}pairing_request\0\u{3}pairing_response\0\u{3}pairing_confirm\0\u{3}capability_update\0\u{3}capability_request\0\u{1}notification\0\u{3}notification_removed\0\u{3}notification_action\0\u{1}clipboard\0\u{3}file_offer\0\u{3}file_accept\0\u{3}file_chunk\0\u{3}file_complete\0\u{3}file_cancel\0\u{3}photo_library_request\0\u{3}photo_listing\0\u{3}photo_thumbnail_request\0\u{3}photo_thumbnail\0\u{3}photo_download_request\0\u{3}sms_conversations_request\0\u{3}sms_conversation_list\0\u{3}sms_thread_request\0\u{3}sms_thread\0\u{3}sms_send_request\0\u{3}sms_send_result\0\u{3}sms_incoming\0\u{3}contacts_request\0\u{3}contacts_list\0\u{3}contact_request\0\u{3}contact_detail\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1579,6 +1739,58 @@ nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._Mes
           self.body = .smsIncoming(v)
         }
       }()
+      case 45: try {
+        var v: CompoteContactsRequest?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .contactsRequest(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .contactsRequest(v)
+        }
+      }()
+      case 46: try {
+        var v: CompoteContactsList?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .contactsList(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .contactsList(v)
+        }
+      }()
+      case 47: try {
+        var v: CompoteContactRequest?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .contactRequest(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .contactRequest(v)
+        }
+      }()
+      case 48: try {
+        var v: CompoteContactDetail?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .contactDetail(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .contactDetail(v)
+        }
+      }()
       default: break
       }
     }
@@ -1711,6 +1923,22 @@ nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._Mes
     case .smsIncoming?: try {
       guard case .smsIncoming(let v)? = self.body else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 44)
+    }()
+    case .contactsRequest?: try {
+      guard case .contactsRequest(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 45)
+    }()
+    case .contactsList?: try {
+      guard case .contactsList(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 46)
+    }()
+    case .contactRequest?: try {
+      guard case .contactRequest(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 47)
+    }()
+    case .contactDetail?: try {
+      guard case .contactDetail(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 48)
     }()
     case nil: break
     }
@@ -3039,6 +3267,235 @@ nonisolated extension CompoteSmsIncoming: SwiftProtobuf.Message, SwiftProtobuf._
 
   public static func ==(lhs: CompoteSmsIncoming, rhs: CompoteSmsIncoming) -> Bool {
     if lhs._message != rhs._message {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompoteContactField: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ContactField"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}label\0\u{1}value\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.label) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.value) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.label.isEmpty {
+      try visitor.visitSingularStringField(value: self.label, fieldNumber: 1)
+    }
+    if !self.value.isEmpty {
+      try visitor.visitSingularStringField(value: self.value, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompoteContactField, rhs: CompoteContactField) -> Bool {
+    if lhs.label != rhs.label {return false}
+    if lhs.value != rhs.value {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompoteContact: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".Contact"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}display_name\0\u{1}phones\0\u{1}emails\0\u{1}org\0\u{3}avatar_thumb\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.displayName) }()
+      case 3: try { try decoder.decodeRepeatedMessageField(value: &self.phones) }()
+      case 4: try { try decoder.decodeRepeatedMessageField(value: &self.emails) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.org) }()
+      case 6: try { try decoder.decodeSingularBytesField(value: &self.avatarThumb) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    if !self.displayName.isEmpty {
+      try visitor.visitSingularStringField(value: self.displayName, fieldNumber: 2)
+    }
+    if !self.phones.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.phones, fieldNumber: 3)
+    }
+    if !self.emails.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.emails, fieldNumber: 4)
+    }
+    if !self.org.isEmpty {
+      try visitor.visitSingularStringField(value: self.org, fieldNumber: 5)
+    }
+    if !self.avatarThumb.isEmpty {
+      try visitor.visitSingularBytesField(value: self.avatarThumb, fieldNumber: 6)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompoteContact, rhs: CompoteContact) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.displayName != rhs.displayName {return false}
+    if lhs.phones != rhs.phones {return false}
+    if lhs.emails != rhs.emails {return false}
+    if lhs.org != rhs.org {return false}
+    if lhs.avatarThumb != rhs.avatarThumb {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompoteContactsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ContactsRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}limit\0\u{1}cursor\0\u{1}query\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularInt32Field(value: &self.limit) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.cursor) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.query) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.limit != 0 {
+      try visitor.visitSingularInt32Field(value: self.limit, fieldNumber: 1)
+    }
+    if !self.cursor.isEmpty {
+      try visitor.visitSingularStringField(value: self.cursor, fieldNumber: 2)
+    }
+    if !self.query.isEmpty {
+      try visitor.visitSingularStringField(value: self.query, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompoteContactsRequest, rhs: CompoteContactsRequest) -> Bool {
+    if lhs.limit != rhs.limit {return false}
+    if lhs.cursor != rhs.cursor {return false}
+    if lhs.query != rhs.query {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompoteContactsList: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ContactsList"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}contacts\0\u{3}next_cursor\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.contacts) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.nextCursor) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.contacts.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.contacts, fieldNumber: 1)
+    }
+    if !self.nextCursor.isEmpty {
+      try visitor.visitSingularStringField(value: self.nextCursor, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompoteContactsList, rhs: CompoteContactsList) -> Bool {
+    if lhs.contacts != rhs.contacts {return false}
+    if lhs.nextCursor != rhs.nextCursor {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompoteContactRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ContactRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompoteContactRequest, rhs: CompoteContactRequest) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompoteContactDetail: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ContactDetail"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}contact\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._contact) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._contact {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompoteContactDetail, rhs: CompoteContactDetail) -> Bool {
+    if lhs._contact != rhs._contact {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

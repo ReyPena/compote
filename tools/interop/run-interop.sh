@@ -397,6 +397,79 @@ phase_f
 echo
 
 # =================================================================================================
+# Phase G — contacts: list (alphabetical) + search (filtered) + detail (fields + avatar <= 16 KiB).
+# =================================================================================================
+G_DIR="$(mktemp -d "${TMPDIR:-/tmp}/compote-interop-contacts.XXXXXX")"
+G_JVM_LOG="$G_DIR/jvm.log"; G_SWIFT_LOG="$G_DIR/swift.log"
+echo "[Phase G] contacts — list + search + detail over encrypted TLS ..."
+echo "  workdir: $G_DIR"
+run_scenario "$G_DIR" \
+    "app.compote.transport.InteropContactsServerTest" \
+    "InteropContactsClientTests" \
+    "$G_JVM_LOG" "$G_SWIFT_LOG"
+
+phase_g() {
+    [ "$SCENARIO_SWIFT_RC" -eq 0 ] || { fail_phase G "Swift contacts test exited non-zero ($SCENARIO_SWIFT_RC)" "$G_JVM_LOG" "$G_SWIFT_LOG"; return; }
+    [ "$SCENARIO_JVM_RC"   -eq 0 ] || { fail_phase G "JVM contacts test exited non-zero ($SCENARIO_JVM_RC)" "$G_JVM_LOG" "$G_SWIFT_LOG"; return; }
+    local f
+    for f in jvm-contacts-result.txt swift-contacts-result.txt; do
+        [ -s "$G_DIR/$f" ] || { fail_phase G "missing/empty coordination file: $f" "$G_JVM_LOG" "$G_SWIFT_LOG"; return; }
+    done
+
+    # G1 list: the contact ids the JVM served must equal the ids Swift received, alphabetical by
+    # display_name, with a matching non-empty next_cursor.
+    local jvm_ids swift_ids jvm_cursor swift_cursor
+    jvm_ids="$(grep '^list-ids=' "$G_DIR/jvm-contacts-result.txt" | head -1 | cut -d= -f2)"
+    swift_ids="$(grep '^list-ids=' "$G_DIR/swift-contacts-result.txt" | head -1 | cut -d= -f2)"
+    if [ -z "$jvm_ids" ] || [ "$jvm_ids" != "$swift_ids" ]; then
+        fail_phase G "list id mismatch: jvm='$jvm_ids' swift='$swift_ids'" "$G_JVM_LOG" "$G_SWIFT_LOG"; return
+    fi
+    [ "$jvm_ids" = "c-1,c-2,c-3" ] || { fail_phase G "contacts not alphabetical (got '$jvm_ids')" "$G_JVM_LOG" "$G_SWIFT_LOG"; return; }
+    grep -q "^list-order-ok=true" "$G_DIR/swift-contacts-result.txt" || { fail_phase G "Swift did not assert alphabetical order" "$G_JVM_LOG" "$G_SWIFT_LOG"; return; }
+    jvm_cursor="$(grep '^list-next-cursor=' "$G_DIR/jvm-contacts-result.txt" | head -1 | cut -d= -f2)"
+    swift_cursor="$(grep '^list-next-cursor=' "$G_DIR/swift-contacts-result.txt" | head -1 | cut -d= -f2)"
+    if [ -z "$jvm_cursor" ] || [ "$jvm_cursor" != "$swift_cursor" ]; then
+        fail_phase G "list next_cursor mismatch: jvm='$jvm_cursor' swift='$swift_cursor'" "$G_JVM_LOG" "$G_SWIFT_LOG"; return
+    fi
+    echo "  G1 list — 3 contacts alphabetical + next_cursor, fields byte-exact ...... PASS  (cursor=$jvm_cursor)"
+
+    # G2 search: the JVM-filtered ids must equal what Swift received, be a proper subset, and Swift
+    # must have verified every returned contact matches the query.
+    local jvm_sids swift_sids
+    jvm_sids="$(grep '^search-ids=' "$G_DIR/jvm-contacts-result.txt" | head -1 | cut -d= -f2)"
+    swift_sids="$(grep '^search-ids=' "$G_DIR/swift-contacts-result.txt" | head -1 | cut -d= -f2)"
+    if [ -z "$jvm_sids" ] || [ "$jvm_sids" != "$swift_sids" ]; then
+        fail_phase G "search id mismatch: jvm='$jvm_sids' swift='$swift_sids'" "$G_JVM_LOG" "$G_SWIFT_LOG"; return
+    fi
+    [ "$jvm_sids" = "c-3" ] || { fail_phase G "search returned wrong subset (got '$jvm_sids', expected c-3)" "$G_JVM_LOG" "$G_SWIFT_LOG"; return; }
+    grep -q "^search-only-matching=true" "$G_DIR/swift-contacts-result.txt" || { fail_phase G "Swift did not assert only-matching contacts returned" "$G_JVM_LOG" "$G_SWIFT_LOG"; return; }
+    echo "  G2 search — query 'clark' -> filtered subset (c-3 only), matches asserted PASS"
+
+    # G3 detail: the requested id must echo, all phones/emails/org survive, and the avatar_thumb must
+    # be identical size on both sides, within the <= 16 KiB budget, and have decoded on the Mac.
+    local jvm_did swift_did jvm_av swift_av
+    jvm_did="$(grep '^detail-id=' "$G_DIR/jvm-contacts-result.txt" | head -1 | cut -d= -f2)"
+    swift_did="$(grep '^detail-id=' "$G_DIR/swift-contacts-result.txt" | head -1 | cut -d= -f2)"
+    [ -n "$jvm_did" ] && [ "$jvm_did" = "$swift_did" ] && [ "$jvm_did" = "c-1" ] \
+        || { fail_phase G "detail id mismatch: jvm='$jvm_did' swift='$swift_did'" "$G_JVM_LOG" "$G_SWIFT_LOG"; return; }
+    grep -q "^detail-phones=2" "$G_DIR/swift-contacts-result.txt" || { fail_phase G "Swift did not receive both phones" "$G_JVM_LOG" "$G_SWIFT_LOG"; return; }
+    grep -q "^detail-emails=1" "$G_DIR/swift-contacts-result.txt" || { fail_phase G "Swift did not receive the email" "$G_JVM_LOG" "$G_SWIFT_LOG"; return; }
+    grep -q "^detail-org=Acme Corp" "$G_DIR/swift-contacts-result.txt" || { fail_phase G "Swift did not receive the org" "$G_JVM_LOG" "$G_SWIFT_LOG"; return; }
+    jvm_av="$(grep '^avatar-bytes=' "$G_DIR/jvm-contacts-result.txt" | head -1 | cut -d= -f2)"
+    swift_av="$(grep '^avatar-bytes=' "$G_DIR/swift-contacts-result.txt" | head -1 | cut -d= -f2)"
+    if [ -z "$jvm_av" ] || [ "$jvm_av" != "$swift_av" ]; then
+        fail_phase G "avatar_thumb size mismatch: jvm='$jvm_av' swift='$swift_av'" "$G_JVM_LOG" "$G_SWIFT_LOG"; return
+    fi
+    if [ "$jvm_av" -le 0 ] || [ "$jvm_av" -gt 16384 ]; then
+        fail_phase G "avatar_thumb outside budget (0, 16384]: $jvm_av bytes" "$G_JVM_LOG" "$G_SWIFT_LOG"; return
+    fi
+    grep -q "^avatar-ok=true" "$G_DIR/swift-contacts-result.txt" || { fail_phase G "Swift did not decode the avatar_thumb JPEG" "$G_JVM_LOG" "$G_SWIFT_LOG"; return; }
+    echo "  G3 detail — all phones/emails/org + avatar JPEG decoded <= 16 KiB ....... PASS  (avatar=${jvm_av}B)"
+}
+phase_g
+echo
+
+# =================================================================================================
 # Summary
 # =================================================================================================
 echo "== summary =="
@@ -408,6 +481,7 @@ if [ "$FAILED" -eq 0 ]; then
     echo "Phase D (file transfer: round-trip + resume, §8.7) ... PASS"
     echo "Phase E (photos: listing + thumbnails + download, §8.8) PASS"
     echo "Phase F (sms: conversations + thread + send + incoming) . PASS"
+    echo "Phase G (contacts: list + search + detail, §8.10) ..... PASS"
     echo
     echo "RESULT: PASS — JVM <-> Swift complete the full M1 sequence over localhost"
     exit 0

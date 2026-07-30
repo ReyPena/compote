@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.compote.session.ClipboardBridge
+import app.compote.session.ContactsBridge
 import app.compote.session.FileTransferBridge
 import app.compote.session.PhotoBridge
 import app.compote.session.smsSupport
@@ -67,6 +68,10 @@ class MainActivity : ComponentActivity() {
         // Build the photos controller (MediaStore source; originals reuse the file engine) before the
         // VM is created so it can route inbound library/thumbnail/download requests.
         PhotoBridge.init(this)
+        // Build the contacts controller (ContactsContract source) before the VM is created so it can
+        // route inbound browse/search/detail requests. Read-only; not flavor-gated (READ_CONTACTS is
+        // not a Play-restricted permission), so it ships in both flavors.
+        ContactsBridge.init(this)
         // Build the SMS controller/bridge (content://sms + SmsManager) via the flavor seam before the VM
         // is created so it can register the plugin + route inbound Sms* requests. A no-op in `play`.
         smsSupport.init(this)

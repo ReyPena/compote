@@ -339,7 +339,7 @@ accept is negotiated by the capability strings in `Identity.incoming_capabilitie
 | `ping` | `Ping` (Envelope field 17) | Liveness/echo. |
 | `notifications` | (plugin) | The phone mirrors its OS notifications to the desktop. Gated on notification-access being granted on the phone. |
 | `messages` | `SmsConversationsRequest`/`SmsConversationList`/`SmsThreadRequest`/`SmsThread`/`SmsSendRequest`/`SmsSendResult`/`SmsIncoming` (Envelope fields 38–44) | Phone → Mac SMS browse + send + live receive (§8.9): the Mac pages conversations and threads, sends texts, and receives live incoming pushes. Gated on `READ_SMS`/`RECEIVE_SMS`/`SEND_SMS` **and shipped in the sideload/`full` Android flavor only** — the Play flavor never declares the permissions and never advertises `messages`. |
-| `contacts` | (plugin) | The phone shares contacts. Gated on `READ_CONTACTS`. |
+| `contacts` | `ContactsRequest`/`ContactsList`/`ContactRequest`/`ContactDetail` (Envelope fields 45–48) | Phone → Mac read-only contacts browse + search (§8.10): the Mac pages the contact book (alphabetical by display name), optionally filters by a search `query`, and fetches full per-contact detail. Also the name-resolution source the SMS/notification plugins call when granted. Gated on `READ_CONTACTS`; read-only (no write permission ever). |
 | `files` | `FileOffer`/`FileAccept`/`FileChunk`/`FileComplete`/`FileCancel` (Envelope fields 28–32) | Bidirectional file transfer (§8.7): either peer may offer a file, streamed in chunks over the established session, SHA-256-verified and offset-resumable. Gated on storage / `READ_MEDIA_*` on the phone. |
 | `photos` | `PhotoLibraryRequest`/`PhotoListing`/`PhotoThumbnailRequest`/`PhotoThumbnail`/`PhotoDownloadRequest` (Envelope fields 33–37) | Phone → Mac photo/video browse + download (§8.8): the Mac pages the phone's library (newest-first), fetches downscaled thumbnails, and pulls **originals over the file engine** (§8.7). Gated on `READ_MEDIA_IMAGES`/`READ_MEDIA_VIDEO`. |
 | `clipboard` | (plugin) | The phone shares clipboard contents. No special OS permission (app-level enable). |
@@ -647,4 +647,61 @@ source set), MUST NOT include the `SmsPlugin`, and MUST NOT advertise `messages`
 > dropped when the session ends or `messages` is disabled. Message **bodies and addresses MUST NOT
 > appear in logs** (log ids/counts/outcomes only — never `body`, `address`, `snippet`, or
 > `display_name`). Combined with the flavor gate above, this handling feeds the tracked
+> security-review pass.
+
+### 8.10 Contacts (phone → Mac read-only browse + search)
+
+Four bodies let the Mac browse and search the phone's contact book, **gated by the `contacts`
+capability** (§8.1): they are sent ONLY while `contacts` is enabled and negotiated (present in the
+live `CapabilityUpdate`, §8.3) on both peers **and** the phone holds `READ_CONTACTS`. When the
+toggle is off or the permission is revoked, none of these bodies are sent or served (the Mac MUST
+NOT render Contacts until the phone has confirmed `contacts` in a `CapabilityUpdate`).
+
+This is **phone → Mac only and READ-ONLY**: the Mac enumerates, searches, and reads; the phone owns
+the contact book. There is **no Mac → phone create/edit/delete** path in v1 (deferred), and the app
+**never requests a contacts WRITE permission** — only `READ_CONTACTS`. The contacts provider is
+additionally the **name-resolution source** the SMS/notification plugins optionally call: they map a
+number to a display name **only** when `contacts` is granted (e.g. `SmsConversation.display_name`,
+§8.9), otherwise they leave the name empty and show the raw address.
+
+| Body | Envelope field | Direction | Meaning |
+|---|---|---|---|
+| `ContactsRequest` | 45 | Mac → phone | "Give me a page of contacts" — `limit`, opaque `cursor`, optional search `query`. |
+| `ContactsList` | 46 | phone → Mac | One page of `Contact` (alphabetical by display name) + `next_cursor`. |
+| `ContactRequest` | 47 | Mac → phone | "Give me full detail for this id" — a `Contact.id`. |
+| `ContactDetail` | 48 | phone → Mac | The full `Contact` for a `ContactRequest`. |
+
+- **Paging (cursor, alphabetical).** `ContactsList` items are ordered **alphabetically by display
+  name**. `ContactsRequest.limit` bounds a page (the phone clamps to a server maximum; `0` ⇒ server
+  default); `cursor` is an **opaque** continuation — the Mac echoes back a prior
+  `ContactsList.next_cursor` to fetch the next page and stops when `next_cursor` is empty. The cursor
+  is phone-defined; the Mac MUST treat it as an opaque token, never parse it.
+- **Search (`query`).** `ContactsRequest.query` is an optional filter matched by the phone against
+  the contact name / phone number / email (a substring/`LIKE` match); empty ⇒ all contacts. Search
+  and paging compose (a `query` result is itself paged via `cursor`). Filtering happens **on the
+  phone** so no unmatched contact data leaves the device.
+- **Contact fields.** A `Contact` aggregates `display_name`, `phones`, `emails`, and `org` per
+  contact; `phones`/`emails` are repeated `ContactField{label, value}` (label = a human hint like
+  `mobile`/`home`/`work`, may be empty). Any field may be empty. `ContactsList` MAY carry a summary
+  (e.g. display name + primary number) and the Mac fetches the rest via `ContactRequest` →
+  `ContactDetail`; a phone MAY also populate full contacts directly in the list.
+- **Ids are opaque handles.** `Contact.id` is a phone-local handle (e.g. a `ContactsContract`
+  contact id), never a filesystem path or anything the Mac parses; it is used only in
+  `ContactRequest`.
+- **Avatar size budget (normative).** `Contact.avatar_thumb` is **OPTIONAL** — a small **downscaled
+  JPEG** with a payload of **≤ ~16 KB** (modest long edge), so a screen full of contact rows stays
+  within the frame-size budget and the phone never ships full-resolution photos. Empty ⇒ the Mac
+  renders a monogram fallback. Avatars MAY be omitted entirely in the MVP (deferred) without
+  affecting the rest of the flow.
+- **Forward-compat.** Ordinary feature bodies: unknown future fields are ignored (§2, §3); a peer
+  that never negotiated `contacts` never sends or expects them.
+
+> **PRIVACY (normative).** The contact book is **sensitive PII** — names, phone numbers, and email
+> addresses of the user's personal and professional network. It flows **only** over the encrypted,
+> paired session (§6) and **only** while the `contacts` capability is enabled. Implementations MUST
+> NOT keep a **plaintext at-rest cache** of contacts — the browse listing, per-contact detail, and
+> the number→name resolution map live in an **in-memory** cache only and are dropped when the
+> session ends or `contacts` is disabled. Contact **names, numbers, and emails MUST NOT appear in
+> logs** (log ids/counts/outcomes only — never `display_name`, a `ContactField.value`, or `org`).
+> Read-only + no write permission bounds the blast radius. This handling feeds the tracked
 > security-review pass.

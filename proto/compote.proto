@@ -41,6 +41,10 @@ message Envelope {
     SmsSendRequest sms_send_request = 42;
     SmsSendResult sms_send_result = 43;
     SmsIncoming sms_incoming = 44;
+    ContactsRequest contacts_request = 45;
+    ContactsList contacts_list = 46;
+    ContactRequest contact_request = 47;
+    ContactDetail contact_detail = 48;
   }
 }
 
@@ -405,4 +409,61 @@ message SmsSendResult {
 // Step 7: live push when a new SMS arrives on the phone (RECEIVE_SMS + `messages` enabled).
 message SmsIncoming {
   SmsMessage message = 1;  // the newly-received message (inbound=true, status=0 received)
+}
+
+// ---- Contacts (phone → Mac read-only browse + search; see PROTOCOL.md §8.10) ----
+// Gated by the "contacts" capability: sent ONLY while the capability is enabled and negotiated
+// (present in the live CapabilityUpdate, §8.3) and the phone holds READ_CONTACTS. Phone → Mac
+// and READ-ONLY in the MVP: the Mac browses/searches the phone's contact book; there is NO
+// Mac → phone create/edit/delete (no write permission is ever requested). The contacts provider
+// is also the name-resolution source the SMS/notification plugins optionally call (they resolve a
+// number to a name only when `contacts` is granted). PRIVACY: the contact book is sensitive PII —
+// it flows ONLY over the encrypted, paired session, MUST NOT be cached in plaintext at rest
+// (in-memory only), and names/numbers/emails MUST NOT appear in logs. Flow:
+//   1. Mac   -> phone: ContactsRequest (paged, alphabetical by display name, optional search query)
+//   2. phone -> Mac:   ContactsList    (a page of Contact + next_cursor)
+//   3. Mac   -> phone: ContactRequest  (an id, for full detail if the list carried a summary only)
+//   4. phone -> Mac:   ContactDetail   (the full Contact for that id)
+
+// One labeled value on a contact (a phone number or an email address). `label` is a human hint
+// (e.g. "mobile"/"home"/"work", may be empty); `value` is the number/address itself.
+message ContactField {
+  string label = 1;  // human label, e.g. "mobile"/"home"/"work" (may be empty)
+  string value = 2;  // the phone number or email address
+}
+
+// One contact aggregated from the phone's contact book. `id` is an opaque phone-local handle
+// (e.g. a ContactsContract contact id), never a filesystem path. `avatar_thumb` is OPTIONAL — a
+// small downscaled JPEG (long edge modest; payload ≤ ~16 KB) or empty (Mac falls back to a
+// monogram). All string fields may be empty.
+message Contact {
+  string id = 1;                     // opaque phone-local id; used in ContactRequest
+  string display_name = 2;           // resolved display name (may be empty; Mac falls back to a number)
+  repeated ContactField phones = 3;  // phone numbers (labeled), may be empty
+  repeated ContactField emails = 4;  // email addresses (labeled), may be empty
+  string org = 5;                    // organization / company (may be empty)
+  bytes avatar_thumb = 6;            // OPTIONAL downscaled JPEG avatar (≤ ~16 KB); empty ⇒ monogram
+}
+
+// Step 1: Mac asks for a page of contacts, alphabetical by display name. All fields optional.
+message ContactsRequest {
+  int32 limit = 1;   // max contacts in this page (phone clamps; 0 => server default)
+  string cursor = 2; // opaque continuation from a prior ContactsList.next_cursor (empty => first page)
+  string query = 3;  // optional search filter over name/number/email (empty => all contacts)
+}
+
+// Step 2: one page of contacts, alphabetical by display name. `next_cursor` empty => end.
+message ContactsList {
+  repeated Contact contacts = 1;  // this page, alphabetical by display name
+  string next_cursor = 2;         // opaque continuation; empty => no more contacts
+}
+
+// Step 3: Mac asks for the full detail of one contact (all phones/emails/org) by id.
+message ContactRequest {
+  string id = 1;  // the Contact.id to fetch full detail for
+}
+
+// Step 4: the phone returns the full Contact for a ContactRequest.
+message ContactDetail {
+  Contact contact = 1;  // the full contact (all fields populated)
 }

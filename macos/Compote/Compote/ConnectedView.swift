@@ -67,6 +67,11 @@ struct ConnectedView: View {
             if model.messagesEnabled {
                 MessagesPanel(peerName: peerName, canOpen: isLive)
             }
+            // Contacts: browse + search the phone's contacts (read-only). Shown only while the phone
+            // shares `contacts` (gated on the capability — never rendered/enumerated otherwise).
+            if model.contactsEnabled {
+                ContactsPanel(peerName: peerName, canOpen: isLive)
+            }
             // Photos: browse the phone's gallery (thumbnails + download). Shown only while the phone
             // shares `photos` (gated on the capability — never enumerated/rendered otherwise).
             if model.photosEnabled {
