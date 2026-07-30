@@ -56,7 +56,7 @@ final class FileFrameChannel: FrameTransport, @unchecked Sendable {
 /// main actor at the `onProgress` call site. File CONTENTS and full paths are NEVER logged.
 final class FileTransferService: @unchecked Sendable {
     /// Hard ceiling on an accepted incoming file (declines larger offers with a `FileCancel`).
-    static let maxIncomingBytes: Int64 = 5 * 1024 * 1024 * 1024   // 5 GiB
+    static let maxIncomingBytes: Int64 = 4 * 1024 * 1024 * 1024   // 4 GiB — shared cross-device cap (matches Android)
 
     /// Where verified received files are atomically renamed (default ~/Downloads — see entitlements).
     let destinationDir: URL

@@ -34,7 +34,26 @@ public enum FileName {
         name = String(String.UnicodeScalarView(name.unicodeScalars.filter { $0.value >= 0x20 }))
         name = name.trimmingCharacters(in: .whitespaces)
         if name.isEmpty || name.allSatisfy({ $0 == "." }) { return "file" }
-        return name
+        return capLength(name)
+    }
+
+    /// Caps the basename so that `<name>.<sha16>.part` (and the raw name) stays well under
+    /// NAME_MAX (255) — otherwise part-creation would throw AFTER we've already sent FileAccept.
+    /// Preserves the extension: truncates the stem, keeps up to `maxTotal` UTF-8 bytes.
+    static func capLength(_ name: String, maxTotal: Int = 200) -> String {
+        if name.utf8.count <= maxTotal { return name }
+        let ns = name as NSString
+        let ext = ns.pathExtension
+        let stem = ns.deletingPathExtension
+        // Reserve room for ".<ext>" if present; keep the extension intact.
+        let suffix = ext.isEmpty ? "" : ".\(ext)"
+        let budget = max(1, maxTotal - suffix.utf8.count)
+        var truncated = stem
+        while truncated.utf8.count > budget, !truncated.isEmpty {
+            truncated.removeLast()
+        }
+        if truncated.isEmpty { truncated = "file" }
+        return truncated + suffix
     }
 }
 
@@ -231,6 +250,15 @@ public enum FileReceiver {
                     try? fm.removeItem(at: part)
                     return .failed(reason: "out-of-order chunk: got \(chunk.offset), expected \(written)")
                 }
+                // SECURITY: bound the stream to the offered size so a peer cannot write past
+                // offer.size and exhaust the temp volume. The part is a size-cap bypass otherwise
+                // (size was only re-checked at FileComplete). Overflow => cancel + delete part.
+                if written + Int64(chunk.data.count) > offer.size {
+                    try? transport.writeFrame(cancelFrame(transferID, "size exceeded"))
+                    try? writeHandle.close(); handleOpen = false
+                    try? fm.removeItem(at: part)
+                    return .failed(reason: "size exceeded: offer \(offer.size), would reach \(written + Int64(chunk.data.count))")
+                }
                 try writeHandle.write(contentsOf: chunk.data)
                 hasher.update(data: chunk.data)
                 written += Int64(chunk.data.count)
@@ -261,10 +289,19 @@ public enum FileReceiver {
 
     private static func atomicMove(_ src: URL, _ dest: URL) throws {
         // On the same volume, moveItem is rename(2) — atomic. dest is pre-checked unique.
+        let fm = FileManager.default
         do {
-            try FileManager.default.moveItem(at: src, to: dest)
+            try fm.moveItem(at: src, to: dest)
         } catch {
-            _ = try FileManager.default.replaceItemAt(dest, withItemAt: src)
+            // Cross-volume fallback. `replaceItemAt` REQUIRES dest to already exist; since dest is
+            // unique (non-existent) here, use it only when dest exists, otherwise copy+remove so a
+            // genuine cross-volume move can't orphan a fully-verified part.
+            if fm.fileExists(atPath: dest.path) {
+                _ = try fm.replaceItemAt(dest, withItemAt: src)
+            } else {
+                try fm.copyItem(at: src, to: dest)
+                try? fm.removeItem(at: src)
+            }
         }
     }
 

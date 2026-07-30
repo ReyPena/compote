@@ -28,6 +28,54 @@ final class FileTransferTests: XCTestCase {
         XCTAssertEqual(FileName.sanitize("keeps name"), "keeps name")
     }
 
+    func testSanitizeCapsLengthPreservingExtension() {
+        // A very long stem + ".<sha16>.part" must not exceed NAME_MAX; sanitize caps the basename.
+        let longStem = String(repeating: "a", count: 500)
+        let capped = FileName.sanitize(longStem + ".txt")
+        XCTAssertLessThanOrEqual(capped.utf8.count, 200, "sanitized name must be capped")
+        XCTAssertTrue(capped.hasSuffix(".txt"), "extension must be preserved: \(capped)")
+        // Even with the ".<sha16>.part" suffix the part filename stays under NAME_MAX (255).
+        XCTAssertLessThan(capped.utf8.count + ".0123456789abcdef.part".utf8.count, 255)
+        // Short names are untouched.
+        XCTAssertEqual(FileName.sanitize("short.txt"), "short.txt")
+    }
+
+    // MARK: - Size cap: peer streams past offer.size -> failed + FileCancel + no part
+
+    func testStreamPastOfferedSizeIsRejectedAndDeletesPart() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let destDir = tmp.appendingPathComponent("dest")
+        let tempDir = tmp.appendingPathComponent("scratch")
+
+        // Offer N bytes, then stream a first chunk already summing to > N. sha is irrelevant
+        // (we fail on the overflow before FileComplete). The pipe is non-blocking/buffered, so a
+        // single oversized chunk triggers the bound on the very first write.
+        let offeredSize: Int64 = 128 * 1024
+        let overflow = randomData(seed: 3, count: 256 * 1024) // 2x the offer, in one chunk
+
+        let (s, r, _, _) = makePair()
+        let cancelReason = LockedBox<String>()
+        let (_, rr) = concurrently(
+            {
+                try s.writeFrame(self.offerEnv("t", "big.bin", offeredSize, Data(repeating: 0, count: 32)))
+                _ = try s.readFrame() // FileAccept
+                try s.writeFrame(self.chunkEnv("t", 0, overflow))     // overflows offer.size on chunk 1
+                // Expect the receiver's FileCancel to arrive on our input pipe.
+                if case .fileCancel(let c)? = (try? s.readFrame())?.body { cancelReason.set(c.reason) }
+                return .interrupted
+            },
+            { try FileReceiver.receive(transport: r, destDir: destDir, tempDir: tempDir) }
+        )
+
+        guard case .failed(let reason)? = rr else { return XCTFail("expected .failed, got \(String(describing: rr))") }
+        XCTAssertTrue(reason.contains("size exceeded"), "reason: \(reason)")
+        XCTAssertEqual(cancelReason.get(), "size exceeded", "receiver must emit FileCancel 'size exceeded'")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tempDir.path).filter { $0.hasSuffix(".part") }.count, 0,
+                       "overflow part must be deleted (not retained as resumable)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destDir.appendingPathComponent("big.bin").path))
+    }
+
     // MARK: - Round-trip: multi-chunk file, SHA-256 verified, atomic rename
 
     func testRoundTripVerifiesAndAtomicRenames() throws {
