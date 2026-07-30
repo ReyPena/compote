@@ -172,6 +172,11 @@ final class AppState {
     /// direction when this is false (PROTOCOL.md §8.3 / §8.7).
     var filesEnabled: Bool { (enabledCapabilities ?? []).contains(Capability.files) }
 
+    /// Whether the phone currently shares its photo library (the latest `CapabilityUpdate` enabled it).
+    /// Gates the Connected screen's Photos panel AND the gallery browser — nothing is enumerated,
+    /// thumbnailed, or rendered when this is false (PROTOCOL.md §8.3 / §8.8).
+    var photosEnabled: Bool { (enabledCapabilities ?? []).contains(Capability.photos) }
+
     /// The single in-flight file transfer's progress, or nil when idle. Held in memory only; cleared on
     /// a fresh connect / forget and (by the owner) a beat after it reaches a terminal phase.
     private(set) var activeTransfer: FileTransferProgress?
@@ -397,6 +402,14 @@ final class AppState {
         updateTransfer(FileTransferProgress(id: "demo", direction: .receiving, name: "Sunset-hike.heic",
                                             bytesTransferred: 3_400_000, totalBytes: 5_200_000,
                                             phase: .transferring))
+    }
+
+    /// Drives the Connected screen's Photos panel for the snapshot / self-test: a representative peer
+    /// with the `photos` capability live-enabled (the gallery grid itself is driven by a demo
+    /// `PhotoGalleryModel`).
+    func setPhotosDemo(live: Bool = true) {
+        setConnectedDemo(live: live)
+        updateEnabledCapabilities([Capability.battery, Capability.ping, Capability.photos])
     }
     #endif
 }

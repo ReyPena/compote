@@ -55,6 +55,13 @@ enum DebugSnapshot {
             }
             return
         }
+        if CommandLine.arguments.contains("--photos-snapshot") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                performPhotos()
+            }
+            return
+        }
         guard CommandLine.arguments.contains("--snapshot") else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
@@ -201,6 +208,24 @@ enum DebugSnapshot {
             idle.updateEnabledCapabilities([Capability.battery, Capability.ping, Capability.files])
             renderPolish(PairingBackdrop { ConnectedView().environment(idle) }, 760, 1020, scheme,
                          to: out.appendingPathComponent("files-macos-dropzone-\(tag).png"))
+        }
+        NSApp.terminate(nil)
+    }
+
+    /// Photos deliverable render (Task 3): the gallery grid — a lazy thumbnail grid (newest-first)
+    /// driven by a demo `PhotoGalleryModel` (decoded JPEG thumbnails + a video badge/duration), in
+    /// light + dark. The full-screen browser is rendered directly (the live app reaches it via the
+    /// Connected screen's Photos panel → a sheet, which needs a hosting window to composite).
+    @MainActor private static func performPhotos() {
+        let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        NSLog("COMPOTE_PHOTOS_DIR=%@", out.path)
+        for scheme in [ColorScheme.light, .dark] {
+            let tag = scheme == .light ? "light" : "dark"
+            let gallery = PhotoGalleryModel(); gallery.setDemo()
+            let view = PhotoGalleryView(peerName: "Rey's Pixel 8")
+                .environment(gallery)
+            renderPolish(view, 760, 720, scheme,
+                         to: out.appendingPathComponent("photos-macos-\(tag).png"))
         }
         NSApp.terminate(nil)
     }

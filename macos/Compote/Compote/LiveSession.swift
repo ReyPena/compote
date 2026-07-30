@@ -39,6 +39,13 @@ final class LiveSession: @unchecked Sendable {
     /// service off-main IN ARRIVAL ORDER (never reordered — chunk offsets are contiguous). File bytes
     /// are NEVER logged here.
     private let onFileFrame: @Sendable (CompoteEnvelope) -> Void
+    /// An inbound `PhotoListing` (phone → Mac, PROTOCOL.md §8.8): one page of library metadata (no
+    /// pixels). Delivered off-main; the app hops to the main actor to feed the gallery grid model.
+    /// Photo names/ids are NEVER logged here.
+    private let onPhotoListing: @Sendable (CompotePhotoListing) -> Void
+    /// An inbound `PhotoThumbnail` (phone → Mac): one downscaled JPEG for a requested item. Delivered
+    /// off-main; the app hops to the main actor to decode it into the (in-memory-only) grid cache.
+    private let onPhotoThumbnail: @Sendable (CompotePhotoThumbnail) -> Void
     private let onDrop: @Sendable () -> Void
 
     private let lock = NSLock()
@@ -64,6 +71,8 @@ final class LiveSession: @unchecked Sendable {
          onNotificationRemoved: @escaping @Sendable (String) -> Void = { _ in },
          onClipboard: @escaping @Sendable (String, Int64) -> Void = { _, _ in },
          onFileFrame: @escaping @Sendable (CompoteEnvelope) -> Void = { _ in },
+         onPhotoListing: @escaping @Sendable (CompotePhotoListing) -> Void = { _ in },
+         onPhotoThumbnail: @escaping @Sendable (CompotePhotoThumbnail) -> Void = { _ in },
          onDrop: @escaping @Sendable () -> Void) {
         self.channel = channel
         self.onBattery = onBattery
@@ -72,6 +81,8 @@ final class LiveSession: @unchecked Sendable {
         self.onNotificationRemoved = onNotificationRemoved
         self.onClipboard = onClipboard
         self.onFileFrame = onFileFrame
+        self.onPhotoListing = onPhotoListing
+        self.onPhotoThumbnail = onPhotoThumbnail
         self.onDrop = onDrop
         start(sendHeartbeat: sendHeartbeat)
     }
@@ -156,6 +167,17 @@ final class LiveSession: @unchecked Sendable {
         _ = send(env)
     }
 
+    /// Sends a photos-plugin request frame (PROTOCOL.md §8.8 — Mac → phone): `PhotoLibraryRequest`
+    /// (browse a page), `PhotoThumbnailRequest` (visible cells), or `PhotoDownloadRequest` (fetch an
+    /// original — answered by the phone with a `FileOffer` over the existing §8.7 engine). The caller
+    /// has already gated on the live `photos` capability. Photo names/ids are NEVER logged. A no-op
+    /// once ended; a write failure is left to the heartbeat / read loop to surface as a drop (a
+    /// transient browse/tap never itself tears the session down).
+    func sendPhotoRequest(_ env: CompoteEnvelope) {
+        if isEnded { return }
+        _ = send(env)
+    }
+
     /// Serialized write of one file-transfer frame (PROTOCOL.md §8.7 — bidirectional), used by
     /// `FileTransferService` via the `FileFrameChannel` bridge so file chunks can never interleave
     /// mid-frame with a heartbeat ping. Throws on a dead session / transport failure so the engine
@@ -214,7 +236,17 @@ final class LiveSession: @unchecked Sendable {
         case .fileOffer, .fileAccept, .fileChunk, .fileComplete, .fileCancel:
             // File-transfer frames (PROTOCOL.md §8.7): forward IN ARRIVAL ORDER to the file service's
             // bridge channel. Gating on the `files` capability + destination/size policy lives there.
+            // NOTE: a photo download (§8.8) is answered by a `FileOffer` and rides THIS same path — no
+            // photos-specific receive body exists (the file engine is reused verbatim).
             onFileFrame(env)
+        case .photoListing(let listing):
+            // One page of the phone's library metadata (§8.8). Feed the gallery grid model off-main;
+            // gating on the `photos` capability lives there. Photo names/ids are never logged.
+            onPhotoListing(listing)
+        case .photoThumbnail(let thumb):
+            // One downscaled JPEG for a requested grid cell (§8.8). Decoded into the in-memory-only
+            // cache by the gallery model (never persisted to disk).
+            onPhotoThumbnail(thumb)
         default:
             break   // ping / identity / pairing / request / action / unknown — nothing to do here.
         }
@@ -250,3 +282,6 @@ final class LiveSession: @unchecked Sendable {
 
 /// `LiveSession` is the live outbound seam for file frames.
 extension LiveSession: FileFrameSending {}
+
+/// `LiveSession` is also the live outbound seam for photos-plugin request frames.
+extension LiveSession: PhotoRequesting {}
