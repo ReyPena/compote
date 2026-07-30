@@ -1,0 +1,289 @@
+import Foundation
+import UniformTypeIdentifiers
+import CompoteProtocol
+import CompoteTransport
+
+/// The outbound seam file frames are written over — implemented by `LiveSession` (which serializes
+/// them with heartbeat pings etc. on the shared transport). Injected as a fake in the self-test.
+protocol FileFrameSending: AnyObject {
+    /// Serialized write of one file-transfer frame; throws on transport failure / a dead session.
+    func sendFileFrame(_ env: CompoteEnvelope) throws
+}
+
+/// Errors surfaced by the file-transfer bridge (never carry file contents/paths).
+enum FileTransferError: Error { case noSession }
+
+/// An in-memory `FrameTransport` that bridges the (blocking) `FileTransfer` engine to the live
+/// session, since `LiveSession` — not the engine — owns the single read loop:
+///   • `readFrame` blocks on a queue that `LiveSession.route` feeds with inbound file frames, in order;
+///   • `writeFrame` goes out through `LiveSession`'s serialized frame writer (so file chunks can never
+///     interleave with a heartbeat ping mid-frame).
+/// One channel exists per active transfer; `close()` unblocks a waiting `readFrame` with a clean EOF
+/// (which the engine treats as an interruption that RETAINS the temp part for a later resume).
+final class FileFrameChannel: FrameTransport, @unchecked Sendable {
+    private let cond = NSCondition()
+    private var queue: [CompoteEnvelope] = []
+    private var closed = false
+    private let writer: @Sendable (CompoteEnvelope) throws -> Void
+
+    init(writer: @escaping @Sendable (CompoteEnvelope) throws -> Void) { self.writer = writer }
+
+    func writeFrame(_ env: CompoteEnvelope) throws { try writer(env) }
+
+    func readFrame() throws -> CompoteEnvelope? {
+        cond.lock(); defer { cond.unlock() }
+        while queue.isEmpty && !closed { cond.wait() }
+        if queue.isEmpty { return nil }   // clean EOF at a frame boundary
+        return queue.removeFirst()
+    }
+
+    /// Hands one inbound file frame to the waiting engine, preserving arrival order.
+    func deliver(_ env: CompoteEnvelope) {
+        cond.lock(); queue.append(env); cond.signal(); cond.unlock()
+    }
+
+    func close() { cond.lock(); closed = true; cond.broadcast(); cond.unlock() }
+}
+
+/// Drives the single in-flight file transfer (MVP: one at a time) over the live session, gated by the
+/// `files` capability. Owned by `OnboardingModel` (like `ClipboardSync`): `attach`/`detach` bind it to
+/// the live session, `setEnabled` follows the phone's `files` capability, and inbound `FileOffer`s that
+/// arrive while enabled start a receiver into `destinationDir` (default ~/Downloads) via a temp part in
+/// the app-scoped scratch dir + SHA-256 verify + atomic rename (all in `CompoteTransport.FileReceiver`).
+///
+/// `@unchecked Sendable`: inbound frames arrive on `LiveSession`'s read thread and the blocking engine
+/// runs on its own thread; a single `NSLock` guards the mutable transfer state. Progress hops to the
+/// main actor at the `onProgress` call site. File CONTENTS and full paths are NEVER logged.
+final class FileTransferService: @unchecked Sendable {
+    /// Hard ceiling on an accepted incoming file (declines larger offers with a `FileCancel`).
+    static let maxIncomingBytes: Int64 = 5 * 1024 * 1024 * 1024   // 5 GiB
+
+    /// Where verified received files are atomically renamed (default ~/Downloads — see entitlements).
+    let destinationDir: URL
+    /// App-scoped scratch for the in-progress `.part` (never the destination volume's user area).
+    let tempDir: URL
+    let maxBytes: Int64
+
+    private let lock = NSLock()
+    /// The live outbound seam while attached; weak — `LiveSession` owns its own lifetime.
+    private weak var sender: FileFrameSending?
+    /// The active transfer's channel, or nil when idle. Non-nil ⇒ busy (single-transfer MVP).
+    private var channel: FileFrameChannel?
+    private var activeID: String?
+    private var cancelled = false
+    /// Follows the phone's live `files` capability; when false, inbound offers are declined.
+    private var enabled = false
+    private var progressHandler: (@Sendable (FileTransferProgress) -> Void)?
+
+    init(destinationDir: URL? = nil, tempDir: URL? = nil, maxBytes: Int64 = FileTransferService.maxIncomingBytes) {
+        let fm = FileManager.default
+        self.destinationDir = destinationDir
+            ?? (try? fm.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: false))
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
+        self.tempDir = tempDir
+            ?? fm.temporaryDirectory.appendingPathComponent("compote-filetransfer", isDirectory: true)
+        self.maxBytes = maxBytes
+    }
+
+    /// Sets the progress/lifecycle sink. Set once by the owner before the first session; read on the
+    /// engine thread.
+    func setProgressHandler(_ handler: @escaping @Sendable (FileTransferProgress) -> Void) {
+        lock.lock(); progressHandler = handler; lock.unlock()
+    }
+
+    // MARK: - Session binding (mirrors ClipboardSync.start/stop)
+
+    /// Binds to a live session's outbound seam. Idempotent.
+    func attach(sender: FileFrameSending) { lock.lock(); self.sender = sender; lock.unlock() }
+
+    /// Unbinds from the (dying) session: drop the seam and close any active channel so the engine
+    /// thread unwinds as `.interrupted` (which RETAINS the temp part for a later resume).
+    func detach() {
+        lock.lock(); let ch = channel; sender = nil; lock.unlock()
+        ch?.close()
+    }
+
+    /// Follows the phone's live `files` capability. Turning it off cancels any active transfer.
+    func setEnabled(_ on: Bool) {
+        lock.lock(); enabled = on; lock.unlock()
+        if !on { cancelActive() }
+    }
+
+    // MARK: - Inbound routing (called on LiveSession's read thread, in order)
+
+    /// Routes one inbound file frame. A frame for the active transfer is delivered to its channel
+    /// (preserving order). A fresh `FileOffer` starts a receiver when enabled + attached; otherwise it
+    /// is politely declined with a `FileCancel` so the peer stops (never a silent hang). Any other
+    /// stray body with no active transfer is ignored (§2 forward-compat).
+    func handleInboundFrame(_ env: CompoteEnvelope) {
+        lock.lock()
+        if let ch = channel { lock.unlock(); ch.deliver(env); return }
+        guard case .fileOffer(let offer) = env.body else { lock.unlock(); return }
+        let ready = enabled && sender != nil
+        let snd = sender
+        lock.unlock()
+        guard ready else {
+            try? snd?.sendFileFrame(Self.cancelFrame(offer.transferID, "files disabled"))
+            return
+        }
+        startReceive(offerEnv: env, offer: offer)
+    }
+
+    // MARK: - Send (drop / picker → offer + stream)
+
+    /// Begins sending `url` to the phone: builds the `FileOffer` (name/size/mime/sha256) and streams
+    /// 64 KiB chunks via `FileSender`. A no-op if disabled, unattached, or already busy (single-transfer
+    /// MVP). Access to a sandbox-granted (dropped / panel-picked) URL is held for the transfer.
+    func send(url: URL) {
+        lock.lock()
+        guard enabled, sender != nil, channel == nil else { lock.unlock(); return }
+        lock.unlock()
+
+        let id = UUID().uuidString
+        let display = url.lastPathComponent
+        let total = Int64((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? 0)
+
+        let channel = makeChannel()
+        lock.lock(); self.channel = channel; activeID = id; cancelled = false; lock.unlock()
+
+        publish(FileTransferProgress(id: id, direction: .sending, name: display,
+                                     bytesTransferred: 0, totalBytes: total, phase: .waiting))
+
+        let thread = Thread { [weak self] in
+            guard let self else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let result: TransferResult
+            do {
+                result = try FileSender.send(
+                    transport: channel, source: url, transferID: id,
+                    name: FileName.sanitize(display), mime: Self.mimeType(url),
+                    isCancelled: { [weak self] in self?.isCancelled(id) ?? true },
+                    progress: { [weak self] sent, tot in
+                        self?.publish(FileTransferProgress(id: id, direction: .sending, name: display,
+                                                           bytesTransferred: sent, totalBytes: tot,
+                                                           phase: .transferring))
+                    })
+            } catch { result = .failed(reason: "send error") }
+            self.finish(id: id, direction: .sending, name: display, total: total, result: result)
+        }
+        thread.name = "app.compote.filetransfer.send"
+        thread.stackSize = 512 * 1024
+        startThread(thread)
+    }
+
+    // MARK: - Receive
+
+    private func startReceive(offerEnv: CompoteEnvelope, offer: CompoteFileOffer) {
+        let id = offer.transferID
+        let display = FileName.sanitize(offer.name)
+        let total = offer.size
+
+        let channel = makeChannel()
+        lock.lock(); self.channel = channel; activeID = id; cancelled = false; lock.unlock()
+
+        channel.deliver(offerEnv)   // the engine reads the offer first
+        publish(FileTransferProgress(id: id, direction: .receiving, name: display,
+                                     bytesTransferred: 0, totalBytes: total, phase: .waiting))
+
+        let thread = Thread { [weak self] in
+            guard let self else { return }
+            let result: TransferResult
+            do {
+                result = try FileReceiver.receive(
+                    transport: channel, destDir: self.destinationDir, tempDir: self.tempDir,
+                    accept: { [weak self] o in self?.acceptOffer(o) ?? false },
+                    progress: { [weak self] done, tot in
+                        self?.publish(FileTransferProgress(id: id, direction: .receiving, name: display,
+                                                           bytesTransferred: done, totalBytes: tot,
+                                                           phase: .transferring))
+                    })
+            } catch { result = .failed(reason: "receive error") }
+            self.finish(id: id, direction: .receiving, name: display, total: total, result: result)
+        }
+        thread.name = "app.compote.filetransfer.recv"
+        thread.stackSize = 512 * 1024
+        startThread(thread)
+    }
+
+    /// Policy gate for an inbound offer: sane, non-negative, within the size cap, and it FITS on the
+    /// destination volume (with headroom) — otherwise decline (→ `FileCancel`, nothing written).
+    private func acceptOffer(_ offer: CompoteFileOffer) -> Bool {
+        guard offer.size >= 0, offer.size <= maxBytes else { return false }
+        if let free = freeSpace(), offer.size > free { return false }
+        return true
+    }
+
+    private func freeSpace() -> Int64? {
+        (try? destinationDir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage
+    }
+
+    // MARK: - Cancel / completion
+
+    /// Cancels the active transfer (user Cancel, or `files` turned off): tell the peer to stop and
+    /// unblock/clean our own engine. Delivering a `FileCancel` into the channel makes the receiver
+    /// delete its temp part (→ `.cancelled`) and unblocks a sender still awaiting `FileAccept`; a
+    /// mid-stream sender also observes `isCancelled` and stops.
+    func cancelActive() {
+        lock.lock()
+        guard let ch = channel, let id = activeID else { lock.unlock(); return }
+        cancelled = true
+        let snd = sender
+        lock.unlock()
+        try? snd?.sendFileFrame(Self.cancelFrame(id, "cancelled by user"))
+        ch.deliver(Self.cancelFrame(id, "cancelled by user"))
+    }
+
+    private func finish(id: String, direction: FileTransferProgress.Direction,
+                        name: String, total: Int64, result: TransferResult) {
+        lock.lock()
+        if activeID == id { channel?.close(); channel = nil; activeID = nil; cancelled = false }
+        lock.unlock()
+
+        let phase: FileTransferProgress.Phase
+        var bytes = total
+        switch result {
+        case .completed(let b, _): phase = .completed; bytes = direction == .receiving ? total : b
+        case .cancelled:           phase = .cancelled
+        case .interrupted:         phase = .interrupted
+        case .failed:              phase = .failed
+        }
+        publish(FileTransferProgress(id: id, direction: direction, name: name,
+                                     bytesTransferred: bytes, totalBytes: total, phase: phase))
+    }
+
+    // MARK: - helpers
+
+    private func makeChannel() -> FileFrameChannel {
+        FileFrameChannel(writer: { [weak self] env in
+            guard let snd = self?.currentSender() else { throw FileTransferError.noSession }
+            try snd.sendFileFrame(env)
+        })
+    }
+
+    private func currentSender() -> FileFrameSending? { lock.lock(); defer { lock.unlock() }; return sender }
+
+    private func isCancelled(_ id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }; return cancelled && activeID == id
+    }
+
+    private func startThread(_ t: Thread) { lock.lock(); let _ = t; lock.unlock(); t.start() }
+
+    private func publish(_ p: FileTransferProgress) {
+        lock.lock(); let handler = progressHandler; lock.unlock()
+        handler?(p)
+    }
+
+    private static func cancelFrame(_ id: String, _ reason: String) -> CompoteEnvelope {
+        var env = CompoteEnvelope(); env.protocolVersion = 1
+        var cancel = CompoteFileCancel(); cancel.transferID = id; cancel.reason = reason
+        env.fileCancel = cancel
+        return env
+    }
+
+    /// Best-effort MIME from the extension (advisory only; the receiver never trusts it).
+    private static func mimeType(_ url: URL) -> String {
+        (UTType(filenameExtension: url.pathExtension)?.preferredMIMEType) ?? "application/octet-stream"
+    }
+}

@@ -48,6 +48,13 @@ enum DebugSnapshot {
             }
             return
         }
+        if CommandLine.arguments.contains("--files-snapshot") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                performFiles()
+            }
+            return
+        }
         guard CommandLine.arguments.contains("--snapshot") else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
@@ -171,6 +178,29 @@ enum DebugSnapshot {
             let view = PairingBackdrop { ConnectedView().environment(app) }
             renderPolish(view, 760, 1120, scheme,
                          to: out.appendingPathComponent("notifications-macos-\(tag).png"))
+        }
+        NSApp.terminate(nil)
+    }
+
+    /// Task-3 (files) deliverable render: the Connected screen with the `files` capability live — the
+    /// primary pair shows an in-progress incoming transfer (name + progress bar + Cancel), and a
+    /// `-dropzone` variant shows the idle Finder drop zone + "Send file…". Light + dark.
+    @MainActor private static func performFiles() {
+        let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        NSLog("COMPOTE_FILES_DIR=%@", out.path)
+        for scheme in [ColorScheme.light, .dark] {
+            let tag = scheme == .light ? "light" : "dark"
+
+            // Primary: an in-progress transfer.
+            let busy = AppState(); busy.setFilesDemo(live: true)
+            renderPolish(PairingBackdrop { ConnectedView().environment(busy) }, 760, 1060, scheme,
+                         to: out.appendingPathComponent("files-macos-\(tag).png"))
+
+            // Variant: the idle drop zone (files enabled, no active transfer).
+            let idle = AppState(); idle.setConnectedDemo(live: true)
+            idle.updateEnabledCapabilities([Capability.battery, Capability.ping, Capability.files])
+            renderPolish(PairingBackdrop { ConnectedView().environment(idle) }, 760, 1020, scheme,
+                         to: out.appendingPathComponent("files-macos-dropzone-\(tag).png"))
         }
         NSApp.terminate(nil)
     }

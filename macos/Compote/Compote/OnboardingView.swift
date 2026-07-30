@@ -35,7 +35,10 @@ struct OnboardingView: View {
                         onForget: { onboarding.forgetPeer() },
                         onDone: { dismissWindow(id: "onboarding") },
                         onAskCapability: { onboarding.requestCapability($0) },
-                        onDismissNotification: { onboarding.dismissMirroredNotification($0) })
+                        onDismissNotification: { onboarding.dismissMirroredNotification($0) },
+                        onSendFile: { onboarding.presentSendPanel() },
+                        onDropFiles: { onboarding.sendDroppedFiles($0) },
+                        onCancelTransfer: { onboarding.cancelTransfer() })
                 case .doctor:
                     ConnectionDoctorView(
                         deviceName: onboarding.deviceName,

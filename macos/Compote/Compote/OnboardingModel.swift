@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import Observation
 import CompoteProtocol
 import CompoteTransport
@@ -113,6 +114,15 @@ final class OnboardingModel {
     /// plumbing, not observable UI state.
     @ObservationIgnored private let clipboardSync = ClipboardSync()
 
+    /// Bidirectional file transfer (drop zone / "Send file…" out; inbound offers → ~/Downloads).
+    /// Owned here so it binds to the live session AND the `files` capability; publishes progress into
+    /// `AppState`. `@ObservationIgnored` — session plumbing, not observable UI state.
+    @ObservationIgnored private let fileTransfers = FileTransferService()
+
+    /// Bounds how long a TERMINAL transfer card lingers before it self-clears. `@ObservationIgnored` —
+    /// imperative plumbing, not observable UI state.
+    @ObservationIgnored private var transferClearTask: Task<Void, Never>?
+
     /// Native macOS notification presenter for mirrored phone notifications. Created lazily on first
     /// use (the first mirrored notification / the first time the phone shares notifications) so a
     /// normal launch never touches `UNUserNotificationCenter` until it's needed.
@@ -176,6 +186,23 @@ final class OnboardingModel {
                                         trustStore: self.trustStore, friendlyName: deviceName)
         regenerate()
         wireListener()
+        // Publish transfer progress into AppState on the main actor; arm the self-clear on a terminal.
+        fileTransfers.setProgressHandler { [weak self] progress in
+            Task { @MainActor in self?.applyTransferProgress(progress) }
+        }
+    }
+
+    /// Applies one file-transfer progress/lifecycle tick to `AppState` and, on a terminal outcome,
+    /// schedules the card to self-clear after a short beat so the result stays visible momentarily.
+    private func applyTransferProgress(_ progress: FileTransferProgress) {
+        appState?.updateTransfer(progress)
+        guard progress.isTerminal else { transferClearTask?.cancel(); transferClearTask = nil; return }
+        transferClearTask?.cancel()
+        transferClearTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, !Task.isCancelled else { return }
+            self.appState?.clearTransfer(id: progress.id)
+        }
     }
 
     /// Launch routing (call once after `appState` is wired). If a device was paired in a prior run
@@ -270,8 +297,9 @@ final class OnboardingModel {
         liveSession?.end()
         liveSession = nil
         clipboardSync.stop()   // no clipboard sync until a fresh CapabilityUpdate re-enables it.
+        fileTransfers.detach()   // and no file transfers until a session + the files capability.
         guard let channel else { return }   // loopback / channel-less reconnect: connected, no live loop.
-        liveSession = LiveSession(
+        let session = LiveSession(
             channel: channel,
             onBattery: { [weak self] reading in
                 Task { @MainActor in self?.appState?.updateBattery(reading) }
@@ -288,9 +316,14 @@ final class OnboardingModel {
             onClipboard: { [weak self] text, _ in
                 Task { @MainActor in self?.handleInboundClipboard(text: text) }
             },
+            // File frames route straight into the service off-main, in order (never a per-chunk main
+            // hop, which could reorder). Gating + destination/size policy live in the service.
+            onFileFrame: { [fileTransfers] env in fileTransfers.handleInboundFrame(env) },
             onDrop: { [weak self] in
                 Task { @MainActor in self?.sessionDropped() }
             })
+        liveSession = session
+        fileTransfers.attach(sender: session)   // bind the outbound seam; `files` gate applied on update.
     }
 
     /// Applies the phone's authoritative live capability set. When `notifications` FIRST becomes
@@ -307,6 +340,10 @@ final class OnboardingModel {
         } else {
             clipboardSync.stop()
         }
+        // Follow the phone's live `files` capability: enabling lets the drop zone / picker send and
+        // lets inbound offers save to ~/Downloads; disabling cancels any active transfer and declines
+        // new offers. Requires a live session (the outbound seam) — a channel-less loopback stays inert.
+        fileTransfers.setEnabled(appState?.filesEnabled == true && liveSession != nil)
     }
 
     /// Inbound `Clipboard` from the phone: apply it to the pasteboard via `ClipboardSync` (which also
@@ -351,11 +388,41 @@ final class OnboardingModel {
         liveSession?.requestCapability(capability)
     }
 
+    // MARK: File transfer (Connected screen: drop zone + "Send file…", inbound offers)
+
+    /// **Send file…** (from the Connected screen or the menu): present an `NSOpenPanel`; the user's
+    /// choice grants sandbox read access to that file (no broad entitlement needed), then stream it to
+    /// the phone. A no-op unless a live session has the `files` capability enabled.
+    func presentSendPanel() {
+        guard canSendFiles else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false        // folders are out of scope (single-file MVP).
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Send"
+        panel.message = "Choose a file to send to \(appState?.device?.name ?? "your phone")."
+        if panel.runModal() == .OK, let url = panel.url { fileTransfers.send(url: url) }
+    }
+
+    /// A file dropped onto the Connected screen's drop zone (Finder grants sandbox access to the
+    /// dropped item): stream the first one to the phone. A no-op unless files are live-enabled.
+    func sendDroppedFiles(_ urls: [URL]) {
+        guard canSendFiles, let url = urls.first else { return }
+        fileTransfers.send(url: url)
+    }
+
+    /// Cancels the in-flight transfer (the transfer card's Cancel): stops the peer + cleans up locally.
+    func cancelTransfer() { fileTransfers.cancelActive() }
+
+    /// Whether a file can be sent right now (live session + `files` capability enabled).
+    var canSendFiles: Bool { appState?.filesEnabled == true && liveSession != nil }
+
     /// A liveness drop (transport failed / idle timeout / EOF): flip to paired-offline but keep the
     /// pin + device info. Auto-reconnect stays enabled, so the phone reappearing re-links.
     private func sessionDropped() {
         liveSession = nil
         clipboardSync.stop()
+        fileTransfers.detach()   // any in-flight transfer unwinds as interrupted (part retained for resume).
         appState?.peerWentOffline()
     }
 
@@ -366,6 +433,7 @@ final class OnboardingModel {
         liveSession?.end()
         liveSession = nil
         clipboardSync.stop()
+        fileTransfers.detach()
         appState?.peerWentOffline()
     }
 
@@ -387,6 +455,9 @@ final class OnboardingModel {
         liveSession?.end()
         liveSession = nil
         clipboardSync.stop()
+        fileTransfers.detach()
+        transferClearTask?.cancel()
+        transferClearTask = nil
         pairing.cancel()
         if !connectedDeviceID.isEmpty { trustStore.unpin(deviceID: connectedDeviceID) }
         connectedDeviceID = ""

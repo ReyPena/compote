@@ -60,6 +60,29 @@ struct MirroredNotification: Equatable, Sendable, Identifiable {
     var time: Date
 }
 
+/// Progress + lifecycle of the single in-flight file transfer (MVP: one at a time), held in MEMORY
+/// ONLY to drive the Connected screen's transfer card. Carries a display BASENAME (already sanitized)
+/// and byte counts — NEVER file contents or a full path.
+struct FileTransferProgress: Equatable, Sendable, Identifiable {
+    enum Direction: Sendable { case sending, receiving }
+    /// `waiting` (offer sent/awaiting accept) → `transferring` → a terminal phase.
+    enum Phase: Sendable { case waiting, transferring, completed, failed, cancelled, interrupted }
+    /// The `transfer_id` (dedupe + cancel correlation).
+    var id: String
+    var direction: Direction
+    /// Display basename only (no directory, no contents).
+    var name: String
+    var bytesTransferred: Int64
+    var totalBytes: Int64
+    var phase: Phase
+    /// 0…1 fill for the progress bar (0 when the size is unknown).
+    var fraction: Double { totalBytes > 0 ? min(1, max(0, Double(bytesTransferred) / Double(totalBytes))) : 0 }
+    /// True once the transfer has reached a terminal outcome (drives the "clear after a beat" logic).
+    var isTerminal: Bool {
+        switch phase { case .waiting, .transferring: return false; default: return true }
+    }
+}
+
 /// A live battery report (PROTOCOL.md `Battery`). `low` is an OS hint, NOT derived from `level`.
 struct BatteryReading: Equatable, Sendable {
     /// 0…100.
@@ -144,6 +167,15 @@ final class AppState {
     /// (PROTOCOL.md §8.3/§8.6).
     var clipboardEnabled: Bool { (enabledCapabilities ?? []).contains(Capability.clipboard) }
 
+    /// Whether the phone currently shares files (the latest `CapabilityUpdate` enabled it). Gates the
+    /// Connected screen's drop zone / send controls AND the receive path — nothing transfers in either
+    /// direction when this is false (PROTOCOL.md §8.3 / §8.7).
+    var filesEnabled: Bool { (enabledCapabilities ?? []).contains(Capability.files) }
+
+    /// The single in-flight file transfer's progress, or nil when idle. Held in memory only; cleared on
+    /// a fresh connect / forget and (by the owner) a beat after it reaches a terminal phase.
+    private(set) var activeTransfer: FileTransferProgress?
+
     /// Fired whenever the in-memory mirrored list is CLEARED for privacy (notifications capability
     /// toggled off, a fresh connect resets, or forget). The owner uses it to also purge the matching
     /// delivered/pending macOS Notification Center banners so mirrored content can't linger in NC
@@ -194,6 +226,7 @@ final class AppState {
         enabledCapabilities = nil
         requestedCapabilities = []
         recentNotifications = []   // a fresh session starts with no mirrored content.
+        activeTransfer = nil       // and with no carried-over transfer card.
         onMirroredNotificationsCleared?()   // purge any lingering NC banners from a prior session.
         if !device.capabilities.contains(Self.batteryCapability) { battery = nil }
     }
@@ -201,6 +234,18 @@ final class AppState {
     /// A fresh battery report from the peer over the live session.
     func updateBattery(_ reading: BatteryReading) {
         battery = reading
+    }
+
+    /// A file-transfer progress/lifecycle tick from `FileTransferService` (hopped to the main actor).
+    /// Drives the Connected screen's transfer card.
+    func updateTransfer(_ progress: FileTransferProgress) {
+        activeTransfer = progress
+    }
+
+    /// Clears the transfer card iff it still shows `id` (the owner calls this a beat after a terminal
+    /// outcome, so the result stays visible briefly without wedging a stale card).
+    func clearTransfer(id: String) {
+        if activeTransfer?.id == id { activeTransfer = nil }
     }
 
     /// A live `CapabilityUpdate` from the phone (PROTOCOL.md §8.3): the AUTHORITATIVE enabled set,
@@ -274,6 +319,7 @@ final class AppState {
         enabledCapabilities = nil
         requestedCapabilities = []
         recentNotifications = []
+        activeTransfer = nil
         onMirroredNotificationsCleared?()   // purge delivered NC banners on unpair (privacy).
     }
 
@@ -341,6 +387,16 @@ final class AppState {
             time: now.addingTimeInterval(-260)))
         noteNotification(MirroredNotification(key: "n1", app: "Messages", title: "Alex",
             text: "Are we still on for lunch tomorrow?", time: now.addingTimeInterval(-40)))
+    }
+
+    /// Drives the Connected screen's file-transfer card for the snapshot / self-test: a representative
+    /// peer with `files` live-enabled and an incoming transfer mid-stream (~65% of a photo).
+    func setFilesDemo(live: Bool = true) {
+        setConnectedDemo(live: live)
+        updateEnabledCapabilities([Capability.battery, Capability.ping, Capability.files])
+        updateTransfer(FileTransferProgress(id: "demo", direction: .receiving, name: "Sunset-hike.heic",
+                                            bytesTransferred: 3_400_000, totalBytes: 5_200_000,
+                                            phase: .transferring))
     }
     #endif
 }
