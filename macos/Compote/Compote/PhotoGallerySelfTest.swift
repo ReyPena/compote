@@ -33,6 +33,7 @@ enum PhotoGallerySelfTest {
         await browseAndPaging()
         await thumbnails()
         await downloadRoutesIntoFilesReceiver()
+        await photosOnlyCorrelation()
         gatedOff()
         await liveRouting()
         NSLog("COMPOTE_PHOTOS_SELFTEST=DONE")
@@ -143,6 +144,80 @@ enum PhotoGallerySelfTest {
         check("download.bytes-match", (try? Data(contentsOf: dest)) == payload)
     }
 
+    // MARK: - C2) Photos-only correlation gate (SHOULD-FIX S2)
+
+    /// Under a photos-only session (files OFF, photos live) the file receiver must accept the answering
+    /// `FileOffer` of a photo download but decline any UNSOLICITED offer — closing the arbitrary-save
+    /// hole the `files || photos` receive gate would otherwise open. Verifies:
+    ///   • unsolicited offer (no pending download) ⇒ declined with a `FileCancel`, nothing saved;
+    ///   • offer after a `PhotoDownloadRequest` (one pending) ⇒ accepted, file saved;
+    ///   • `PhotoGalleryModel.download` fires the `onDownloadRequested` hook that arms the gate.
+    @MainActor private static func photosOnlyCorrelation() async {
+        guard let env = makeTransferEnv() else { return check("photos-only.setup", false) }
+        defer { env.cleanup() }
+        let payload = Data((0..<(72 * 1024)).map { UInt8(truncatingIfNeeded: $0 &* 23 &+ 5) })
+
+        // A) Unsolicited offer under photos-only ⇒ declined (FileCancel), nothing saved.
+        let unsolicited = env.scratch.appendingPathComponent("UNSOLICITED.jpg")
+        try? payload.write(to: unsolicited)
+        let wireA = Wire()
+        let senderA = FileTransferService(destinationDir: env.dest, tempDir: env.scratch, maxBytes: .max)
+        let receiverA = FileTransferService(destinationDir: env.dest, tempDir: env.scratch, maxBytes: .max)
+        let toReceiverA = Relay(); toReceiverA.peer = receiverA
+        let toSenderA = Relay(); toSenderA.peer = senderA
+        let sawCancelA = Box<Bool>()
+        toSenderA.onFrame = { e in if case .fileCancel = e.body { sawCancelA.set(true) } }
+        env.retain(toReceiverA, toSenderA)
+        senderA.attach(sender: toReceiverA)
+        receiverA.attach(sender: toSenderA)
+        senderA.setEnabled(true)                                            // sender: files on so it can push
+        receiverA.setReceivePolicy(filesEnabled: false, photosOnly: true)   // receiver: photos-only, NO pending
+        senderA.setProgressHandler { p in if p.isTerminal { wireA.senderResult.set(p.phase) } }
+        receiverA.setProgressHandler { p in if p.isTerminal { wireA.receiverResult.set(p.phase) } }
+
+        senderA.send(url: unsolicited)
+        _ = await waitTerminal(wireA.senderResult)
+        check("photos-only.unsolicited-declined", wireA.senderResult.get() == .cancelled)
+        check("photos-only.unsolicited-filecancel", sawCancelA.get() == true)
+        check("photos-only.unsolicited-nothing-saved",
+              !FileManager.default.fileExists(atPath: env.dest.appendingPathComponent("UNSOLICITED.jpg").path))
+
+        // B) Offer AFTER a pending PhotoDownloadRequest ⇒ accepted, saved.
+        let solicited = env.scratch.appendingPathComponent("IMG_7777.jpg")
+        try? payload.write(to: solicited)
+        let wireB = Wire()
+        let senderB = FileTransferService(destinationDir: env.dest, tempDir: env.scratch, maxBytes: .max)
+        let receiverB = FileTransferService(destinationDir: env.dest, tempDir: env.scratch, maxBytes: .max)
+        let toReceiverB = Relay(); toReceiverB.peer = receiverB
+        let toSenderB = Relay(); toSenderB.peer = senderB
+        env.retain(toReceiverB, toSenderB)
+        senderB.attach(sender: toReceiverB)
+        receiverB.attach(sender: toSenderB)
+        senderB.setEnabled(true)
+        receiverB.setReceivePolicy(filesEnabled: false, photosOnly: true)
+        receiverB.notePhotoDownloadRequested()   // an outstanding PhotoDownloadRequest this session issued
+        senderB.setProgressHandler { p in if p.isTerminal { wireB.senderResult.set(p.phase) } }
+        receiverB.setProgressHandler { p in if p.isTerminal { wireB.receiverResult.set(p.phase) } }
+
+        senderB.send(url: solicited)
+        _ = await waitTerminal(wireB.receiverResult)
+        check("photos-only.pending-accepted", wireB.receiverResult.get() == .completed)
+        let dest = env.dest.appendingPathComponent("IMG_7777.jpg")
+        check("photos-only.pending-file-saved", FileManager.default.fileExists(atPath: dest.path))
+        check("photos-only.pending-bytes-match", (try? Data(contentsOf: dest)) == payload)
+
+        // C) The gallery download hook arms the gate (the wiring OnboardingModel relies on).
+        let notified = Box<Bool>()
+        let fake = FakeRequester()   // strongly held: PhotoGalleryModel.requester is weak
+        let gallery = PhotoGalleryModel()
+        gallery.onDownloadRequested = { notified.set(true) }
+        gallery.attach(requester: fake)
+        gallery.setEnabled(true)
+        gallery.applyListing(listing(ids: ["p0"], next: ""))
+        gallery.download(id: "p0")
+        check("photos-only.download-arms-gate", notified.get() == true)
+    }
+
     // MARK: - D) Gated OFF: inert + state cleared
 
     @MainActor private static func gatedOff() {
@@ -239,7 +314,8 @@ enum PhotoGallerySelfTest {
 
     private final class Relay: FileFrameSending, @unchecked Sendable {
         weak var peer: FileTransferService?
-        func sendFileFrame(_ env: CompoteEnvelope) throws { peer?.handleInboundFrame(env) }
+        var onFrame: ((CompoteEnvelope) -> Void)?
+        func sendFileFrame(_ env: CompoteEnvelope) throws { onFrame?(env); peer?.handleInboundFrame(env) }
     }
 
     private final class Wire: @unchecked Sendable {

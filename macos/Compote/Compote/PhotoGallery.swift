@@ -112,6 +112,11 @@ final class PhotoGalleryModel {
     /// The live outbound seam while attached; weak — `LiveSession` owns its own lifetime.
     private weak var requester: PhotoRequesting?
 
+    /// Notified each time a `PhotoDownloadRequest` is actually emitted, so the owner can arm the file
+    /// receiver's correlation gate (a photos-only session accepts the answering `FileOffer` only if a
+    /// download is outstanding). Set once by `OnboardingModel`. `@ObservationIgnored` — not UI state.
+    @ObservationIgnored var onDownloadRequested: (() -> Void)?
+
     init() {}
 
     // MARK: - Session binding (mirrors FileTransferService.attach/detach)
@@ -184,6 +189,8 @@ final class PhotoGalleryModel {
         env.protocolVersion = 1
         env.photoDownloadRequest = req
         requester.sendPhotoRequest(env)
+        // Arm the file receiver so the answering FileOffer is accepted even under a photos-only session.
+        onDownloadRequested?()
     }
 
     // MARK: - Inbound (phone → Mac; hopped to the main actor by LiveSession)

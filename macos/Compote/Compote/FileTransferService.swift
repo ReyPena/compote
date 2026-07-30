@@ -71,8 +71,20 @@ final class FileTransferService: @unchecked Sendable {
     private var channel: FileFrameChannel?
     private var activeID: String?
     private var cancelled = false
-    /// Follows the phone's live `files` capability; when false, inbound offers are declined.
-    private var enabled = false
+    /// Follows the phone's live `files` capability. When true, ANY inbound offer is accepted (a peer
+    /// may legitimately push a file on explicit user action) — today's behavior.
+    private var filesEnabled = false
+    /// True when `files` is OFF but `photos` is live: the receiver is armed ONLY to catch the
+    /// `FileOffer` that answers a `PhotoDownloadRequest` (§8.8). In this mode an offer is accepted ONLY
+    /// if it correlates to a pending photo download this session issued (see `pendingPhotoDownloads`) —
+    /// an unsolicited offer is declined so a photos-only session can never be coaxed into saving an
+    /// arbitrary file. When BOTH files and photos are on, `filesEnabled` wins (accept-any).
+    private var photosArmed = false
+    /// Outstanding `PhotoDownloadRequest`s this session issued and not yet answered. The photo download
+    /// (§8.8) is answered by a `FileOffer` whose `transfer_id` is opaque (it does NOT carry the photo
+    /// id), so correlation is an expectation gate: bumped when a download is requested
+    /// (`notePhotoDownloadRequested`), consumed when a photos-only offer is accepted. Guarded by `lock`.
+    private var pendingPhotoDownloads = 0
     private var progressHandler: (@Sendable (FileTransferProgress) -> Void)?
 
     init(destinationDir: URL? = nil, tempDir: URL? = nil, maxBytes: Int64 = FileTransferService.maxIncomingBytes) {
@@ -96,34 +108,72 @@ final class FileTransferService: @unchecked Sendable {
     /// Binds to a live session's outbound seam. Idempotent.
     func attach(sender: FileFrameSending) { lock.lock(); self.sender = sender; lock.unlock() }
 
-    /// Unbinds from the (dying) session: drop the seam and close any active channel so the engine
-    /// thread unwinds as `.interrupted` (which RETAINS the temp part for a later resume).
+    /// Unbinds from the (dying) session: drop the seam, close any active channel so the engine thread
+    /// unwinds as `.interrupted` (which RETAINS the temp part for a later resume), and forget any
+    /// outstanding photo-download expectations (they belonged to the dead session).
     func detach() {
-        lock.lock(); let ch = channel; sender = nil; lock.unlock()
+        lock.lock(); let ch = channel; sender = nil; pendingPhotoDownloads = 0; lock.unlock()
         ch?.close()
     }
 
-    /// Follows the phone's live `files` capability. Turning it off cancels any active transfer.
-    func setEnabled(_ on: Bool) {
-        lock.lock(); enabled = on; lock.unlock()
-        if !on { cancelActive() }
+    /// Convenience for the `files` capability alone: `on` ⇒ accept ANY inbound offer (today's
+    /// behavior); off ⇒ receiver disabled. Photos-only sessions use `setReceivePolicy` instead.
+    func setEnabled(_ on: Bool) { setReceivePolicy(filesEnabled: on, photosOnly: false) }
+
+    /// Sets the inbound receive policy from the phone's live capabilities:
+    /// - `filesEnabled` (files capability live): accept ANY inbound offer — unchanged behavior.
+    /// - `photosOnly` (files OFF, photos live): accept an offer ONLY if it correlates to a pending
+    ///   `PhotoDownloadRequest` this session issued; decline unsolicited offers with a `FileCancel`.
+    /// When both are false the receiver is off and any active transfer is cancelled. `filesEnabled`
+    /// takes precedence when both would be true.
+    func setReceivePolicy(filesEnabled: Bool, photosOnly: Bool) {
+        lock.lock()
+        self.filesEnabled = filesEnabled
+        self.photosArmed = photosOnly
+        if !filesEnabled && !photosOnly { pendingPhotoDownloads = 0 }
+        lock.unlock()
+        if !filesEnabled && !photosOnly { cancelActive() }
+    }
+
+    /// Records that the gallery just issued a `PhotoDownloadRequest`: the phone will answer with a
+    /// `FileOffer`, so arm the correlation gate to accept exactly one otherwise-unsolicited offer under
+    /// a photos-only session. Called on the main actor from `OnboardingModel`; thread-safe via `lock`.
+    func notePhotoDownloadRequested() {
+        lock.lock(); pendingPhotoDownloads += 1; lock.unlock()
     }
 
     // MARK: - Inbound routing (called on LiveSession's read thread, in order)
 
     /// Routes one inbound file frame. A frame for the active transfer is delivered to its channel
-    /// (preserving order). A fresh `FileOffer` starts a receiver when enabled + attached; otherwise it
-    /// is politely declined with a `FileCancel` so the peer stops (never a silent hang). Any other
-    /// stray body with no active transfer is ignored (§2 forward-compat).
+    /// (preserving order). A fresh `FileOffer` starts a receiver when the receive policy allows it;
+    /// otherwise it is politely declined with a `FileCancel` so the peer stops (never a silent hang).
+    /// Any other stray body with no active transfer is ignored (§2 forward-compat).
+    ///
+    /// Correlation gate: with `files` live any offer is accepted (unchanged). With `files` OFF and only
+    /// `photos` arming the receiver, an offer is accepted ONLY if it answers a pending photo download
+    /// this session issued — one expectation is consumed per accepted offer — so an unsolicited offer
+    /// under a photos-only session is declined and nothing is saved.
     func handleInboundFrame(_ env: CompoteEnvelope) {
         lock.lock()
         if let ch = channel { lock.unlock(); ch.deliver(env); return }
         guard case .fileOffer(let offer) = env.body else { lock.unlock(); return }
-        let ready = enabled && sender != nil
         let snd = sender
+        let attached = sender != nil
+        let accept: Bool
+        let declineReason: String
+        if !attached || (!filesEnabled && !photosArmed) {
+            accept = false; declineReason = "files disabled"
+        } else if filesEnabled {
+            accept = true; declineReason = ""
+        } else if pendingPhotoDownloads > 0 {        // photos-only + a matching outstanding download
+            pendingPhotoDownloads -= 1
+            accept = true; declineReason = ""
+        } else {                                     // photos-only + no outstanding download ⇒ unsolicited
+            accept = false; declineReason = "unsolicited offer"
+        }
         lock.unlock()
-        guard ready else {
-            try? snd?.sendFileFrame(Self.cancelFrame(offer.transferID, "files disabled"))
+        guard accept else {
+            try? snd?.sendFileFrame(Self.cancelFrame(offer.transferID, declineReason))
             return
         }
         startReceive(offerEnv: env, offer: offer)
@@ -136,7 +186,8 @@ final class FileTransferService: @unchecked Sendable {
     /// MVP). Access to a sandbox-granted (dropped / panel-picked) URL is held for the transfer.
     func send(url: URL) {
         lock.lock()
-        guard enabled, sender != nil, channel == nil else { lock.unlock(); return }
+        // Sending is a `files`-only affordance — a photos-only session never pushes files out.
+        guard filesEnabled, sender != nil, channel == nil else { lock.unlock(); return }
         lock.unlock()
 
         let id = UUID().uuidString

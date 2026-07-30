@@ -196,6 +196,10 @@ final class OnboardingModel {
         fileTransfers.setProgressHandler { [weak self] progress in
             Task { @MainActor in self?.applyTransferProgress(progress) }
         }
+        // A gallery photo download is answered by a FileOffer over the shared file engine. Arm the
+        // receiver's correlation gate on each download so a photos-only session (files off) accepts
+        // that answering offer — and ONLY that offer, never an unsolicited one.
+        photoGallery.onDownloadRequested = { [fileTransfers] in fileTransfers.notePhotoDownloadRequested() }
     }
 
     /// Applies one file-transfer progress/lifecycle tick to `AppState` and, on a terminal outcome,
@@ -359,11 +363,14 @@ final class OnboardingModel {
         // Follow the phone's live `files` capability: enabling lets the drop zone / picker send and
         // lets inbound offers save to ~/Downloads; disabling cancels any active transfer and declines
         // new offers. The `photos` capability ALSO arms the receiver, because a photo download (§8.8)
-        // is answered with a `FileOffer` over this same engine — so an incoming photo original is
-        // accepted whenever files OR photos is live. Requires a live session (the outbound seam).
-        let receiveEnabled = (appState?.filesEnabled == true || appState?.photosEnabled == true)
-            && liveSession != nil
-        fileTransfers.setEnabled(receiveEnabled)
+        // is answered with a `FileOffer` over this same engine — but ONLY to catch that answering offer:
+        // under a photos-only session (files off) an offer is accepted only when it correlates to a
+        // pending PhotoDownloadRequest, so an unsolicited offer can never save an arbitrary file. When
+        // `files` is on, any offer is accepted (unchanged). Requires a live session (the outbound seam).
+        let live = liveSession != nil
+        let filesLive = appState?.filesEnabled == true && live
+        let photosLive = appState?.photosEnabled == true && live
+        fileTransfers.setReceivePolicy(filesEnabled: filesLive, photosOnly: !filesLive && photosLive)
         // Follow the phone's live `photos` capability: enabling lets the gallery enumerate + thumbnail
         // + download; disabling clears the in-memory listing/thumbnails at once (privacy). Requires a
         // live session (the outbound seam) — a channel-less loopback reconnect stays gallery-inert.
