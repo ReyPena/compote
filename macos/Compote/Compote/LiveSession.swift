@@ -32,6 +32,9 @@ final class LiveSession: @unchecked Sendable {
     private let onCapabilities: @Sendable (Set<String>) -> Void
     private let onNotification: @Sendable (MirroredNotification) -> Void
     private let onNotificationRemoved: @Sendable (String) -> Void
+    /// An inbound `Clipboard{text, at_ms}` (phone → Mac). Delivered off-main; the app hops to the
+    /// main actor at the call site to apply it to the pasteboard. Text is NEVER logged here.
+    private let onClipboard: @Sendable (String, Int64) -> Void
     private let onDrop: @Sendable () -> Void
 
     private let lock = NSLock()
@@ -55,12 +58,14 @@ final class LiveSession: @unchecked Sendable {
          onCapabilities: @escaping @Sendable (Set<String>) -> Void = { _ in },
          onNotification: @escaping @Sendable (MirroredNotification) -> Void = { _ in },
          onNotificationRemoved: @escaping @Sendable (String) -> Void = { _ in },
+         onClipboard: @escaping @Sendable (String, Int64) -> Void = { _, _ in },
          onDrop: @escaping @Sendable () -> Void) {
         self.channel = channel
         self.onBattery = onBattery
         self.onCapabilities = onCapabilities
         self.onNotification = onNotification
         self.onNotificationRemoved = onNotificationRemoved
+        self.onClipboard = onClipboard
         self.onDrop = onDrop
         start(sendHeartbeat: sendHeartbeat)
     }
@@ -129,6 +134,22 @@ final class LiveSession: @unchecked Sendable {
         _ = send(env)
     }
 
+    /// Sends a `Clipboard{text, at_ms}` (PROTOCOL.md §8.6 — Mac → phone): the local pasteboard
+    /// changed while the `clipboard` capability is live-enabled. Caller has already applied the
+    /// size cap, non-empty + loop guards. Text is NEVER logged. A no-op once ended; a write failure
+    /// is left to the heartbeat / read loop to surface as a drop (a transient copy never itself
+    /// tears the session down).
+    func sendClipboard(text: String, atMs: Int64) {
+        if isEnded { return }
+        var env = CompoteEnvelope()
+        env.protocolVersion = 1
+        var clip = CompoteClipboard()
+        clip.text = text
+        clip.atMs = atMs
+        env.clipboard = clip
+        _ = send(env)
+    }
+
     /// Serialized frame write shared by every outbound path. Returns false on transport failure.
     private func send(_ env: CompoteEnvelope) -> Bool {
         writeLock.lock(); defer { writeLock.unlock() }
@@ -171,6 +192,10 @@ final class LiveSession: @unchecked Sendable {
                                                 title: n.title, text: n.text, time: time))
         case .notificationRemoved(let r):
             onNotificationRemoved(r.key)
+        case .clipboard(let c):
+            // Phone → Mac clipboard. Apply on the main actor at the call site; loop-prevention
+            // (record as last-applied + advance the poller baseline) lives in `ClipboardSync`.
+            onClipboard(c.text, c.atMs)
         default:
             break   // ping / identity / pairing / request / action / unknown — nothing to do here.
         }

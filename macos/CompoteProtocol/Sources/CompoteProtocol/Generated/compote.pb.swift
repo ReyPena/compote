@@ -269,6 +269,14 @@ public nonisolated struct CompoteEnvelope: Sendable {
     set {body = .notificationAction(newValue)}
   }
 
+  public var clipboard: CompoteClipboard {
+    get {
+      if case .clipboard(let v)? = body {return v}
+      return CompoteClipboard()
+    }
+    set {body = .clipboard(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Body: Equatable, Sendable {
@@ -283,6 +291,7 @@ public nonisolated struct CompoteEnvelope: Sendable {
     case notification(CompoteNotification)
     case notificationRemoved(CompoteNotificationRemoved)
     case notificationAction(CompoteNotificationAction)
+    case clipboard(CompoteClipboard)
 
   }
 
@@ -559,6 +568,29 @@ public nonisolated struct CompoteNotificationAction: Sendable {
   public init() {}
 }
 
+/// ---- Clipboard sharing (bidirectional; see PROTOCOL.md §8.6) ----
+/// Gated by the "clipboard" capability: sent ONLY while the capability is
+/// enabled and negotiated on both sides. Text-only MVP (rich types are future).
+/// PRIVACY: clipboard content is sensitive (may contain passwords/2FA/tokens). It
+/// flows only over the encrypted session, MUST NOT be persisted in plaintext
+/// beyond the live pasteboard, and MUST NOT be written to logs. Implementers cap
+/// size (skip text > ~100 KB) and prevent loops (never echo a just-received value).
+public nonisolated struct CompoteClipboard: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// the clipboard text (UTF-8); the only content type in v1
+  public var text: String = String()
+
+  /// sender wall-clock time the clipboard changed, epoch millis
+  public var atMs: Int64 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "compote.v1"
@@ -577,7 +609,7 @@ nonisolated extension CompotePairingRejectReason: SwiftProtobuf._ProtoNameProvid
 
 nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Envelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}protocol_version\0\u{3}message_id\0\u{2}\u{e}identity\0\u{1}ping\0\u{1}battery\0\u{3}pairing_request\0\u{3}pairing_response\0\u{3}pairing_confirm\0\u{3}capability_update\0\u{3}capability_request\0\u{1}notification\0\u{3}notification_removed\0\u{3}notification_action\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}protocol_version\0\u{3}message_id\0\u{2}\u{e}identity\0\u{1}ping\0\u{1}battery\0\u{3}pairing_request\0\u{3}pairing_response\0\u{3}pairing_confirm\0\u{3}capability_update\0\u{3}capability_request\0\u{1}notification\0\u{3}notification_removed\0\u{3}notification_action\0\u{1}clipboard\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -730,6 +762,19 @@ nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._Mes
           self.body = .notificationAction(v)
         }
       }()
+      case 27: try {
+        var v: CompoteClipboard?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .clipboard(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .clipboard(v)
+        }
+      }()
       default: break
       }
     }
@@ -790,6 +835,10 @@ nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._Mes
     case .notificationAction?: try {
       guard case .notificationAction(let v)? = self.body else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 26)
+    }()
+    case .clipboard?: try {
+      guard case .clipboard(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 27)
     }()
     case nil: break
     }
@@ -1257,4 +1306,39 @@ nonisolated extension CompoteNotificationAction: SwiftProtobuf.Message, SwiftPro
 
 nonisolated extension CompoteNotificationAction.Action: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0ACTION_UNSPECIFIED\0\u{1}ACTION_DISMISS\0")
+}
+
+nonisolated extension CompoteClipboard: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".Clipboard"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}text\0\u{3}at_ms\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.text) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self.atMs) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.text.isEmpty {
+      try visitor.visitSingularStringField(value: self.text, fieldNumber: 1)
+    }
+    if self.atMs != 0 {
+      try visitor.visitSingularInt64Field(value: self.atMs, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompoteClipboard, rhs: CompoteClipboard) -> Bool {
+    if lhs.text != rhs.text {return false}
+    if lhs.atMs != rhs.atMs {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
 }

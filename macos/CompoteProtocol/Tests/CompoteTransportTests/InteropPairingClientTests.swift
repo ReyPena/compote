@@ -143,6 +143,24 @@ final class InteropPairingClientTests: XCTestCase {
         actEnv.notificationAction = action
         try transport2.writeFrame(actEnv)
 
+        // Stage 4d: clipboard round-trip (§8.6). The JVM (phone role) sends a Clipboard{text, at_ms}
+        // with known values; assert both fields byte-exact, then send our own Clipboard back to the
+        // JVM (which asserts it), proving the bidirectional round-trip.
+        let clipEnv = try XCTUnwrap(try transport2.readFrame(), "no Clipboard frame from JVM")
+        guard case .clipboard(let clip)? = clipEnv.body else {
+            return XCTFail("expected a Clipboard envelope, got \(String(describing: clipEnv.body))")
+        }
+        XCTAssertEqual(clip.text, "copy from phone ✂️", "Clipboard text must round-trip byte-exact")
+        XCTAssertEqual(clip.atMs, 1722355260000, "Clipboard at_ms must round-trip byte-exact")
+
+        var clipOutEnv = CompoteEnvelope()
+        clipOutEnv.protocolVersion = 1
+        var clipOut = CompoteClipboard()
+        clipOut.text = "copy from mac"
+        clipOut.atMs = 1722355320000
+        clipOutEnv.clipboard = clipOut
+        try transport2.writeFrame(clipOutEnv)
+
         let resultText = """
         sas-pair=pinned
         sas=\(sas)
@@ -156,6 +174,8 @@ final class InteropPairingClientTests: XCTestCase {
         notif-recv=\(notif.key)/\(notif.appName)/\(notif.packageName)/\(notif.title)/\(notif.text)/\(notif.postedAtMs)/\(notif.dismissible)/\(notif.category)
         notif-removed=\(removed.key)
         notif-dismiss-sent=\(action.key)/ACTION_DISMISS
+        clip-recv=\(clip.text)/\(clip.atMs)
+        clip-sent=copy from mac/1722355320000
 
         """
         try InteropIO.writeAtomic(dir.appendingPathComponent("swift-result.txt"), resultText)

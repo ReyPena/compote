@@ -1,6 +1,7 @@
 package app.compote.transport
 
 import app.compote.protocol.gen.Battery
+import app.compote.protocol.gen.Clipboard
 import app.compote.protocol.gen.DeviceType
 import app.compote.protocol.gen.Envelope
 import app.compote.protocol.gen.Identity
@@ -123,6 +124,8 @@ class InteropPairingServerTest {
             var peerModel: String
             var notifDismissKey: String
             var notifDismissAction: String
+            var clipRecvText: String
+            var clipRecvAtMs: Long
             (ss.accept() as SSLSocket).use { socket ->
                 socket.soTimeout = 120_000
                 val est = Connection.establishOrPair(socket, identity, local, store)
@@ -195,6 +198,29 @@ class InteropPairingServerTest {
                 assertEquals(NotificationAction.Action.ACTION_DISMISS, actEnv.notificationAction.action,
                     "NotificationAction must be ACTION_DISMISS")
                 log("notif: sent Notification(key=notif-key-42)+Removed(key=notif-key-7), recv Action=$notifDismissAction key=$notifDismissKey")
+
+                // --- Stage 4d: clipboard round-trip (§8.6) --------------------------------------
+                // JVM (phone role) sends a Clipboard{text, at_ms} with known values; the Swift side
+                // asserts it byte-exact. Swift then sends its own Clipboard back, which the JVM
+                // asserts here byte-exact (text + at_ms), proving the bidirectional round-trip.
+                FrameStream.write(
+                    socket.outputStream,
+                    Envelope.newBuilder().setProtocolVersion(1)
+                        .setClipboard(
+                            Clipboard.newBuilder()
+                                .setText("copy from phone ✂️")
+                                .setAtMs(1722355260000L),
+                        )
+                        .build(),
+                )
+                val clipEnv = FrameStream.read(socket.inputStream)
+                    ?: error("peer closed before sending Clipboard")
+                require(clipEnv.hasClipboard()) { "expected Clipboard, got ${clipEnv.bodyCase}" }
+                clipRecvText = clipEnv.clipboard.text
+                clipRecvAtMs = clipEnv.clipboard.atMs
+                assertEquals("copy from mac", clipRecvText, "Clipboard text must round-trip byte-exact")
+                assertEquals(1722355320000L, clipRecvAtMs, "Clipboard at_ms must round-trip byte-exact")
+                log("clip: sent Clipboard(phone), recv Clipboard text='$clipRecvText' at_ms=$clipRecvAtMs")
             }
 
             writeAtomic(
@@ -209,7 +235,9 @@ class InteropPairingServerTest {
                     "ping-recv=$pingMsg\n" +
                     "battery-sent=77/true/true\n" +
                     "notif-sent=notif-key-42/notif-key-7\n" +
-                    "notif-dismiss=$notifDismissKey/$notifDismissAction\n").toByteArray(),
+                    "notif-dismiss=$notifDismissKey/$notifDismissAction\n" +
+                    "clip-sent=copy from phone ✂️/1722355260000\n" +
+                    "clip-recv=$clipRecvText/$clipRecvAtMs\n").toByteArray(),
             )
             assertTrue(store.pinned(clientId) != null, "client must remain pinned")
         }

@@ -36,6 +36,7 @@ public  final class Envelope extends
     NOTIFICATION(24),
     NOTIFICATION_REMOVED(25),
     NOTIFICATION_ACTION(26),
+    CLIPBOARD(27),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -62,6 +63,7 @@ public  final class Envelope extends
         case 24: return NOTIFICATION;
         case 25: return NOTIFICATION_REMOVED;
         case 26: return NOTIFICATION_ACTION;
+        case 27: return CLIPBOARD;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -756,6 +758,58 @@ public  final class Envelope extends
    */
   private void clearNotificationAction() {
     if (bodyCase_ == 26) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int CLIPBOARD_FIELD_NUMBER = 27;
+  /**
+   * <code>.compote.v1.Clipboard clipboard = 27;</code>
+   */
+  @java.lang.Override
+  public boolean hasClipboard() {
+    return bodyCase_ == 27;
+  }
+  /**
+   * <code>.compote.v1.Clipboard clipboard = 27;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.Clipboard getClipboard() {
+    if (bodyCase_ == 27) {
+       return (app.compote.protocol.gen.Clipboard) body_;
+    }
+    return app.compote.protocol.gen.Clipboard.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.Clipboard clipboard = 27;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setClipboard(app.compote.protocol.gen.Clipboard value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 27;
+  }
+  /**
+   * <code>.compote.v1.Clipboard clipboard = 27;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeClipboard(app.compote.protocol.gen.Clipboard value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 27 &&
+        body_ != app.compote.protocol.gen.Clipboard.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.Clipboard.newBuilder((app.compote.protocol.gen.Clipboard) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 27;
+  }
+  /**
+   * <code>.compote.v1.Clipboard clipboard = 27;</code>
+   */
+  private void clearClipboard() {
+    if (bodyCase_ == 27) {
       bodyCase_ = 0;
       body_ = null;
     }
@@ -1511,6 +1565,54 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <code>.compote.v1.Clipboard clipboard = 27;</code>
+     */
+    @java.lang.Override
+    public boolean hasClipboard() {
+      return instance.hasClipboard();
+    }
+    /**
+     * <code>.compote.v1.Clipboard clipboard = 27;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.Clipboard getClipboard() {
+      return instance.getClipboard();
+    }
+    /**
+     * <code>.compote.v1.Clipboard clipboard = 27;</code>
+     */
+    public Builder setClipboard(app.compote.protocol.gen.Clipboard value) {
+      copyOnWrite();
+      instance.setClipboard(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.Clipboard clipboard = 27;</code>
+     */
+    public Builder setClipboard(
+        app.compote.protocol.gen.Clipboard.Builder builderForValue) {
+      copyOnWrite();
+      instance.setClipboard(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.Clipboard clipboard = 27;</code>
+     */
+    public Builder mergeClipboard(app.compote.protocol.gen.Clipboard value) {
+      copyOnWrite();
+      instance.mergeClipboard(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.Clipboard clipboard = 27;</code>
+     */
+    public Builder clearClipboard() {
+      copyOnWrite();
+      instance.clearClipboard();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:compote.v1.Envelope)
   }
   @java.lang.Override
@@ -1542,11 +1644,12 @@ public  final class Envelope extends
             app.compote.protocol.gen.Notification.class,
             app.compote.protocol.gen.NotificationRemoved.class,
             app.compote.protocol.gen.NotificationAction.class,
+            app.compote.protocol.gen.Clipboard.class,
           };
           java.lang.String info =
-              "\u0000\r\u0001\u0000\u0001\u001a\r\u0000\u0000\u0000\u0001\u000b\u0002\u0208\u0010" +
-              "<\u0000\u0011<\u0000\u0012<\u0000\u0013<\u0000\u0014<\u0000\u0015<\u0000\u0016<\u0000" +
-              "\u0017<\u0000\u0018<\u0000\u0019<\u0000\u001a<\u0000";
+              "\u0000\u000e\u0001\u0000\u0001\u001b\u000e\u0000\u0000\u0000\u0001\u000b\u0002\u0208" +
+              "\u0010<\u0000\u0011<\u0000\u0012<\u0000\u0013<\u0000\u0014<\u0000\u0015<\u0000\u0016" +
+              "<\u0000\u0017<\u0000\u0018<\u0000\u0019<\u0000\u001a<\u0000\u001b<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

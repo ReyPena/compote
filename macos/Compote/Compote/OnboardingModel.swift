@@ -108,6 +108,11 @@ final class OnboardingModel {
     /// thus never touching `UNUserNotificationCenter`) just to remove nothing.
     @ObservationIgnored private var _notifier: NotificationPresenting?
 
+    /// Bidirectional clipboard sync. Owned here so it starts/stops with the live session AND the
+    /// `clipboard` capability (never runs when the capability is off). `@ObservationIgnored` — session
+    /// plumbing, not observable UI state.
+    @ObservationIgnored private let clipboardSync = ClipboardSync()
+
     /// Native macOS notification presenter for mirrored phone notifications. Created lazily on first
     /// use (the first mirrored notification / the first time the phone shares notifications) so a
     /// normal launch never touches `UNUserNotificationCenter` until it's needed.
@@ -264,6 +269,7 @@ final class OnboardingModel {
     private func startLiveSession(_ channel: LiveChannel?) {
         liveSession?.end()
         liveSession = nil
+        clipboardSync.stop()   // no clipboard sync until a fresh CapabilityUpdate re-enables it.
         guard let channel else { return }   // loopback / channel-less reconnect: connected, no live loop.
         liveSession = LiveSession(
             channel: channel,
@@ -279,6 +285,9 @@ final class OnboardingModel {
             onNotificationRemoved: { [weak self] key in
                 Task { @MainActor in self?.handleNotificationRemoved(key: key) }
             },
+            onClipboard: { [weak self] text, _ in
+                Task { @MainActor in self?.handleInboundClipboard(text: text) }
+            },
             onDrop: { [weak self] in
                 Task { @MainActor in self?.sessionDropped() }
             })
@@ -291,6 +300,21 @@ final class OnboardingModel {
         let wasEnabled = appState?.notificationsEnabled ?? false
         appState?.updateEnabledCapabilities(caps)
         if !wasEnabled, appState?.notificationsEnabled == true { notifier.requestAuthorization() }
+        // Start/stop clipboard sync strictly with the live `clipboard` capability. Requires a live
+        // session (the outbound seam) — a channel-less loopback reconnect stays clipboard-inert.
+        if appState?.clipboardEnabled == true, let session = liveSession {
+            clipboardSync.start(sender: session)
+        } else {
+            clipboardSync.stop()
+        }
+    }
+
+    /// Inbound `Clipboard` from the phone: apply it to the pasteboard via `ClipboardSync` (which also
+    /// arms the loop guard so the poller doesn't echo it back). Gated on the live `clipboard`
+    /// capability; text is NEVER logged.
+    private func handleInboundClipboard(text: String) {
+        guard appState?.clipboardEnabled == true else { return }
+        clipboardSync.apply(text: text)
     }
 
     /// A mirrored notification arrived from the phone: record it in the in-memory recent list and
@@ -331,6 +355,7 @@ final class OnboardingModel {
     /// pin + device info. Auto-reconnect stays enabled, so the phone reappearing re-links.
     private func sessionDropped() {
         liveSession = nil
+        clipboardSync.stop()
         appState?.peerWentOffline()
     }
 
@@ -340,6 +365,7 @@ final class OnboardingModel {
         userDisconnected = true
         liveSession?.end()
         liveSession = nil
+        clipboardSync.stop()
         appState?.peerWentOffline()
     }
 
@@ -360,6 +386,7 @@ final class OnboardingModel {
         reconnectTimeoutTask = nil
         liveSession?.end()
         liveSession = nil
+        clipboardSync.stop()
         pairing.cancel()
         if !connectedDeviceID.isEmpty { trustStore.unpin(deviceID: connectedDeviceID) }
         connectedDeviceID = ""
