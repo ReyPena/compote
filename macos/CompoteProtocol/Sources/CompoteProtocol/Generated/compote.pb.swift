@@ -277,6 +277,46 @@ public nonisolated struct CompoteEnvelope: Sendable {
     set {body = .clipboard(newValue)}
   }
 
+  public var fileOffer: CompoteFileOffer {
+    get {
+      if case .fileOffer(let v)? = body {return v}
+      return CompoteFileOffer()
+    }
+    set {body = .fileOffer(newValue)}
+  }
+
+  public var fileAccept: CompoteFileAccept {
+    get {
+      if case .fileAccept(let v)? = body {return v}
+      return CompoteFileAccept()
+    }
+    set {body = .fileAccept(newValue)}
+  }
+
+  public var fileChunk: CompoteFileChunk {
+    get {
+      if case .fileChunk(let v)? = body {return v}
+      return CompoteFileChunk()
+    }
+    set {body = .fileChunk(newValue)}
+  }
+
+  public var fileComplete: CompoteFileComplete {
+    get {
+      if case .fileComplete(let v)? = body {return v}
+      return CompoteFileComplete()
+    }
+    set {body = .fileComplete(newValue)}
+  }
+
+  public var fileCancel: CompoteFileCancel {
+    get {
+      if case .fileCancel(let v)? = body {return v}
+      return CompoteFileCancel()
+    }
+    set {body = .fileCancel(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Body: Equatable, Sendable {
@@ -292,6 +332,11 @@ public nonisolated struct CompoteEnvelope: Sendable {
     case notificationRemoved(CompoteNotificationRemoved)
     case notificationAction(CompoteNotificationAction)
     case clipboard(CompoteClipboard)
+    case fileOffer(CompoteFileOffer)
+    case fileAccept(CompoteFileAccept)
+    case fileChunk(CompoteFileChunk)
+    case fileComplete(CompoteFileComplete)
+    case fileCancel(CompoteFileCancel)
 
   }
 
@@ -591,6 +636,100 @@ public nonisolated struct CompoteClipboard: Sendable {
   public init() {}
 }
 
+/// Step 1: an offer to send one file. sha256 is the digest of the ENTIRE source file, enabling
+/// end-to-end verification and letting the receiver decide resume validity (unchanged source).
+public nonisolated struct CompoteFileOffer: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// opaque id correlating all messages for this transfer
+  public var transferID: String = String()
+
+  /// suggested file name; the RECEIVER MUST sanitize to a basename
+  public var name: String = String()
+
+  /// total file size in bytes (>= 0)
+  public var size: Int64 = 0
+
+  /// advisory MIME type (may be empty)
+  public var mime: String = String()
+
+  /// SHA-256 of the whole file, exactly 32 bytes
+  public var sha256: Data = Data()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Step 2: the receiver accepts and states where the sender should begin. resume_offset = 0 for a
+/// fresh transfer; otherwise the byte length of an existing matching temp part (same name + same
+/// sha256) the receiver already holds, so the sender skips the already-received prefix.
+public nonisolated struct CompoteFileAccept: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var transferID: String = String()
+
+  /// 0..size; sender streams FileChunks starting at this byte offset
+  public var resumeOffset: Int64 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Step 3: one chunk of file bytes. offset is the absolute byte position of `data` within the file;
+/// chunks are contiguous and in order. ~64 KiB per chunk (bounded memory; never buffer whole file).
+public nonisolated struct CompoteFileChunk: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var transferID: String = String()
+
+  /// absolute byte offset of this chunk within the file
+  public var offset: Int64 = 0
+
+  /// chunk payload
+  public var data: Data = Data()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Step 4: the sender has transmitted every byte through end-of-file. The receiver now verifies.
+public nonisolated struct CompoteFileComplete: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var transferID: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Sent by EITHER side to abort a transfer. The receiver deletes its temp part on receipt/decline.
+public nonisolated struct CompoteFileCancel: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var transferID: String = String()
+
+  /// short human/diagnostic reason (may be empty); never file content
+  public var reason: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "compote.v1"
@@ -609,7 +748,7 @@ nonisolated extension CompotePairingRejectReason: SwiftProtobuf._ProtoNameProvid
 
 nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Envelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}protocol_version\0\u{3}message_id\0\u{2}\u{e}identity\0\u{1}ping\0\u{1}battery\0\u{3}pairing_request\0\u{3}pairing_response\0\u{3}pairing_confirm\0\u{3}capability_update\0\u{3}capability_request\0\u{1}notification\0\u{3}notification_removed\0\u{3}notification_action\0\u{1}clipboard\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}protocol_version\0\u{3}message_id\0\u{2}\u{e}identity\0\u{1}ping\0\u{1}battery\0\u{3}pairing_request\0\u{3}pairing_response\0\u{3}pairing_confirm\0\u{3}capability_update\0\u{3}capability_request\0\u{1}notification\0\u{3}notification_removed\0\u{3}notification_action\0\u{1}clipboard\0\u{3}file_offer\0\u{3}file_accept\0\u{3}file_chunk\0\u{3}file_complete\0\u{3}file_cancel\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -775,6 +914,71 @@ nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._Mes
           self.body = .clipboard(v)
         }
       }()
+      case 28: try {
+        var v: CompoteFileOffer?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .fileOffer(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .fileOffer(v)
+        }
+      }()
+      case 29: try {
+        var v: CompoteFileAccept?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .fileAccept(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .fileAccept(v)
+        }
+      }()
+      case 30: try {
+        var v: CompoteFileChunk?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .fileChunk(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .fileChunk(v)
+        }
+      }()
+      case 31: try {
+        var v: CompoteFileComplete?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .fileComplete(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .fileComplete(v)
+        }
+      }()
+      case 32: try {
+        var v: CompoteFileCancel?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .fileCancel(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .fileCancel(v)
+        }
+      }()
       default: break
       }
     }
@@ -839,6 +1043,26 @@ nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._Mes
     case .clipboard?: try {
       guard case .clipboard(let v)? = self.body else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 27)
+    }()
+    case .fileOffer?: try {
+      guard case .fileOffer(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 28)
+    }()
+    case .fileAccept?: try {
+      guard case .fileAccept(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 29)
+    }()
+    case .fileChunk?: try {
+      guard case .fileChunk(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 30)
+    }()
+    case .fileComplete?: try {
+      guard case .fileComplete(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 31)
+    }()
+    case .fileCancel?: try {
+      guard case .fileCancel(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 32)
     }()
     case nil: break
     }
@@ -1338,6 +1562,196 @@ nonisolated extension CompoteClipboard: SwiftProtobuf.Message, SwiftProtobuf._Me
   public static func ==(lhs: CompoteClipboard, rhs: CompoteClipboard) -> Bool {
     if lhs.text != rhs.text {return false}
     if lhs.atMs != rhs.atMs {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompoteFileOffer: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FileOffer"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}transfer_id\0\u{1}name\0\u{1}size\0\u{1}mime\0\u{1}sha256\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.transferID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self.size) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.mime) }()
+      case 5: try { try decoder.decodeSingularBytesField(value: &self.sha256) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.transferID.isEmpty {
+      try visitor.visitSingularStringField(value: self.transferID, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if self.size != 0 {
+      try visitor.visitSingularInt64Field(value: self.size, fieldNumber: 3)
+    }
+    if !self.mime.isEmpty {
+      try visitor.visitSingularStringField(value: self.mime, fieldNumber: 4)
+    }
+    if !self.sha256.isEmpty {
+      try visitor.visitSingularBytesField(value: self.sha256, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompoteFileOffer, rhs: CompoteFileOffer) -> Bool {
+    if lhs.transferID != rhs.transferID {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.size != rhs.size {return false}
+    if lhs.mime != rhs.mime {return false}
+    if lhs.sha256 != rhs.sha256 {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompoteFileAccept: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FileAccept"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}transfer_id\0\u{3}resume_offset\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.transferID) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self.resumeOffset) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.transferID.isEmpty {
+      try visitor.visitSingularStringField(value: self.transferID, fieldNumber: 1)
+    }
+    if self.resumeOffset != 0 {
+      try visitor.visitSingularInt64Field(value: self.resumeOffset, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompoteFileAccept, rhs: CompoteFileAccept) -> Bool {
+    if lhs.transferID != rhs.transferID {return false}
+    if lhs.resumeOffset != rhs.resumeOffset {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompoteFileChunk: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FileChunk"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}transfer_id\0\u{1}offset\0\u{1}data\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.transferID) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self.offset) }()
+      case 3: try { try decoder.decodeSingularBytesField(value: &self.data) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.transferID.isEmpty {
+      try visitor.visitSingularStringField(value: self.transferID, fieldNumber: 1)
+    }
+    if self.offset != 0 {
+      try visitor.visitSingularInt64Field(value: self.offset, fieldNumber: 2)
+    }
+    if !self.data.isEmpty {
+      try visitor.visitSingularBytesField(value: self.data, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompoteFileChunk, rhs: CompoteFileChunk) -> Bool {
+    if lhs.transferID != rhs.transferID {return false}
+    if lhs.offset != rhs.offset {return false}
+    if lhs.data != rhs.data {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompoteFileComplete: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FileComplete"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}transfer_id\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.transferID) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.transferID.isEmpty {
+      try visitor.visitSingularStringField(value: self.transferID, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompoteFileComplete, rhs: CompoteFileComplete) -> Bool {
+    if lhs.transferID != rhs.transferID {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompoteFileCancel: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FileCancel"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}transfer_id\0\u{1}reason\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.transferID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.reason) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.transferID.isEmpty {
+      try visitor.visitSingularStringField(value: self.transferID, fieldNumber: 1)
+    }
+    if !self.reason.isEmpty {
+      try visitor.visitSingularStringField(value: self.reason, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompoteFileCancel, rhs: CompoteFileCancel) -> Bool {
+    if lhs.transferID != rhs.transferID {return false}
+    if lhs.reason != rhs.reason {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

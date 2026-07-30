@@ -35,6 +35,10 @@ final class LiveSession: @unchecked Sendable {
     /// An inbound `Clipboard{text, at_ms}` (phone → Mac). Delivered off-main; the app hops to the
     /// main actor at the call site to apply it to the pasteboard. Text is NEVER logged here.
     private let onClipboard: @Sendable (String, Int64) -> Void
+    /// An inbound file-transfer frame (`FileOffer/Accept/Chunk/Complete/Cancel`), handed to the file
+    /// service off-main IN ARRIVAL ORDER (never reordered — chunk offsets are contiguous). File bytes
+    /// are NEVER logged here.
+    private let onFileFrame: @Sendable (CompoteEnvelope) -> Void
     private let onDrop: @Sendable () -> Void
 
     private let lock = NSLock()
@@ -59,6 +63,7 @@ final class LiveSession: @unchecked Sendable {
          onNotification: @escaping @Sendable (MirroredNotification) -> Void = { _ in },
          onNotificationRemoved: @escaping @Sendable (String) -> Void = { _ in },
          onClipboard: @escaping @Sendable (String, Int64) -> Void = { _, _ in },
+         onFileFrame: @escaping @Sendable (CompoteEnvelope) -> Void = { _ in },
          onDrop: @escaping @Sendable () -> Void) {
         self.channel = channel
         self.onBattery = onBattery
@@ -66,6 +71,7 @@ final class LiveSession: @unchecked Sendable {
         self.onNotification = onNotification
         self.onNotificationRemoved = onNotificationRemoved
         self.onClipboard = onClipboard
+        self.onFileFrame = onFileFrame
         self.onDrop = onDrop
         start(sendHeartbeat: sendHeartbeat)
     }
@@ -150,6 +156,15 @@ final class LiveSession: @unchecked Sendable {
         _ = send(env)
     }
 
+    /// Serialized write of one file-transfer frame (PROTOCOL.md §8.7 — bidirectional), used by
+    /// `FileTransferService` via the `FileFrameChannel` bridge so file chunks can never interleave
+    /// mid-frame with a heartbeat ping. Throws on a dead session / transport failure so the engine
+    /// unwinds (retaining a receive part for resume). File bytes are NEVER logged.
+    func sendFileFrame(_ env: CompoteEnvelope) throws {
+        if isEnded { throw FileTransferError.noSession }
+        if !send(env) { throw FileTransferError.noSession }
+    }
+
     /// Serialized frame write shared by every outbound path. Returns false on transport failure.
     private func send(_ env: CompoteEnvelope) -> Bool {
         writeLock.lock(); defer { writeLock.unlock() }
@@ -196,6 +211,10 @@ final class LiveSession: @unchecked Sendable {
             // Phone → Mac clipboard. Apply on the main actor at the call site; loop-prevention
             // (record as last-applied + advance the poller baseline) lives in `ClipboardSync`.
             onClipboard(c.text, c.atMs)
+        case .fileOffer, .fileAccept, .fileChunk, .fileComplete, .fileCancel:
+            // File-transfer frames (PROTOCOL.md §8.7): forward IN ARRIVAL ORDER to the file service's
+            // bridge channel. Gating on the `files` capability + destination/size policy lives there.
+            onFileFrame(env)
         default:
             break   // ping / identity / pairing / request / action / unknown — nothing to do here.
         }
@@ -228,3 +247,6 @@ final class LiveSession: @unchecked Sendable {
         channel.connection?.cancel()
     }
 }
+
+/// `LiveSession` is the live outbound seam for file frames.
+extension LiveSession: FileFrameSending {}

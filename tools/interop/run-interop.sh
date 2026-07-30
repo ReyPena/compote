@@ -230,6 +230,50 @@ phase_c
 echo
 
 # =================================================================================================
+# Phase D — file transfer engine: round-trip (both directions) + interrupt/resume (§8.7).
+# =================================================================================================
+D_DIR="$(mktemp -d "${TMPDIR:-/tmp}/compote-interop-files.XXXXXX")"
+D_JVM_LOG="$D_DIR/jvm.log"; D_SWIFT_LOG="$D_DIR/swift.log"
+echo "[Phase D] file transfer — round-trip + resume over encrypted TLS ..."
+echo "  workdir: $D_DIR"
+run_scenario "$D_DIR" \
+    "app.compote.transport.InteropFilesServerTest" \
+    "InteropFilesClientTests" \
+    "$D_JVM_LOG" "$D_SWIFT_LOG"
+
+phase_d() {
+    [ "$SCENARIO_SWIFT_RC" -eq 0 ] || { fail_phase D "Swift files test exited non-zero ($SCENARIO_SWIFT_RC)" "$D_JVM_LOG" "$D_SWIFT_LOG"; return; }
+    [ "$SCENARIO_JVM_RC"   -eq 0 ] || { fail_phase D "JVM files test exited non-zero ($SCENARIO_JVM_RC)" "$D_JVM_LOG" "$D_SWIFT_LOG"; return; }
+    local f
+    for f in jvm-files-result.txt swift-files-result.txt; do
+        [ -s "$D_DIR/$f" ] || { fail_phase D "missing/empty coordination file: $f" "$D_JVM_LOG" "$D_SWIFT_LOG"; return; }
+    done
+
+    # Round-trip JVM->Swift: the SHA-256 Swift received must equal the SHA-256 the JVM sent, and the
+    # received bytes must equal the regenerated source (rt-bytes-ok=true) — byte-exact interop.
+    local jvm_rt_sha swift_rt_sha
+    jvm_rt_sha="$(grep '^rt-sent=' "$D_DIR/jvm-files-result.txt" | head -1 | cut -d= -f2 | cut -d/ -f1)"
+    swift_rt_sha="$(grep '^rt-recv=' "$D_DIR/swift-files-result.txt" | head -1 | cut -d= -f2 | cut -d/ -f1)"
+    if [ -z "$jvm_rt_sha" ] || [ "$jvm_rt_sha" != "$swift_rt_sha" ]; then
+        fail_phase D "round-trip SHA mismatch: jvm-sent='$jvm_rt_sha' swift-recv='$swift_rt_sha'" "$D_JVM_LOG" "$D_SWIFT_LOG"; return
+    fi
+    grep -q "^rt-bytes-ok=true" "$D_DIR/swift-files-result.txt" || { fail_phase D "Swift did not verify rt.bin bytes" "$D_JVM_LOG" "$D_SWIFT_LOG"; return; }
+    echo "  D1 round-trip JVM->Swift (256 KiB) — hash + bytes verified .. PASS  (sha=${jvm_rt_sha:0:12}…)"
+
+    # Reverse direction Swift->JVM: the JVM received + verified rev.bin byte-exact.
+    grep -q "^rev-bytes-ok=true" "$D_DIR/jvm-files-result.txt" || { fail_phase D "JVM did not verify rev.bin bytes (reverse direction)" "$D_JVM_LOG" "$D_SWIFT_LOG"; return; }
+    echo "  D2 reverse Swift->JVM (192 KiB) — hash + bytes verified .... PASS"
+
+    # Resume: after a mid-transfer interrupt, the Swift receiver replied FileAccept{resume_offset=
+    # 131072} and the final file verified byte-exact — the already-received 128 KiB prefix was skipped.
+    grep -q "^res-resume-offset=131072" "$D_DIR/swift-files-result.txt" || { fail_phase D "resume_offset was not 131072 (prefix not skipped)" "$D_JVM_LOG" "$D_SWIFT_LOG"; return; }
+    grep -q "^res-bytes-ok=true" "$D_DIR/swift-files-result.txt" || { fail_phase D "resumed res.bin did not verify byte-exact" "$D_JVM_LOG" "$D_SWIFT_LOG"; return; }
+    echo "  D3 resume — interrupt@128KiB, resume_offset=131072, verified PASS"
+}
+phase_d
+echo
+
+# =================================================================================================
 # Summary
 # =================================================================================================
 echo "== summary =="
@@ -238,6 +282,7 @@ if [ "$FAILED" -eq 0 ]; then
     echo "Phase B (discover / SAS pair / reconnect / session) ... PASS"
     echo "         live SAS (byte-identical both stacks): ${B_SAS:-?}"
     echo "Phase C (QR-token pairing) ............................ PASS"
+    echo "Phase D (file transfer: round-trip + resume, §8.7) ... PASS"
     echo
     echo "RESULT: PASS — JVM <-> Swift complete the full M1 sequence over localhost"
     exit 0

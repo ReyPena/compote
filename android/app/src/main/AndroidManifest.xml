@@ -40,6 +40,28 @@
             </intent-filter>
         </activity>
 
+        <!-- Share target (Files capability): another app's Share sheet → send the shared file(s) to
+             the paired Mac over the live session. UI-less; brings MainActivity forward for progress.
+             Gated at runtime on files-enabled + connected (ShareReceiverActivity / FileTransferBridge). -->
+        <activity
+            android:name=".ShareReceiverActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:label="Send to Mac (Compote)">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
         <!-- Notification-mirroring listener: maps posted/removed notifications to the session and
              cancels on an inbound Mac DISMISS. Gated by notification-access + the notifications
              capability + a live session (see CompoteNotificationListenerService / NotificationBridge).

@@ -20,8 +20,10 @@ struct MenuBarContent: View {
 
         Button("Open Compote") { activateAndOpenOnboarding() }
 
-        Button("Send File…") { /* placeholder — plugin sub-project */ }
-            .disabled(true)
+        // Files ride the Connected screen's drop zone / picker; the menu just brings that window
+        // forward. Enabled only while the phone shares `files` over a live session.
+        Button("Send File…") { activateAndOpenOnboarding() }
+            .disabled(!model.filesEnabled)
 
         #if DEBUG
         Menu("Demo: connection state") {

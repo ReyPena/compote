@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The Connected home screen (post-pair main window). Fixes the "stuck on You're paired" screen by
 /// giving the pairing a real destination: the phone's identity + live battery + connection status +
@@ -19,6 +20,12 @@ struct ConnectedView: View {
     var onAskCapability: (String) -> Void = { _ in }
     /// A mirrored notification's Dismiss control: dismiss it on the Mac AND on the phone (by key).
     var onDismissNotification: (String) -> Void = { _ in }
+    /// The drop zone's "Send file…" button → present an `NSOpenPanel`.
+    var onSendFile: () -> Void = {}
+    /// Files dropped onto the drop zone → offer + stream them to the phone.
+    var onDropFiles: ([URL]) -> Void = { _ in }
+    /// The transfer card's Cancel control → cancel the in-flight transfer.
+    var onCancelTransfer: () -> Void = {}
 
     /// `.confirmationDialog` presentation (Disconnect / Forget).
     @State private var confirmDisconnect = false
@@ -42,6 +49,16 @@ struct ConnectedView: View {
                         requested: model.requestedCapabilities,
                         canAsk: isLive,
                         onAsk: onAskCapability)
+            // File transfer: an in-flight transfer's progress+cancel, else a Finder drop zone +
+            // "Send file…". Shown only while the phone shares `files` (gated on the capability).
+            if model.filesEnabled {
+                FileTransferPanel(peerName: peerName,
+                                  transfer: model.activeTransfer,
+                                  canSend: isLive,
+                                  onSendFile: onSendFile,
+                                  onDropFiles: onDropFiles,
+                                  onCancel: onCancelTransfer)
+            }
             // Only surface mirrored notifications when the phone currently shares them.
             if model.notificationsEnabled {
                 RecentNotificationsPanel(notifications: model.recentNotifications,
@@ -510,4 +527,232 @@ private struct RecentNotificationsPanel: View {
         let app = notification.app.isEmpty ? "Phone" : notification.app
         return "\(app) notification. \(notification.title). \(notification.text)"
     }
+}
+
+// MARK: - File transfer
+
+/// The Connected screen's file-transfer surface (§7.5). Idle: a Finder drop zone + a "Send file…"
+/// button (both send a picked/dropped file to the phone). Busy: a progress card (name + bar + byte
+/// counts) with a Cancel control, or a terminal result line. Purely a projection of
+/// `AppState.activeTransfer` + injected closures — never stores transfer truth, renders offscreen.
+private struct FileTransferPanel: View {
+    let peerName: String
+    let transfer: FileTransferProgress?
+    /// Whether a send can start right now (live session + files enabled).
+    let canSend: Bool
+    let onSendFile: () -> Void
+    let onDropFiles: ([URL]) -> Void
+    let onCancel: () -> Void
+
+    @Environment(\.compoteSnapshotMode) private var snapshotMode
+    @State private var isTargeted = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Files").font(.headline)
+            Group {
+                if let transfer, !transfer.isTerminal {
+                    progressCard(transfer)
+                } else if let transfer, transfer.isTerminal {
+                    resultCard(transfer)
+                } else {
+                    dropZone
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 16))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: Idle — drop zone + Send file…
+
+    private var dropZone: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.up.doc.on.clipboard")
+                    .font(.system(size: 22))
+                    .foregroundStyle(isTargeted ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Drag a file here to send to \(peerName)")
+                        .font(.body.weight(.medium))
+                    Text(canSend ? "Or choose one with Send file…"
+                                 : "Reconnect to send a file")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                sendButton
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                    .foregroundStyle(isTargeted ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+            )
+            .background(isTargeted ? Compote.Palette.cta.opacity(0.08) : Color.clear,
+                        in: .rect(cornerRadius: 12))
+        }
+        // `.onDrop` isn't composited by the offscreen snapshot renderer (draws a spurious drop-target
+        // artifact), so it's attached only in the live app; the snapshot shows the static zone.
+        .modifier(DropTarget(enabled: canSend && !snapshotMode, isTargeted: $isTargeted,
+                             onURLs: loadURLs))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Send a file to \(peerName). Drag a file here or use Send file.")
+    }
+
+    @ViewBuilder private var sendButton: some View {
+        // `.buttonStyle` needs a hosting window; the offscreen snapshot path draws a styled label.
+        if snapshotMode {
+            sendButtonLabel
+        } else {
+            Button(action: onSendFile) { sendButtonLabel }
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+                .accessibilityLabel("Send file to \(peerName)")
+        }
+    }
+
+    private var sendButtonLabel: some View {
+        Text("Send file…")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(canSend ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background((canSend ? Color.accentColor : .gray).opacity(0.12), in: .capsule)
+            .overlay(Capsule().strokeBorder((canSend ? Color.accentColor : .gray).opacity(0.30)))
+    }
+
+    private func loadURLs(_ providers: [NSItemProvider]) {
+        let box = URLCollector()
+        let group = DispatchGroup()
+        for provider in providers where provider.canLoadObject(ofClass: URL.self) {
+            group.enter()
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                if let url, url.isFileURL { box.append(url) }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) { let urls = box.all; if !urls.isEmpty { onDropFiles(urls) } }
+    }
+
+    // MARK: Busy — progress + cancel
+
+    private func progressCard(_ transfer: FileTransferProgress) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: transfer.direction == .sending ? "arrow.up.circle" : "arrow.down.circle")
+                .font(.system(size: 22))
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(transfer.name).font(.body.weight(.medium)).lineLimit(1)
+                progressBar(transfer.fraction)
+                Text(byteLine(transfer)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+            cancelControl
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(transfer.direction == .sending ? "Sending" : "Receiving") \(transfer.name), \(Int(transfer.fraction * 100)) percent")
+    }
+
+    @ViewBuilder private var cancelControl: some View {
+        if snapshotMode {
+            Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(.tertiary)
+        } else {
+            Button(action: onCancel) {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(.tertiary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cancel transfer")
+        }
+    }
+
+    private func resultCard(_ transfer: FileTransferProgress) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: resultIcon(transfer.phase))
+                .font(.system(size: 20))
+                .foregroundStyle(resultTint(transfer.phase))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(transfer.name).font(.body.weight(.medium)).lineLimit(1)
+                Text(resultText(transfer)).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(transfer.name). \(resultText(transfer))")
+    }
+
+    /// A custom-drawn determinate bar (a native `ProgressView(value:)` isn't composited by the
+    /// offscreen snapshot renderer). Track + green fill, proportional to `fraction`.
+    private func progressBar(_ fraction: Double) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                Capsule().fill(Compote.Palette.statusConnected)
+                    .frame(width: max(0, min(1, fraction)) * geo.size.width)
+            }
+        }
+        .frame(height: 6)
+    }
+
+    private func byteLine(_ t: FileTransferProgress) -> String {
+        let done = ByteCountFormatter.string(fromByteCount: t.bytesTransferred, countStyle: .file)
+        let total = ByteCountFormatter.string(fromByteCount: t.totalBytes, countStyle: .file)
+        let verb = t.direction == .sending ? "Sending" : "Receiving"
+        return "\(verb) · \(done) of \(total)"
+    }
+
+    private func resultIcon(_ phase: FileTransferProgress.Phase) -> String {
+        switch phase {
+        case .completed: return "checkmark.circle.fill"
+        case .cancelled, .interrupted: return "xmark.circle.fill"
+        default: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private func resultTint(_ phase: FileTransferProgress.Phase) -> Color {
+        switch phase {
+        case .completed: return Compote.Palette.statusConnected
+        case .cancelled, .interrupted: return Compote.Palette.statusOffline
+        default: return Compote.Palette.statusError
+        }
+    }
+
+    private func resultText(_ t: FileTransferProgress) -> String {
+        switch t.phase {
+        case .completed: return t.direction == .sending ? "Sent to \(peerName)" : "Saved to Downloads"
+        case .cancelled: return "Cancelled"
+        case .interrupted: return "Interrupted — will resume when reconnected"
+        case .failed: return "Couldn't complete the transfer"
+        default: return ""
+        }
+    }
+}
+
+/// Attaches the Finder drop target only when `enabled` (live app + files sendable). Extracted so the
+/// offscreen snapshot path can omit `.onDrop` entirely (which the renderer doesn't composite).
+private struct DropTarget: ViewModifier {
+    let enabled: Bool
+    @Binding var isTargeted: Bool
+    let onURLs: ([NSItemProvider]) -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
+                onURLs(providers); return true
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// Thread-safe accumulator for the async `NSItemProvider.loadObject` callbacks.
+private final class URLCollector: @unchecked Sendable {
+    private let lock = NSLock(); private var urls: [URL] = []
+    func append(_ url: URL) { lock.lock(); urls.append(url); lock.unlock() }
+    var all: [URL] { lock.lock(); defer { lock.unlock() }; return urls }
 }

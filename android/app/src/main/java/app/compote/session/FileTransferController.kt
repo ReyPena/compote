@@ -1,0 +1,248 @@
+package app.compote.session
+
+import app.compote.protocol.gen.Envelope
+import app.compote.protocol.gen.FileCancel
+import app.compote.transport.FileName
+import app.compote.transport.FileReceiver
+import app.compote.transport.FileSender
+import app.compote.transport.TransferProgress
+import app.compote.transport.TransferResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * The Android-free core of the phone's file feature: it drives the blocking `:core:transport` engine
+ * ([FileSender] / [FileReceiver]) over per-transfer [QueueFrameChannel]s, gated on the `files`
+ * capability + a live session. It NEVER reads the socket (the [SessionChannel] reader owns that): the
+ * [FilePlugin] feeds inbound File* frames in via [onInboundFrame]; this demuxes them by `transfer_id`.
+ *
+ * Receive: an inbound `FileOffer` (when enabled + connected) spawns a [FileReceiver] writing a temp
+ * part into [stagingDir] (app cache — NOT world-readable) and, on verify + atomic rename, publishes
+ * the finished file to the user's Downloads via [store]. A size-cap / free-space precheck declines an
+ * over-large / no-room offer (engine emits `FileCancel`; nothing is written). Send: [sendFile] stages
+ * the picked content to a temp file (streamed — never fully in memory), then a [FileSender] offers +
+ * streams it. Both directions report progress and support [cancel] (which cleans up any temp part).
+ *
+ * Everything runs off the caller's thread on [executor]; state snapshots are emitted via [onUpdate].
+ * PRIVACY: no file contents or paths are logged — only ids + sizes surface anywhere.
+ */
+public class FileTransferController(
+    private val stagingDir: Path,
+    private val store: FileStore,
+    private val maxBytes: Long = FILE_MAX_BYTES,
+    private val executor: Executor = Executors.newCachedThreadPool { r ->
+        Thread(r, "file-transfer").apply { isDaemon = true }
+    },
+    private val newTransferId: () -> String = { UUID.randomUUID().toString() },
+    private val onUpdate: (List<FileTransferInfo>) -> Unit = {},
+) {
+    @Volatile private var enabled: Boolean = false
+    @Volatile private var sink: ((Envelope) -> Unit)? = null
+
+    private val channels = ConcurrentHashMap<String, Active>()
+    private val lock = Any()
+    private val transfers = LinkedHashMap<String, FileTransferInfo>()
+
+    private class Active(
+        val channel: QueueFrameChannel,
+        val mime: String,
+        val senderCancel: AtomicBoolean = AtomicBoolean(false),
+        @Volatile var lastEmitted: Long = -1L,
+    )
+
+    /**
+     * The `files` capability is enabled (toggle on AND storage permission granted). Turning it OFF
+     * cancels every in-flight transfer (notifies the peer, deletes any temp part, publishes nothing) so
+     * a running receive can't still land in Downloads after the user disabled the feature.
+     */
+    public fun setCapabilityEnabled(on: Boolean) {
+        enabled = on
+        if (!on) channels.keys.toList().forEach { cancel(it) }
+    }
+
+    /**
+     * Adopt the live session's send on connect, or clear it (null) on disconnect/drop/teardown. A
+     * disconnect poisons every in-flight transfer's channel so no engine thread hangs on a dead socket
+     * (a receiver keeps its temp part for a future resume; a sender ends Interrupted).
+     */
+    public fun setSession(send: ((Envelope) -> Unit)?) {
+        sink = send
+        if (send == null) channels.values.forEach { it.channel.poison() }
+    }
+
+    /** True iff a new outbound send may start (capability enabled AND a live session). */
+    public val isActive: Boolean get() = enabled && sink != null
+
+    // ---- inbound (from the FilePlugin, on the session reader thread) ---------------------------
+
+    /** Route one inbound File* frame: a fresh `FileOffer` starts a receive; the rest feed their transfer. */
+    public fun onInboundFrame(env: Envelope) {
+        val id = transferIdOf(env)
+        if (id.isEmpty()) return
+        val active = channels[id]
+        when {
+            active != null -> active.channel.enqueue(env)
+            env.hasFileOffer() -> startReceive(env)
+            else -> Unit // a stray frame for an unknown/finished transfer — ignore (forward-compatible)
+        }
+    }
+
+    private fun startReceive(offerEnv: Envelope) {
+        val send = sink
+        val offer = offerEnv.fileOffer
+        val id = offer.transferId
+        // Gate: only accept when the capability is on and the session is live. Decline anything else so
+        // a peer that raced the toggle-off / disconnect gets a clean FileCancel rather than a hang.
+        if (!enabled || send == null) {
+            send?.invoke(cancelEnvelope(id, "files disabled"))
+            return
+        }
+        val channel = QueueFrameChannel { env -> (sink ?: throw java.io.IOException("no session")).invoke(env) }
+        channel.enqueue(offerEnv) // seed: the engine reads the offer first
+        val active = Active(channel, offer.mime)
+        register(active, FileTransferInfo(id, FileName.sanitize(offer.name), FileDirection.INCOMING, 0, offer.size, FileStatus.ACTIVE))
+        executor.execute {
+            val result = runCatching {
+                FileReceiver.receive(
+                    channel = channel,
+                    destDir = stagingDir,
+                    tempDir = stagingDir,
+                    accept = { o -> fileOfferAcceptable(o.size, store.freeSpace(), maxBytes) },
+                    progress = progressFor(id),
+                )
+            }.getOrElse { TransferResult.Failed("receive error") }
+            finishReceive(id, active, result)
+        }
+    }
+
+    private fun finishReceive(id: String, active: Active, result: TransferResult) {
+        channels.remove(id)
+        when (result) {
+            is TransferResult.Completed -> {
+                val path = result.path
+                val published = path != null && runCatching {
+                    store.publishToDownloads(path, path.fileName.toString(), active.mime) != null
+                }.getOrDefault(false)
+                if (path != null) runCatching { Files.deleteIfExists(path) } // never leave content in cache
+                update(id) { it.copy(bytes = it.total, status = if (published) FileStatus.COMPLETED else FileStatus.FAILED) }
+            }
+            is TransferResult.Cancelled -> update(id) { it.copy(status = FileStatus.CANCELLED) }
+            else -> update(id) { it.copy(status = FileStatus.FAILED) } // Failed / Interrupted
+        }
+    }
+
+    // ---- outbound (from the UI: share target / picker) -----------------------------------------
+
+    /**
+     * Stage [source] to a temp file (streamed) and offer + stream it to the Mac. Returns the new
+     * `transfer_id`, or null if gated off, the size is unknown, or it exceeds [maxBytes]. Runs entirely
+     * off the caller's thread; progress + terminal state surface via [onUpdate].
+     */
+    public fun sendFile(source: FileSource): String? {
+        val send = sink
+        if (!enabled || send == null) return null
+        if (source.size < 0 || source.size > maxBytes) return null
+        val id = newTransferId()
+        val name = FileName.sanitize(source.displayName)
+        val channel = QueueFrameChannel { env -> (sink ?: throw java.io.IOException("no session")).invoke(env) }
+        val active = Active(channel, source.mime)
+        register(active, FileTransferInfo(id, name, FileDirection.OUTGOING, 0, source.size, FileStatus.ACTIVE))
+        executor.execute {
+            val staged: Path = try {
+                stageOutbound(source)
+            } catch (_: Throwable) {
+                channels.remove(id)
+                update(id) { it.copy(status = FileStatus.FAILED) }
+                return@execute
+            }
+            val result = runCatching {
+                FileSender.send(
+                    channel = channel,
+                    source = staged,
+                    transferId = id,
+                    name = name,
+                    mime = source.mime,
+                    cancelled = { active.senderCancel.get() },
+                    progress = progressFor(id),
+                )
+            }.getOrElse { TransferResult.Failed("send error") }
+            runCatching { Files.deleteIfExists(staged) }
+            channels.remove(id)
+            when (result) {
+                is TransferResult.Completed -> update(id) { it.copy(bytes = it.total, status = FileStatus.COMPLETED) }
+                is TransferResult.Cancelled -> update(id) { it.copy(status = FileStatus.CANCELLED) }
+                else -> update(id) { it.copy(status = FileStatus.FAILED) }
+            }
+        }
+        return id
+    }
+
+    private fun stageOutbound(source: FileSource): Path {
+        Files.createDirectories(stagingDir)
+        val tmp = Files.createTempFile(stagingDir, "send-", ".part")
+        source.openStream().use { ins -> Files.copy(ins, tmp, StandardCopyOption.REPLACE_EXISTING) }
+        return tmp
+    }
+
+    // ---- cancel --------------------------------------------------------------------------------
+
+    /**
+     * Cancel a live transfer: tell the peer (a `FileCancel`), flip the sender's cancel poll, and feed a
+     * synthetic `FileCancel` into the engine so a receiver deletes its temp part and a sender parked on
+     * the accept wakes — both end cleanly with no partial file left behind.
+     */
+    public fun cancel(id: String) {
+        val active = channels[id] ?: return
+        sink?.invoke(cancelEnvelope(id, "cancelled by user"))
+        active.senderCancel.set(true)
+        active.channel.enqueue(cancelEnvelope(id, "cancelled locally"))
+    }
+
+    // ---- snapshot / progress plumbing ----------------------------------------------------------
+
+    private fun register(active: Active, info: FileTransferInfo) {
+        channels[info.id] = active
+        synchronized(lock) { transfers[info.id] = info }
+        emit()
+    }
+
+    private fun update(id: String, f: (FileTransferInfo) -> FileTransferInfo) {
+        synchronized(lock) { transfers[id]?.let { transfers[id] = f(it) } }
+        emit()
+    }
+
+    private fun progressFor(id: String): TransferProgress = TransferProgress { bytes, total ->
+        val active = channels[id]
+        // Throttle: emit on the first byte, each ~1% (or 512 KiB), and completion — not every 64 KiB chunk.
+        val step = maxOf(total / 100, 512L * 1024)
+        if (active == null || bytes == total || bytes - active.lastEmitted >= step) {
+            active?.lastEmitted = bytes
+            update(id) { it.copy(bytes = bytes, total = total) }
+        }
+    }
+
+    private fun emit() {
+        val snapshot = synchronized(lock) { transfers.values.toList() }
+        runCatching { onUpdate(snapshot) }
+    }
+
+    /** Current snapshot of all transfers (live + terminal), newest last. */
+    public fun snapshot(): List<FileTransferInfo> = synchronized(lock) { transfers.values.toList() }
+
+    /** Drop finished (non-[FileStatus.ACTIVE]) rows — a UI "clear completed" affordance. */
+    public fun clearTerminal() {
+        synchronized(lock) { transfers.values.removeAll { it.status != FileStatus.ACTIVE } }
+        emit()
+    }
+
+    private fun cancelEnvelope(id: String, reason: String): Envelope =
+        Envelope.newBuilder().setProtocolVersion(1)
+            .setFileCancel(FileCancel.newBuilder().setTransferId(id).setReason(reason))
+            .build()
+}

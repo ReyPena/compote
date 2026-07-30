@@ -340,7 +340,7 @@ accept is negotiated by the capability strings in `Identity.incoming_capabilitie
 | `notifications` | (plugin) | The phone mirrors its OS notifications to the desktop. Gated on notification-access being granted on the phone. |
 | `messages` | (plugin) | The phone shares SMS/messaging. Gated on `READ_SMS`/`RECEIVE_SMS` (full/sideload builds only). |
 | `contacts` | (plugin) | The phone shares contacts. Gated on `READ_CONTACTS`. |
-| `files` | (plugin) | The phone shares file/storage browsing. Gated on storage / `READ_MEDIA_*`. |
+| `files` | `FileOffer`/`FileAccept`/`FileChunk`/`FileComplete`/`FileCancel` (Envelope fields 28–32) | Bidirectional file transfer (§8.7): either peer may offer a file, streamed in chunks over the established session, SHA-256-verified and offset-resumable. Gated on storage / `READ_MEDIA_*` on the phone. |
 | `photos` | (plugin) | The phone shares photos/videos. Gated on `READ_MEDIA_IMAGES`/`READ_MEDIA_VIDEO`. |
 | `clipboard` | (plugin) | The phone shares clipboard contents. No special OS permission (app-level enable). |
 
@@ -476,3 +476,60 @@ sent or accepted. Unlike notifications, the flow is **bidirectional** — either
 > disconnect / capability-off). There is **no plaintext clipboard-history database** in v1.
 > Implementations MUST NOT write clipboard `text` to application logs. This handling feeds the
 > tracked security-review pass.
+
+### 8.7 File transfer (bidirectional, resumable, verified)
+
+Five bodies move one file at a time between the phone and the Mac, **gated by the `files`
+capability** (§8.1): they are sent ONLY while `files` is enabled and negotiated (present in the
+live `CapabilityUpdate`, §8.3) on both peers. The flow is **bidirectional** — either peer may
+offer. In v1 chunks ride the **established session** (the same encrypted frame stream as every
+other body); a dedicated payload side-channel socket is a documented **follow-up**, not v1.
+
+| Body | Envelope field | Direction | Meaning |
+|---|---|---|---|
+| `FileOffer` | 28 | offer → peer | "I want to send you this file" — carries `name`, `size`, `mime`, and the whole-file `sha256`. |
+| `FileAccept` | 29 | peer → offer | "Send it, starting at `resume_offset`" (0 for fresh; a partial length to resume). |
+| `FileChunk` | 30 | offer → peer | One contiguous slice of file bytes at absolute `offset`. |
+| `FileComplete` | 31 | offer → peer | "That was the last byte" — the receiver now verifies + commits. |
+| `FileCancel` | 32 | either | Abort this transfer; the receiver deletes its temp part. |
+
+- **Chunking & bounded memory.** The sender streams the file in ~**64 KiB** `FileChunk`s from
+  `resume_offset` to EOF; neither side buffers the whole file in memory. Chunks are contiguous
+  and in ascending `offset`; a receiver MUST reject an out-of-order/gapped `offset`.
+- **End-to-end verification (normative).** `FileOffer.sha256` is the SHA-256 of the entire source
+  file (exactly 32 bytes). The receiver computes a running SHA-256 over the bytes it commits
+  (including any resumed prefix) and, on `FileComplete`, MUST verify the digest equals
+  `FileOffer.sha256` **and** the committed length equals `FileOffer.size`. On any mismatch the
+  transfer FAILS: the receiver deletes its temp part and MUST NOT leave a partial file at the
+  destination.
+- **Temp file + atomic rename (normative).** The receiver writes into a **temp part file**, never
+  directly to the destination. Only after the hash + size verify does it **atomically rename** the
+  temp file onto the destination path (same filesystem). A reader of the destination therefore
+  never observes a torn/partial file.
+- **Name sanitization (SECURITY, normative).** `FileOffer.name` is attacker-controlled. The
+  receiver MUST reduce it to a bare **basename**: strip any directory components and path
+  separators (`/` and `\`), reject/neutralize `.`/`..` and empty/hidden-only names, and never
+  interpret it as an absolute or relative path. The file is created strictly inside the receiver's
+  chosen destination directory. This closes path traversal (`../../etc/authorized_keys`,
+  `C:\Windows\...`, NUL-embedded names, etc.).
+- **Resume.** If the receiver already holds a temp part for the **same** file (matched by
+  sanitized name + identical `sha256`) whose length ≤ `size`, it replies `FileAccept.resume_offset
+  = partLength`; the sender seeks there and streams only the remaining bytes. Resume is valid only
+  when the source is unchanged — the offer's `size` + `sha256` are the unchanged-source proof, and
+  the final full-file hash check is the backstop (a stale/mismatched part fails verification and is
+  discarded, never committed). A fresh offer (no matching part, or a mismatch) uses
+  `resume_offset = 0`.
+- **Interrupt vs. cancel.** A dropped connection mid-transfer LEAVES the temp part in place so the
+  next offer can resume it. An explicit `FileCancel` (or a verification failure) DELETES the temp
+  part. Either distinction never leaves a partial at the destination.
+- **Sizing / disk.** `size` is advisory-checked: a receiver MAY refuse offers beyond a size cap or
+  when free disk space is insufficient (reply `FileCancel`). Not wire-enforced.
+- **Forward-compat.** These are ordinary feature bodies: unknown future fields are ignored (§2,
+  §3); a peer that never negotiated `files` never sends or expects them.
+
+> **PRIVACY (normative).** File contents are **sensitive**. They flow **only** over the encrypted,
+> paired session (§6) and **only** while the `files` capability is enabled. Implementations MUST
+> NOT write file **contents** to application logs (log sizes/ids/outcomes only), and MUST NOT
+> leave plaintext copies outside the destination the user chose (the temp part lives in a
+> scratch/temp area and is deleted on cancel/failure). This handling feeds the tracked
+> security-review pass.
