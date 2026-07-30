@@ -111,51 +111,6 @@ func interopPresentedLeafDER(_ connection: NWConnection) -> [UInt8]? {
     return ok ? der : nil
 }
 
-/// Blocking `FrameTransport` over a live, already-`.ready` mutual-TLS `NWConnection`.
-///
-/// Wraps `FramedConnection` (async send/receiveOne) and blocks the calling thread on a
-/// `DispatchSemaphore` until each operation completes — turning the async Network.framework
-/// stream into the synchronous, one-frame-at-a-time contract `Pairing`/`Connection.establishOrPair`
-/// expect. Pairing uses the transport strictly sequentially (write then read), so no locking beyond
-/// `FramedConnection`'s own buffer lock is required.
-final class BlockingNWFrameTransport: FrameTransport, @unchecked Sendable {
-    private let framed: FramedConnection
-
-    /// Comfortably above the JVM peer's `soTimeout=120_000` so a normal slow-but-live handshake
-    /// never trips it, but a true stall (peer holds the socket open and sends nothing) fails fast
-    /// instead of hanging the test thread — `run-interop.sh` wraps `swift test` with no outer
-    /// timeout, so a hang here would hang CI rather than fail it.
-    private static let frameTimeout: TimeInterval = 130
-
-    init(connection: NWConnection) {
-        self.framed = FramedConnection(connection: connection)
-    }
-
-    func writeFrame(_ env: CompoteEnvelope) throws {
-        let sem = DispatchSemaphore(value: 0)
-        var sendError: Error?
-        framed.send(env) { error in sendError = error; sem.signal() }
-        if sem.wait(timeout: .now() + Self.frameTimeout) == .timedOut {
-            throw InteropError.timeout("BlockingNWFrameTransport.writeFrame")
-        }
-        if let sendError { throw sendError }
-    }
-
-    func readFrame() throws -> CompoteEnvelope? {
-        let sem = DispatchSemaphore(value: 0)
-        var result: Result<CompoteEnvelope, Error>?
-        framed.receiveOne { r in result = r; sem.signal() }
-        if sem.wait(timeout: .now() + Self.frameTimeout) == .timedOut {
-            throw InteropError.timeout("BlockingNWFrameTransport.readFrame")
-        }
-        switch result! {
-        case .success(let env):
-            return env
-        case .failure(let error):
-            // A clean EOF at a frame boundary is `nil` (JVM `FrameStream.read` parity); anything
-            // else is a genuine transport error.
-            if case FrameError.truncated = error { return nil }
-            throw error
-        }
-    }
-}
+// The blocking `FrameTransport` bridge (`BlockingNWFrameTransport`) now lives in
+// `Sources/CompoteTransport/BlockingNWFrameTransport.swift` — the ONE implementation shared by the
+// app and the interop/test rig. It is imported via `@testable import CompoteTransport` above.

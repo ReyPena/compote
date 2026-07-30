@@ -77,11 +77,12 @@ private struct SasConfirmView: View {
             Text("Check the code")
                 .font(.compoteDisplay(32))
 
-            Text(isWaiting ? "This same code should be on your Mac and phone."
-                           : "Your phone confirmed. Do these codes match?")
+            Text(isWaiting ? "A 6-digit code will appear here once your phone connects. Make sure it matches the one on your phone."
+                           : "Make sure this matches the code on your phone.")
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+                .frame(maxWidth: 460)
 
             sasCode
 

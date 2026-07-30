@@ -101,7 +101,8 @@ final class OnboardingModel {
         self.identity = device
         self.compoteIdentity = OnboardingModel.makeCompoteIdentity(deviceID: device.deviceID)
         self.trustStore = OnboardingModel.makeTrustStore()
-        self.listener = ListenerService(device: device, identity: compoteIdentity, trustStore: trustStore)
+        self.listener = ListenerService(device: device, identity: compoteIdentity,
+                                        trustStore: trustStore, friendlyName: deviceName)
         regenerate()
         wireListener()
     }
@@ -224,7 +225,11 @@ final class OnboardingModel {
                 host: host, port: port, deviceID: identity.deviceID,
                 certDER: certDER, token: fresh)) ?? ""
         }
-        expiresAt = Date().addingTimeInterval(Self.tokenTTL)
+        let expiry = Date().addingTimeInterval(Self.tokenTTL)
+        expiresAt = expiry
+        // Register this QR's one-time token with the listener so a phone that SCANS this QR can pair
+        // via the token auto-pin path (single-use + TTL). No-QR add-by-address dials still use SAS.
+        listener.registerToken(fresh, expiresAt: expiry)
     }
 
     /// `mm:ss` remaining until the current token expires (clamped at 0).

@@ -83,6 +83,19 @@ final class RealListenerHarnessTests: XCTestCase {
         let identity = interopIdentity(deviceID: deviceID, incoming: ["compote.ping"], outgoing: ["compote.ping"])
         let fingerprint = QrToken.fingerprint(Data(device.certificateDER))
 
+        // Shipping responder config: a live QR-token registry. If the driver provides a token
+        // (base64url, as it would embed in a QR's `tk`), register it so a token-bearing dial can
+        // exercise the QR auto-pin path; otherwise only the SAS (add-by-address) path is reachable.
+        let tokenRegistry = QrTokenRegistry()
+        if let tkB64 = env["COMPOTE_LISTEN_QR_TOKEN"],
+           let tk = Data(base64Encoded: tkB64.replacingOccurrences(of: "-", with: "+")
+                                            .replacingOccurrences(of: "_", with: "/")
+                                            .padding(toLength: ((tkB64.count + 3) / 4) * 4,
+                                                     withPad: "=", startingAt: 0)) {
+            tokenRegistry.register(tk, expiresAt: Date().addingTimeInterval(600))
+            log("qrTokenRegistered=yes")
+        }
+
         log("deviceId=\(deviceID)")
         log("fingerprint=\(fingerprint)")
         log("trustDir=\(trustDir.path)")
@@ -127,7 +140,11 @@ final class RealListenerHarnessTests: XCTestCase {
                         presentedLeafDER: leaf,
                         trustStore: store,
                         isInitiator: false,
-                        tokenPolicy: nil)   // SAS mode — the production responder path.
+                        // The EXACT shipping responder config (RealPairingSession): a token-bearing
+                        // (QR-scan) dial auto-pins against a registered token; a no-token
+                        // (add-by-address) dial takes the SAS path.
+                        tokenPolicy: tokenRegistry,
+                        allowSasFallback: true)
                     switch est {
                     case .ready:
                         // Already pinned (a reconnect) — no SAS shown; report it plainly.
@@ -136,8 +153,16 @@ final class RealListenerHarnessTests: XCTestCase {
                         done.signal()
                     case .needsPairing(let peer, _, let pending):
                         box.peerID = peer.deviceID
-                        // The responder's SAS is derived only AFTER the initiator reveals+confirms
-                        // (commit-then-reveal). Log it, then confirm (accept) → pin.
+                        if let already = pending.result {
+                            // QR auto-pin path (token validated) — no SAS compare; already resolved.
+                            self.log("qrAutoPin result=\(already)")
+                            box.result = already
+                            box.pinnedPeer = (store.pinned(deviceID: peer.deviceID) == leaf)
+                            done.signal()
+                            return
+                        }
+                        // SAS path: the responder's SAS is derived only AFTER the initiator
+                        // reveals+confirms (commit-then-reveal). Log it, then confirm (accept) → pin.
                         guard let sas = pending.sasCode else {
                             self.log("inbound-dropped reason=no-sas"); conn.cancel(); release(); return
                         }
