@@ -4,6 +4,16 @@ import app.compote.protocol.gen.ContactsRequest
 import app.compote.protocol.gen.Envelope
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * The serve pool is BOUNDED: a flooding (authenticated) peer must not be able to spawn unbounded threads.
+ * A small fixed pool caps concurrent provider reads; extra requests queue (bounded memory — text frames)
+ * rather than fanning out into new threads. Reads still run OFF the router/reader thread.
+ */
+internal const val CONTACTS_SERVE_THREADS: Int = 3
+
+private val contactsServeThreadSeq = AtomicInteger(0)
 
 /**
  * The Android-free core of the phone's CONTACTS feature (PROTOCOL.md §8.10): it answers the Mac's
@@ -27,8 +37,8 @@ import java.util.concurrent.Executors
  */
 public class ContactsController(
     private val source: ContactSource,
-    private val executor: Executor = Executors.newCachedThreadPool { r ->
-        Thread(r, "contacts-serve").apply { isDaemon = true }
+    private val executor: Executor = Executors.newFixedThreadPool(CONTACTS_SERVE_THREADS) { r ->
+        Thread(r, "contacts-serve-${contactsServeThreadSeq.incrementAndGet()}").apply { isDaemon = true }
     },
 ) {
     @Volatile private var enabled: Boolean = false

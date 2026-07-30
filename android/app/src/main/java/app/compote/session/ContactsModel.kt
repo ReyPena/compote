@@ -35,6 +35,9 @@ public const val CONTACT_PAGE_MAX: Int = 300
 /** Avatar budget (§8.10): modest long edge + a small JPEG ceiling so a detail frame stays bounded. An
  *  over-budget or absent avatar is OMITTED (the Mac falls back to a monogram) — never a full-res image. */
 public const val CONTACT_AVATAR_MAX_EDGE: Int = 96
+// SEND budget is ~16 KB here; the macOS RECEIVE cap (ContactsModel.swift `maxAvatarBytes`) is
+// deliberately looser at 64 KB (slack). Don't "fix" them to match — tightening the Mac to 16 KB would
+// start dropping legitimate avatars, and raising this would blow the per-frame budget.
 public const val CONTACT_AVATAR_MAX_BYTES: Int = 16 * 1024 // ~16 KB
 
 /** One labeled value on a contact (a phone number or an email address), as the [ContactSource] returns it. */
@@ -165,6 +168,24 @@ public fun contactMatchesQuery(row: ContactRow, query: String): Boolean {
     if (qDigits.isNotEmpty() && row.phones.any { it.value.filter(Char::isDigit).contains(qDigits) }) return true
     return false
 }
+
+/**
+ * Apply §8.10 search + stable paging to a set of ALREADY-AGGREGATED rows (id/name/phones/emails/org).
+ * Keeps rows matching [ContactQuery.query] via [contactMatchesQuery] (name/phone/email/org + digits),
+ * orders them [contactAlphabetical], drops everything up to [ContactQuery.after], and takes at most
+ * [ContactQuery.limit]. The match runs BEFORE the cursor/limit so email/org matches — which the
+ * provider's name+number `CONTENT_FILTER_URI` misses — are honored and paging stays stable. LIST rows
+ * carry no avatar, so any avatar is dropped. Pure: this is the exact search path
+ * [ContactsContractSource.page] runs, so the on-device search matches the tests (no test-vs-prod skew).
+ */
+public fun pageContactRows(all: List<ContactRow>, query: ContactQuery): List<ContactRow> =
+    all.asSequence()
+        .filter { contactMatchesQuery(it, query.query) }
+        .sortedWith(contactAlphabetical)
+        .filter { row -> query.after?.let { contactIsAfter(row, it) } ?: true }
+        .take(query.limit)
+        .map { if (it.avatarJpeg == null) it else it.copy(avatarJpeg = null) }
+        .toList()
 
 /** Map a [ContactFieldData] to the wire [ContactField]. Pure. */
 public fun contactFieldOf(field: ContactFieldData): ContactField =

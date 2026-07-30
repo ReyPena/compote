@@ -6,7 +6,6 @@ import android.content.res.Resources
 import android.database.Cursor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.net.Uri
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.Organization
@@ -85,23 +84,54 @@ private data class ContactFields(
 public class ContactsContractSource(private val context: Context) : ContactSource {
 
     private val contacts = ContactsContract.Contacts.CONTENT_URI
-    private val filterUri = ContactsContract.Contacts.CONTENT_FILTER_URI
     private val data = ContactsContract.Data.CONTENT_URI
+    private val nameIdSort =
+        "${ContactsContract.Contacts.DISPLAY_NAME_PRIMARY} COLLATE NOCASE ASC, ${ContactsContract.Contacts._ID} ASC"
 
-    override fun page(query: ContactQuery): List<ContactRow> {
+    override fun page(query: ContactQuery): List<ContactRow> =
+        if (query.query.isBlank()) pagePlain(query) else searchPage(query)
+
+    /**
+     * SEARCH path (§8.10): a name+number `CONTENT_FILTER_URI` would MISS email/org matches, so we read
+     * every contact WITH its aggregated fields and post-filter through the shared [pageContactRows] — the
+     * SAME logic the tests exercise — so email/org search actually works on device and matches the tests.
+     * The filter runs before the cursor/limit inside [pageContactRows]; heavier than a filter-URI page,
+     * but honest (text-only, avatar-free rows). PRIVACY: still reads-only, logs nothing.
+     */
+    private fun searchPage(query: ContactQuery): List<ContactRow> {
         val resolver = context.contentResolver
-        val hasSearch = query.query.isNotBlank()
-        // CONTENT_FILTER_URI matches display name + phone number (the common case); email-only matches
-        // are best-effort (a known MVP limitation — see the plan's concerns).
-        val uri = if (hasSearch) Uri.withAppendedPath(filterUri, Uri.encode(query.query.trim())) else contacts
         val projection = arrayOf(
             ContactsContract.Contacts._ID,
             ContactsContract.Contacts.DISPLAY_NAME_PRIMARY,
         )
-        val sort = "${ContactsContract.Contacts.DISPLAY_NAME_PRIMARY} COLLATE NOCASE ASC, ${ContactsContract.Contacts._ID} ASC"
+        val names = LinkedHashMap<String, String>()
+        resolver.query(contacts, projection, null, null, nameIdSort)?.use { c ->
+            val idI = c.getColumnIndexOrThrow(ContactsContract.Contacts._ID)
+            val nameI = c.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
+            while (c.moveToNext()) {
+                val id = c.getLong(idI).toString()
+                if (id !in names) names[id] = stringOrEmpty(c, nameI)
+            }
+        }
+        if (names.isEmpty()) return emptyList()
+        val fields = aggregateFields(null) // null => aggregate the whole book in ONE Data query
+        val all = names.map { (id, name) ->
+            val f = fields[id]
+            ContactRow(id, name, f?.phones ?: emptyList(), f?.emails ?: emptyList(), f?.org ?: "", null)
+        }
+        return pageContactRows(all, query)
+    }
+
+    /** Non-search page: enumerate alphabetically, honor the cursor/limit, then aggregate ONLY the page. */
+    private fun pagePlain(query: ContactQuery): List<ContactRow> {
+        val resolver = context.contentResolver
+        val projection = arrayOf(
+            ContactsContract.Contacts._ID,
+            ContactsContract.Contacts.DISPLAY_NAME_PRIMARY,
+        )
         val ids = ArrayList<String>(query.limit)
         val names = LinkedHashMap<String, String>()
-        resolver.query(uri, projection, null, null, sort)?.use { c ->
+        resolver.query(contacts, projection, null, null, nameIdSort)?.use { c ->
             val idI = c.getColumnIndexOrThrow(ContactsContract.Contacts._ID)
             val nameI = c.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
             while (c.moveToNext() && ids.size < query.limit) {
@@ -151,9 +181,13 @@ public class ContactsContractSource(private val context: Context) : ContactSourc
         )
     }
 
-    /** Aggregate phones/emails/org for a set of contact ids in ONE Data query (no N+1). */
-    private fun aggregateFields(ids: List<String>): Map<String, ContactFields> {
-        if (ids.isEmpty()) return emptyMap()
+    /**
+     * Aggregate phones/emails/org in ONE Data query (no N+1). [ids] scopes the query to a page's
+     * contacts; passing `null` aggregates the WHOLE book in a single query (the search path, which needs
+     * every contact's fields to post-filter on email/org).
+     */
+    private fun aggregateFields(ids: List<String>?): Map<String, ContactFields> {
+        if (ids != null && ids.isEmpty()) return emptyMap()
         val resolver = context.contentResolver
         val res = context.resources
         val phones = HashMap<String, MutableList<ContactFieldData>>()
@@ -166,13 +200,21 @@ public class ContactsContractSource(private val context: Context) : ContactSourc
             ContactsContract.Data.DATA2, // type (int)
             ContactsContract.Data.DATA3, // custom label
         )
-        val placeholders = ids.joinToString(",") { "?" }
-        val selection = "${ContactsContract.Data.CONTACT_ID} IN ($placeholders) AND ${ContactsContract.Data.MIMETYPE} IN (?,?,?)"
-        val args = ids.toTypedArray() + arrayOf(
+        val mimeTypes = arrayOf(
             Phone.CONTENT_ITEM_TYPE,
             Email.CONTENT_ITEM_TYPE,
             Organization.CONTENT_ITEM_TYPE,
         )
+        val selection: String
+        val args: Array<String>
+        if (ids == null) {
+            selection = "${ContactsContract.Data.MIMETYPE} IN (?,?,?)"
+            args = mimeTypes
+        } else {
+            val placeholders = ids.joinToString(",") { "?" }
+            selection = "${ContactsContract.Data.CONTACT_ID} IN ($placeholders) AND ${ContactsContract.Data.MIMETYPE} IN (?,?,?)"
+            args = ids.toTypedArray() + mimeTypes
+        }
         resolver.query(data, projection, selection, args, null)?.use { c ->
             val cidI = c.getColumnIndexOrThrow(ContactsContract.Data.CONTACT_ID)
             val mimeI = c.getColumnIndexOrThrow(ContactsContract.Data.MIMETYPE)
@@ -193,8 +235,9 @@ public class ContactsContractSource(private val context: Context) : ContactSourc
                 }
             }
         }
-        val out = HashMap<String, ContactFields>(ids.size)
-        for (id in ids) {
+        val keys = ids ?: (phones.keys + emails.keys + orgs.keys)
+        val out = HashMap<String, ContactFields>(keys.size)
+        for (id in keys) {
             out[id] = ContactFields(phones[id] ?: emptyList(), emails[id] ?: emptyList(), orgs[id] ?: "")
         }
         return out

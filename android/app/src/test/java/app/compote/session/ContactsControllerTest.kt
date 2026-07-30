@@ -183,6 +183,29 @@ class ContactsControllerTest {
         assertFalse(c.isActive)
     }
 
+    // ---- 5. serve pool is bounded (a flooding peer can't spawn unbounded threads) ----------------
+
+    @Test
+    fun rapidRequestsAreServedOnABoundedThreadPool() {
+        val threadNames = java.util.Collections.synchronizedSet(HashSet<String>())
+        val book = object : ContactSource {
+            override fun page(query: ContactQuery): List<ContactRow> {
+                threadNames.add(Thread.currentThread().name)
+                Thread.sleep(5) // hold the worker briefly so a flood would pile up threads if unbounded
+                return listOf(person("1", "Alice"))
+            }
+            override fun detail(id: String): ContactRow? = null
+        }
+        val c = controller(book)
+        val flood = 200
+        repeat(flood) { c.onInboundFrame(listReq(limit = 5)) }
+        repeat(flood) { awaitFrame { it.hasContactsList() } }
+        assertTrue(
+            "the serve pool must stay bounded (<= CONTACTS_SERVE_THREADS distinct threads), saw ${threadNames.size}",
+            threadNames.size <= CONTACTS_SERVE_THREADS,
+        )
+    }
+
     @Test
     fun servesNothingWhenDisconnected() {
         val c = ContactsController(FakeBook(listOf(person("1", "Alice")))).apply { setCapabilityEnabled(true) }

@@ -100,6 +100,50 @@ class ContactsModelTest {
         assertFalse("no match", contactMatchesQuery(r, "zzzz"))
     }
 
+    // ---- search + paging over aggregated rows (the real ContactsContractSource search path) ------
+
+    @Test
+    fun pageContactRowsMatchesEmailOnlyAndOrgOnlyQueries() {
+        // Rows whose display name + phone do NOT contain the query — so a name+number provider filter
+        // (CONTENT_FILTER_URI) would MISS them. They match ONLY on email / org, proving the honest
+        // post-filter path (shared by ContactsContractSource.page) actually serves email/org search.
+        val emailOnly = row(
+            "1", "Zed Zephyr",
+            phones = listOf(ContactFieldData("mobile", "555-0000")),
+            emails = listOf(ContactFieldData("work", "hidden@corp.example")),
+        )
+        val orgOnly = row(
+            "2", "Yara Young",
+            phones = listOf(ContactFieldData("mobile", "555-1111")),
+            org = "Acme Industries",
+        )
+        val noise = row("3", "Wally West", phones = listOf(ContactFieldData("mobile", "555-2222")))
+        val all = listOf(emailOnly, orgOnly, noise)
+
+        val emailHit = pageContactRows(all, ContactQuery(limit = 10, query = "corp.example", after = null))
+        assertEquals("email-only query returns the match on the real path", listOf("1"), emailHit.map { it.id })
+
+        val orgHit = pageContactRows(all, ContactQuery(limit = 10, query = "industries", after = null))
+        assertEquals("org-only query returns the match on the real path", listOf("2"), orgHit.map { it.id })
+    }
+
+    @Test
+    fun pageContactRowsFiltersBeforeCursorAndLimitAndDropsAvatars() {
+        val all = listOf(
+            row("1", "Corp Alice", org = "Corp", avatar = ByteArray(4) { 1 }),
+            row("2", "Corp Bob", org = "Corp", avatar = ByteArray(4) { 2 }),
+            row("3", "Corp Carol", org = "Corp", avatar = ByteArray(4) { 3 }),
+            row("4", "Unrelated", org = "Other"),
+        )
+        // Filter (org=Corp) applies BEFORE the limit: a limit of 2 pages the 3 matches, not the 4 rows.
+        val page1 = pageContactRows(all, ContactQuery(limit = 2, query = "corp", after = null))
+        assertEquals(listOf("Corp Alice", "Corp Bob"), page1.map { it.displayName })
+        assertTrue("LIST rows carry no avatar", page1.all { it.avatarJpeg == null })
+        val next = ContactCursor(page1.last().displayName, page1.last().id)
+        val page2 = pageContactRows(all, ContactQuery(limit = 2, query = "corp", after = next))
+        assertEquals(listOf("Corp Carol"), page2.map { it.displayName })
+    }
+
     // ---- row -> proto + avatar budget -----------------------------------------------------------
 
     @Test
