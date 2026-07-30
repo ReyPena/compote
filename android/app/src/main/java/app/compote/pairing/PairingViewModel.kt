@@ -17,6 +17,8 @@ import app.compote.session.CapabilityGrants
 import app.compote.session.CapabilityPreferenceStore
 import app.compote.session.CapabilityRequestPlugin
 import app.compote.session.ConnectionCoordinator
+import app.compote.session.NotificationBridge
+import app.compote.session.NotificationPlugin
 import app.compote.session.ConnectionState
 import app.compote.session.DeviceMetadata
 import app.compote.session.PluginRegistry
@@ -312,6 +314,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     private val registry = PluginRegistry().apply {
         register(BatteryPlugin)
         register(CapabilityRequestPlugin { id -> onMain { handleCapabilityRequest(id) } })
+        // Notifications: owns the notification body cases; an inbound Mac DISMISS routes through the
+        // bridge to the listener service's cancelNotification (no VM reference — the service may
+        // outlive/precede the Activity). Runs on the reader thread; cancelNotification is thread-safe.
+        register(NotificationPlugin { key -> NotificationBridge.dismiss(key) })
     }
 
     /** Drives [connectionState] + owns the live [SessionChannel]; never touches the trust store. */
@@ -354,6 +360,9 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         capabilityIntents = runCatching { capabilityStore.loadIntents() }.getOrDefault(emptyMap())
         capabilityGranted = runCatching { CapabilityGrants.grantedSet(appCtx) }.getOrDefault(emptySet())
         capabilityEverGranted = capabilityGranted
+        // Seed the notification bridge's capability gate so the listener service (which may already be
+        // running) never mirrors before the toggle+grant say so.
+        NotificationBridge.setCapabilityEnabled(notificationsCapabilityEnabled())
 
         // Warm the identity + populated Identity proto so the first real dial is fast (off-main;
         // Keystore + BC key work + Settings/Build metadata read).
@@ -948,6 +957,9 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     coordinator.connected(channel)
                     if (Capabilities.BATTERY in negotiated) startBattery(channel)
+                    // Adopt this channel as the notification mirror sink (subject to the bridge's
+                    // capability+access gate); the listener service pushes through it.
+                    NotificationBridge.setSession { env -> channel.send(env) }
                     // Announce the live enabled set once on connect (§8.3), then again on every change.
                     lastSentCapabilities = null
                     sendCapabilityUpdate(channel)
@@ -979,6 +991,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         val inflight = dial
         dial = null
         stopBattery()
+        NotificationBridge.setSession(null)
         coordinator.disconnect()
         connectionState = ConnectionState.PAIRED_OFFLINE // also covers the DEBUG cosmetic-Connected case
         // Unblock a reconnect currently parked in dialer.reconnect(...) — close its socket from a
@@ -992,6 +1005,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
      *  reconnect if the peer is reachable again. Stays paired throughout. */
     private fun onSessionDropped() {
         stopBattery()
+        NotificationBridge.setSession(null) // no channel to mirror through until the reconnect adopts one
         coordinator.onDrop()
         attemptReconnect()
     }
@@ -1025,6 +1039,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun teardownSession() {
         stopBattery()
+        NotificationBridge.setSession(null) // stop mirroring; the listener service leaks nothing
         coordinator.disconnect()
     }
 
@@ -1093,6 +1108,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         userDisconnected = true
         generation++ // fence any in-flight reconnect's main-thread hop
         stopBattery()
+        NotificationBridge.setSession(null)
         coordinator.disconnect()
         stopNsd()
         rememberedDevice = null
@@ -1137,8 +1153,13 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     private fun onCapabilityStateChanged() {
         // The outgoing Identity is rebuilt per dial from the current enabled set, so nothing to cache;
         // just push a live update to any current session.
+        NotificationBridge.setCapabilityEnabled(notificationsCapabilityEnabled())
         sendCapabilityUpdate(coordinator.channel)
     }
+
+    /** True iff the `notifications` capability is currently enabled (toggle on AND access granted). */
+    private fun notificationsCapabilityEnabled(): Boolean =
+        ToggleableCapability.NOTIFICATIONS.id in enabledCapabilityIds(capabilityIntents, capabilityGranted)
 
     /** Sends a `CapabilityUpdate` carrying the FULL current enabled set, only when it actually changed. */
     private fun sendCapabilityUpdate(channel: SessionChannel?) {
