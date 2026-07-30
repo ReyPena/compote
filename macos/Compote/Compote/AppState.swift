@@ -42,6 +42,24 @@ struct ConnectedDevice: Equatable, Sendable {
     }
 }
 
+/// A single mirrored phone notification, held in MEMORY ONLY — never persisted, never logged — and
+/// carrying just the minimum needed to render the Connected screen's recent list. `time` is derived
+/// from the phone's `Notification.posted_at_ms`. `key` is the phone's stable id (dedupe + dismiss
+/// correlation); content (`title`/`text`) is sensitive (SMS/2FA/message previews).
+struct MirroredNotification: Equatable, Sendable, Identifiable {
+    /// The phone's stable `Notification.key` — the dedupe key and the dismiss correlation id.
+    var id: String { key }
+    var key: String
+    /// Human app label, e.g. "Messages" (no icon transferred).
+    var app: String
+    /// Notification title (may be empty).
+    var title: String
+    /// Body/preview text (may be empty).
+    var text: String
+    /// Phone wall-clock post time (from `posted_at_ms`), or the arrival time if unset.
+    var time: Date
+}
+
 /// A live battery report (PROTOCOL.md `Battery`). `low` is an OS hint, NOT derived from `level`.
 struct BatteryReading: Equatable, Sendable {
     /// 0…100.
@@ -107,6 +125,26 @@ final class AppState {
     /// capability once a `CapabilityUpdate` confirms it (→ Active), and on fresh connect / forget.
     private(set) var requestedCapabilities: Set<String> = []
 
+    /// Bound on the in-memory recent-notifications ring — the oldest is evicted past this. Privacy:
+    /// nothing is ever persisted; the ring exists only for the live Connected-screen display.
+    static let maxRecentNotifications = 20
+
+    /// Mirrored phone notifications, most-recent-first, held in MEMORY ONLY (no plaintext cache /
+    /// file). Populated ONLY while the `notifications` capability is live-enabled; cleared the instant
+    /// it turns off, on a fresh connect, and on forget. Drives the "Recent notifications" section.
+    private(set) var recentNotifications: [MirroredNotification] = []
+
+    /// Whether the phone currently shares notifications (the latest `CapabilityUpdate` enabled it).
+    /// Gates the recent list, the macOS-authorization ask, and the mirrored section's visibility —
+    /// nothing mirrors or is retained when this is false (PROTOCOL.md §8.3).
+    var notificationsEnabled: Bool { (enabledCapabilities ?? []).contains(Capability.notifications) }
+
+    /// Fired whenever the in-memory mirrored list is CLEARED for privacy (notifications capability
+    /// toggled off, a fresh connect resets, or forget). The owner uses it to also purge the matching
+    /// delivered/pending macOS Notification Center banners so mirrored content can't linger in NC
+    /// after the user disabled it. AppState stays NC-agnostic — it just announces the clear.
+    @ObservationIgnored var onMirroredNotificationsCleared: (() -> Void)?
+
     /// The capability id the peer uses to stream battery reports (PROTOCOL.md §8). Present in the
     /// negotiated set iff the Mac advertised `battery` incoming and the phone advertised it outgoing.
     static let batteryCapability = Capability.battery
@@ -150,6 +188,8 @@ final class AppState {
         // `CapabilityUpdate`. Until it arrives, only handshake-negotiated infra caps read Active.
         enabledCapabilities = nil
         requestedCapabilities = []
+        recentNotifications = []   // a fresh session starts with no mirrored content.
+        onMirroredNotificationsCleared?()   // purge any lingering NC banners from a prior session.
         if !device.capabilities.contains(Self.batteryCapability) { battery = nil }
     }
 
@@ -164,6 +204,31 @@ final class AppState {
     func updateEnabledCapabilities(_ capabilities: Set<String>) {
         enabledCapabilities = capabilities
         requestedCapabilities.subtract(capabilities)
+        // Privacy: if the phone stopped sharing notifications, drop any mirrored content at once —
+        // both the in-memory list and (via the hook) the delivered macOS Notification Center banners.
+        if !capabilities.contains(Capability.notifications) {
+            recentNotifications.removeAll()
+            onMirroredNotificationsCleared?()
+        }
+    }
+
+    /// A mirrored notification posted/updated on the phone (PROTOCOL.md `Notification`). Held in
+    /// memory only. A no-op unless the `notifications` capability is live-enabled — content is NEVER
+    /// retained for a disabled capability. Re-posting the same `key` updates in place and moves it to
+    /// the front; the ring is bounded to `maxRecentNotifications` (oldest evicted).
+    func noteNotification(_ notification: MirroredNotification) {
+        guard notificationsEnabled else { return }
+        recentNotifications.removeAll { $0.key == notification.key }
+        recentNotifications.insert(notification, at: 0)
+        if recentNotifications.count > Self.maxRecentNotifications {
+            recentNotifications.removeLast(recentNotifications.count - Self.maxRecentNotifications)
+        }
+    }
+
+    /// A notification removed on the phone (`NotificationRemoved`) or dismissed on the Mac: drop it
+    /// from the in-memory recent list.
+    func removeNotification(key: String) {
+        recentNotifications.removeAll { $0.key == key }
     }
 
     /// The user asked the phone to enable a capability from the shares panel (a `CapabilityRequest`
@@ -203,6 +268,8 @@ final class AppState {
         battery = nil
         enabledCapabilities = nil
         requestedCapabilities = []
+        recentNotifications = []
+        onMirroredNotificationsCleared?()   // purge delivered NC banners on unpair (privacy).
     }
 
     // MARK: - Version (read from the bundle Info.plist, never hardcoded in Swift)
@@ -251,6 +318,24 @@ final class AppState {
         updateEnabledCapabilities([Capability.battery, Capability.ping,
                                    Capability.notifications, Capability.clipboard])
         markCapabilityRequested(Capability.messages)
+    }
+
+    /// Drives the Connected screen's "Recent notifications" section for the snapshot / self-test:
+    /// a representative peer with notifications live-enabled and a few mirrored items (most recent
+    /// first). Content is synthetic demo copy — no real device required.
+    func setNotificationsDemo(live: Bool = true) {
+        setConnectedDemo(live: live)
+        updateEnabledCapabilities([Capability.battery, Capability.ping, Capability.notifications])
+        let now = Date()
+        // Note oldest → newest so the newest ends up at the front of the ring.
+        noteNotification(MirroredNotification(key: "n3", app: "Slack", title: "#design",
+            text: "Maya: pushed the new glass tokens — take a look when you get a sec",
+            time: now.addingTimeInterval(-900)))
+        noteNotification(MirroredNotification(key: "n2", app: "Gmail", title: "Dr. Ramirez",
+            text: "Your appointment is confirmed for Friday at 2:00 PM",
+            time: now.addingTimeInterval(-260)))
+        noteNotification(MirroredNotification(key: "n1", app: "Messages", title: "Alex",
+            text: "Are we still on for lunch tomorrow?", time: now.addingTimeInterval(-40)))
     }
     #endif
 }

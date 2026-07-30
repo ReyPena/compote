@@ -17,6 +17,8 @@ struct ConnectedView: View {
     var onDone: () -> Void = {}
     /// The shares panel's "Ask to enable" control: send an advisory `CapabilityRequest` for this id.
     var onAskCapability: (String) -> Void = { _ in }
+    /// A mirrored notification's Dismiss control: dismiss it on the Mac AND on the phone (by key).
+    var onDismissNotification: (String) -> Void = { _ in }
 
     /// `.confirmationDialog` presentation (Disconnect / Forget).
     @State private var confirmDisconnect = false
@@ -40,6 +42,11 @@ struct ConnectedView: View {
                         requested: model.requestedCapabilities,
                         canAsk: isLive,
                         onAsk: onAskCapability)
+            // Only surface mirrored notifications when the phone currently shares them.
+            if model.notificationsEnabled {
+                RecentNotificationsPanel(notifications: model.recentNotifications,
+                                         onDismiss: onDismissNotification)
+            }
             footer
         }
         .padding(36)
@@ -407,5 +414,100 @@ private struct SharesPanel: View {
         case .asked:  return "Asked. Grant it on \(peerName) to turn this on"
         case .off:    return feature.askable && canAsk ? "Off. \(feature.offBlurb)" : "Off"
         }
+    }
+}
+
+// MARK: - Recent notifications
+
+/// The in-app mirror of the phone's recent notifications, most-recent-first, on neutral glass. Purely
+/// a projection of `AppState.recentNotifications` (held in memory only — never persisted). Each row
+/// carries a Dismiss control that dismisses the notification on BOTH the Mac and the phone (by key).
+/// Shown only while the `notifications` capability is live (gated by the caller).
+private struct RecentNotificationsPanel: View {
+    let notifications: [MirroredNotification]
+    let onDismiss: (String) -> Void
+
+    @Environment(\.compoteSnapshotMode) private var snapshotMode
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Recent notifications").font(.headline)
+            if notifications.isEmpty {
+                Text("Notifications from your phone will appear here.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).padding(.vertical, 12)
+                    .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 16))
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(notifications.enumerated()), id: \.element.id) { index, notification in
+                        if index > 0 { Divider() }
+                        row(notification)
+                    }
+                }
+                .padding(4)
+                .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 16))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func row(_ notification: MirroredNotification) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "bell.fill")
+                .font(.system(size: 14))
+                .frame(width: 24)
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(notification.app.isEmpty ? "Phone" : notification.app)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Text(notification.time, style: .time)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .monospacedDigit()
+                }
+                if !notification.title.isEmpty {
+                    Text(notification.title).font(.body.weight(.medium)).lineLimit(1)
+                }
+                if !notification.text.isEmpty {
+                    Text(notification.text)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+            dismissControl(notification)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 9)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibility(notification))
+    }
+
+    @ViewBuilder private func dismissControl(_ notification: MirroredNotification) -> some View {
+        // `.buttonStyle(.plain)` needs a hosting window to render correctly; the offscreen snapshot
+        // path draws the equivalent glyph (the live app always uses the real button).
+        if snapshotMode {
+            Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 15))
+                .foregroundStyle(.tertiary)
+        } else {
+            Button { onDismiss(notification.key) } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.tertiary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss \(notification.app.isEmpty ? "phone" : notification.app) notification")
+        }
+    }
+
+    private func accessibility(_ notification: MirroredNotification) -> String {
+        let app = notification.app.isEmpty ? "Phone" : notification.app
+        return "\(app) notification. \(notification.title). \(notification.text)"
     }
 }

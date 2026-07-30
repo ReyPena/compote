@@ -20,6 +20,9 @@ message Envelope {
     PairingConfirm pairing_confirm = 21;
     CapabilityUpdate capability_update = 22;
     CapabilityRequest capability_request = 23;
+    Notification notification = 24;
+    NotificationRemoved notification_removed = 25;
+    NotificationAction notification_action = 26;
   }
 }
 
@@ -128,4 +131,41 @@ message Battery {
   uint32 level = 1;    // 0..100 (battery percentage)
   bool charging = 2;   // true iff currently charging / plugged in
   bool low = 3;        // OS-reported low-power/low-battery state; a display hint, NOT derived from level
+}
+
+// ---- Notifications (phone → Mac mirroring; see PROTOCOL.md §8.5) ----
+// Gated by the "notifications" capability: sent ONLY when the phone has
+// notification-access granted AND the capability is enabled+negotiated.
+// PRIVACY: notification content is sensitive (SMS/2FA/message previews). It
+// flows only over the encrypted session and MUST NOT be persisted in plaintext
+// beyond live display. Icons are intentionally omitted (app_name only) to keep
+// frames small.
+
+// A posted or updated notification on the phone. Re-sending the same `key`
+// updates the existing mirrored notification.
+message Notification {
+  string key = 1;           // phone's stable notification key; correlates update/remove/dismiss
+  string app_name = 2;      // human app label, e.g. "Messages" (no icon transferred)
+  string package_name = 3;  // source app package/bundle id, e.g. "com.google.android.apps.messaging"
+  string title = 4;         // notification title (may be empty)
+  string text = 5;          // notification body/preview text (may be empty)
+  int64 posted_at_ms = 6;   // phone wall-clock post time, epoch millis
+  bool dismissible = 7;     // true iff the user can dismiss it (clearable / not ongoing)
+  string category = 8;      // OS category hint, e.g. "msg"/"email"/"call" (may be empty)
+}
+
+// A notification removed/dismissed on the phone; the Mac removes its mirror.
+message NotificationRemoved {
+  string key = 1;           // the Notification.key that was removed
+}
+
+// Mac → phone: act on a mirrored notification. v1 supports dismiss only
+// (dismissing on the Mac → the phone cancels it). Reply/actions are future.
+message NotificationAction {
+  enum Action {
+    ACTION_UNSPECIFIED = 0;
+    ACTION_DISMISS = 1;     // cancel/dismiss the notification on the phone
+  }
+  string key = 1;           // the Notification.key to act on
+  Action action = 2;
 }

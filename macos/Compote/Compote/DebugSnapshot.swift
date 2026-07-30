@@ -41,6 +41,13 @@ enum DebugSnapshot {
             }
             return
         }
+        if CommandLine.arguments.contains("--notifications-snapshot") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                performNotifications()
+            }
+            return
+        }
         guard CommandLine.arguments.contains("--snapshot") else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
@@ -148,6 +155,22 @@ enum DebugSnapshot {
             let view = PairingBackdrop { ConnectedView().environment(app) }
             renderPolish(view, 760, 980, scheme,
                          to: out.appendingPathComponent("shares-panel-macos-\(tag).png"))
+        }
+        NSApp.terminate(nil)
+    }
+
+    /// Notifications deliverable render (Task 3): the Connected screen with the "Recent notifications"
+    /// section populated by a `setNotificationsDemo` `AppState` (notifications live-enabled + a few
+    /// mirrored items), in light + dark.
+    @MainActor private static func performNotifications() {
+        let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        NSLog("COMPOTE_NOTIFICATIONS_DIR=%@", out.path)
+        for scheme in [ColorScheme.light, .dark] {
+            let tag = scheme == .light ? "light" : "dark"
+            let app = AppState(); app.setNotificationsDemo(live: true)
+            let view = PairingBackdrop { ConnectedView().environment(app) }
+            renderPolish(view, 760, 1120, scheme,
+                         to: out.appendingPathComponent("notifications-macos-\(tag).png"))
         }
         NSApp.terminate(nil)
     }

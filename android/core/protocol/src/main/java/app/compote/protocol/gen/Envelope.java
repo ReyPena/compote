@@ -33,6 +33,9 @@ public  final class Envelope extends
     PAIRING_CONFIRM(21),
     CAPABILITY_UPDATE(22),
     CAPABILITY_REQUEST(23),
+    NOTIFICATION(24),
+    NOTIFICATION_REMOVED(25),
+    NOTIFICATION_ACTION(26),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -56,6 +59,9 @@ public  final class Envelope extends
         case 21: return PAIRING_CONFIRM;
         case 22: return CAPABILITY_UPDATE;
         case 23: return CAPABILITY_REQUEST;
+        case 24: return NOTIFICATION;
+        case 25: return NOTIFICATION_REMOVED;
+        case 26: return NOTIFICATION_ACTION;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -594,6 +600,162 @@ public  final class Envelope extends
    */
   private void clearCapabilityRequest() {
     if (bodyCase_ == 23) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int NOTIFICATION_FIELD_NUMBER = 24;
+  /**
+   * <code>.compote.v1.Notification notification = 24;</code>
+   */
+  @java.lang.Override
+  public boolean hasNotification() {
+    return bodyCase_ == 24;
+  }
+  /**
+   * <code>.compote.v1.Notification notification = 24;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.Notification getNotification() {
+    if (bodyCase_ == 24) {
+       return (app.compote.protocol.gen.Notification) body_;
+    }
+    return app.compote.protocol.gen.Notification.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.Notification notification = 24;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setNotification(app.compote.protocol.gen.Notification value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 24;
+  }
+  /**
+   * <code>.compote.v1.Notification notification = 24;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeNotification(app.compote.protocol.gen.Notification value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 24 &&
+        body_ != app.compote.protocol.gen.Notification.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.Notification.newBuilder((app.compote.protocol.gen.Notification) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 24;
+  }
+  /**
+   * <code>.compote.v1.Notification notification = 24;</code>
+   */
+  private void clearNotification() {
+    if (bodyCase_ == 24) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int NOTIFICATION_REMOVED_FIELD_NUMBER = 25;
+  /**
+   * <code>.compote.v1.NotificationRemoved notification_removed = 25;</code>
+   */
+  @java.lang.Override
+  public boolean hasNotificationRemoved() {
+    return bodyCase_ == 25;
+  }
+  /**
+   * <code>.compote.v1.NotificationRemoved notification_removed = 25;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.NotificationRemoved getNotificationRemoved() {
+    if (bodyCase_ == 25) {
+       return (app.compote.protocol.gen.NotificationRemoved) body_;
+    }
+    return app.compote.protocol.gen.NotificationRemoved.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.NotificationRemoved notification_removed = 25;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setNotificationRemoved(app.compote.protocol.gen.NotificationRemoved value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 25;
+  }
+  /**
+   * <code>.compote.v1.NotificationRemoved notification_removed = 25;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeNotificationRemoved(app.compote.protocol.gen.NotificationRemoved value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 25 &&
+        body_ != app.compote.protocol.gen.NotificationRemoved.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.NotificationRemoved.newBuilder((app.compote.protocol.gen.NotificationRemoved) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 25;
+  }
+  /**
+   * <code>.compote.v1.NotificationRemoved notification_removed = 25;</code>
+   */
+  private void clearNotificationRemoved() {
+    if (bodyCase_ == 25) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int NOTIFICATION_ACTION_FIELD_NUMBER = 26;
+  /**
+   * <code>.compote.v1.NotificationAction notification_action = 26;</code>
+   */
+  @java.lang.Override
+  public boolean hasNotificationAction() {
+    return bodyCase_ == 26;
+  }
+  /**
+   * <code>.compote.v1.NotificationAction notification_action = 26;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.NotificationAction getNotificationAction() {
+    if (bodyCase_ == 26) {
+       return (app.compote.protocol.gen.NotificationAction) body_;
+    }
+    return app.compote.protocol.gen.NotificationAction.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.NotificationAction notification_action = 26;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setNotificationAction(app.compote.protocol.gen.NotificationAction value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 26;
+  }
+  /**
+   * <code>.compote.v1.NotificationAction notification_action = 26;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeNotificationAction(app.compote.protocol.gen.NotificationAction value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 26 &&
+        body_ != app.compote.protocol.gen.NotificationAction.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.NotificationAction.newBuilder((app.compote.protocol.gen.NotificationAction) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 26;
+  }
+  /**
+   * <code>.compote.v1.NotificationAction notification_action = 26;</code>
+   */
+  private void clearNotificationAction() {
+    if (bodyCase_ == 26) {
       bodyCase_ = 0;
       body_ = null;
     }
@@ -1205,6 +1367,150 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <code>.compote.v1.Notification notification = 24;</code>
+     */
+    @java.lang.Override
+    public boolean hasNotification() {
+      return instance.hasNotification();
+    }
+    /**
+     * <code>.compote.v1.Notification notification = 24;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.Notification getNotification() {
+      return instance.getNotification();
+    }
+    /**
+     * <code>.compote.v1.Notification notification = 24;</code>
+     */
+    public Builder setNotification(app.compote.protocol.gen.Notification value) {
+      copyOnWrite();
+      instance.setNotification(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.Notification notification = 24;</code>
+     */
+    public Builder setNotification(
+        app.compote.protocol.gen.Notification.Builder builderForValue) {
+      copyOnWrite();
+      instance.setNotification(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.Notification notification = 24;</code>
+     */
+    public Builder mergeNotification(app.compote.protocol.gen.Notification value) {
+      copyOnWrite();
+      instance.mergeNotification(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.Notification notification = 24;</code>
+     */
+    public Builder clearNotification() {
+      copyOnWrite();
+      instance.clearNotification();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.NotificationRemoved notification_removed = 25;</code>
+     */
+    @java.lang.Override
+    public boolean hasNotificationRemoved() {
+      return instance.hasNotificationRemoved();
+    }
+    /**
+     * <code>.compote.v1.NotificationRemoved notification_removed = 25;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.NotificationRemoved getNotificationRemoved() {
+      return instance.getNotificationRemoved();
+    }
+    /**
+     * <code>.compote.v1.NotificationRemoved notification_removed = 25;</code>
+     */
+    public Builder setNotificationRemoved(app.compote.protocol.gen.NotificationRemoved value) {
+      copyOnWrite();
+      instance.setNotificationRemoved(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.NotificationRemoved notification_removed = 25;</code>
+     */
+    public Builder setNotificationRemoved(
+        app.compote.protocol.gen.NotificationRemoved.Builder builderForValue) {
+      copyOnWrite();
+      instance.setNotificationRemoved(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.NotificationRemoved notification_removed = 25;</code>
+     */
+    public Builder mergeNotificationRemoved(app.compote.protocol.gen.NotificationRemoved value) {
+      copyOnWrite();
+      instance.mergeNotificationRemoved(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.NotificationRemoved notification_removed = 25;</code>
+     */
+    public Builder clearNotificationRemoved() {
+      copyOnWrite();
+      instance.clearNotificationRemoved();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.NotificationAction notification_action = 26;</code>
+     */
+    @java.lang.Override
+    public boolean hasNotificationAction() {
+      return instance.hasNotificationAction();
+    }
+    /**
+     * <code>.compote.v1.NotificationAction notification_action = 26;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.NotificationAction getNotificationAction() {
+      return instance.getNotificationAction();
+    }
+    /**
+     * <code>.compote.v1.NotificationAction notification_action = 26;</code>
+     */
+    public Builder setNotificationAction(app.compote.protocol.gen.NotificationAction value) {
+      copyOnWrite();
+      instance.setNotificationAction(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.NotificationAction notification_action = 26;</code>
+     */
+    public Builder setNotificationAction(
+        app.compote.protocol.gen.NotificationAction.Builder builderForValue) {
+      copyOnWrite();
+      instance.setNotificationAction(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.NotificationAction notification_action = 26;</code>
+     */
+    public Builder mergeNotificationAction(app.compote.protocol.gen.NotificationAction value) {
+      copyOnWrite();
+      instance.mergeNotificationAction(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.NotificationAction notification_action = 26;</code>
+     */
+    public Builder clearNotificationAction() {
+      copyOnWrite();
+      instance.clearNotificationAction();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:compote.v1.Envelope)
   }
   @java.lang.Override
@@ -1233,11 +1539,14 @@ public  final class Envelope extends
             app.compote.protocol.gen.PairingConfirm.class,
             app.compote.protocol.gen.CapabilityUpdate.class,
             app.compote.protocol.gen.CapabilityRequest.class,
+            app.compote.protocol.gen.Notification.class,
+            app.compote.protocol.gen.NotificationRemoved.class,
+            app.compote.protocol.gen.NotificationAction.class,
           };
           java.lang.String info =
-              "\u0000\n\u0001\u0000\u0001\u0017\n\u0000\u0000\u0000\u0001\u000b\u0002\u0208\u0010" +
+              "\u0000\r\u0001\u0000\u0001\u001a\r\u0000\u0000\u0000\u0001\u000b\u0002\u0208\u0010" +
               "<\u0000\u0011<\u0000\u0012<\u0000\u0013<\u0000\u0014<\u0000\u0015<\u0000\u0016<\u0000" +
-              "\u0017<\u0000";
+              "\u0017<\u0000\u0018<\u0000\u0019<\u0000\u001a<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

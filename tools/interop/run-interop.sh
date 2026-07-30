@@ -165,6 +165,18 @@ phase_b() {
     grep -q "^peer-manufacturer=Apple"       "$B_DIR/swift-result.txt" || { fail_phase B "Swift did not receive JVM manufacturer" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
     grep -q "^peer-model=Mac14,13"           "$B_DIR/swift-result.txt" || { fail_phase B "Swift did not receive JVM model" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
     echo "  B5 Identity device-metadata round-trip (display/mfr/model) PASS"
+
+    # Notification mirroring (§8.5): JVM (phone role) sent a Notification + NotificationRemoved with
+    # known values; the Swift receiver recorded the parsed fields byte-exact into swift-result.txt.
+    # Swift then sent a NotificationAction{key, ACTION_DISMISS}; the JVM recorded the received DISMISS
+    # (+ matching key) into jvm-result.txt. Grepping literals on the opposite side proves the round-trip.
+    grep -q "^notif-recv=notif-key-42/Messages/com.google.android.apps.messaging/Mom/Dinner at 7pm/1722355200000/true/msg" \
+        "$B_DIR/swift-result.txt" || { fail_phase B "Swift did not parse the mirrored Notification byte-exact" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    grep -q "^notif-removed=notif-key-7" "$B_DIR/swift-result.txt" \
+        || { fail_phase B "Swift did not receive NotificationRemoved{notif-key-7}" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    grep -q "^notif-dismiss=notif-key-42/ACTION_DISMISS" "$B_DIR/jvm-result.txt" \
+        || { fail_phase B "JVM did not receive NotificationAction DISMISS for notif-key-42" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    echo "  B6 notification mirror round-trip (Notification/Removed + DISMISS) PASS"
     B_SAS="$jvm_sas"
 }
 phase_b

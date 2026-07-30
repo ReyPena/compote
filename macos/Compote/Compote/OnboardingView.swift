@@ -34,7 +34,8 @@ struct OnboardingView: View {
                         onReconnect: { onboarding.reconnect() },
                         onForget: { onboarding.forgetPeer() },
                         onDone: { dismissWindow(id: "onboarding") },
-                        onAskCapability: { onboarding.requestCapability($0) })
+                        onAskCapability: { onboarding.requestCapability($0) },
+                        onDismissNotification: { onboarding.dismissMirroredNotification($0) })
                 case .doctor:
                     ConnectionDoctorView(
                         deviceName: onboarding.deviceName,
