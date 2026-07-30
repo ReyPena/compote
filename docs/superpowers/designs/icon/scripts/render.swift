@@ -3,12 +3,18 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 
-// MARK: - Compote icon renderer (CoreGraphics)
-// Draws the neutral frosted-glass mark: two overlapping rounded squares whose
-// overlap brightens into a luminous "seam" — two forms preserved into one.
-// Slate ground, one luminance accent, quiet everywhere else.
+// MARK: - Compote icon renderer (CoreGraphics) — "Merge" mark
+// Two rounded forms fusing into one: a portrait PHONE in deeper teal overlapping
+// a landscape MAC (screen inset + slim base) in lighter cyan-teal, separated by a
+// light knockout so the overlap reads as two devices; a small camera cue on the
+// phone; a single soft gloss at large sizes. Frosted-neutral squircle tile.
+// Geometry source of truth: docs/superpowers/designs/icon/concepts/merge-app.svg
+// (1024 viewBox, SVG top-down coords). Offline, CoreGraphics/ImageIO only.
+//
+// Usage: swift render.swift <OUT_DIR> [menubar=merge|bridge]
 
 let OUT = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "./out"
+let MENUBAR = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "merge"
 
 func srgb() -> CGColorSpace { CGColorSpace(name: CGColorSpace.sRGB)! }
 
@@ -23,6 +29,10 @@ func ctx(_ px: Int) -> CGContext {
 
 func write(_ c: CGContext, _ path: String) {
     let img = c.makeImage()!
+    writeImage(img, path)
+}
+
+func writeImage(_ img: CGImage, _ path: String) {
     let url = URL(fileURLWithPath: path)
     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                              withIntermediateDirectories: true)
@@ -39,110 +49,125 @@ func roundedRect(_ r: CGRect, _ radius: CGFloat) -> CGPath {
     CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil)
 }
 
-// The two-square mark, drawn frosted (translucent white) on a slate ground.
-// `R` is the square art box the mark fills.
-func drawMark(_ c: CGContext, _ R: CGRect) {
-    let w = R.width
-    let s = 0.60 * w
-    let cr = 0.34 * s
-    let off = 0.135 * w
-    let a = CGRect(x: R.midX - off - s/2, y: R.midY - off - s/2, width: s, height: s)
-    let b = CGRect(x: R.midX + off - s/2, y: R.midY + off - s/2, width: s, height: s)
-    let pa = roundedRect(a, cr), pb = roundedRect(b, cr)
-
-    // Frosted fills (overlap brightens naturally via alpha compositing).
-    c.addPath(pa); c.setFillColor(rgba(255,255,255,0.22)); c.fillPath()
-    c.addPath(pb); c.setFillColor(rgba(255,255,255,0.15)); c.fillPath()
-
-    // Luminous seam: the exact intersection, the one accent.
+// Fill a rounded rect with a diagonal (top-left -> bottom-right) linear gradient,
+// matching the SVG's x1=0,y1=0 -> x2=1,y2=1 form gradients. In the CG context the
+// image top is at maxY, so top-left = (minX, maxY), bottom-right = (maxX, minY).
+func fillDiagGrad(_ c: CGContext, _ rect: CGRect, _ radius: CGFloat,
+                  _ c1: CGColor, _ c2: CGColor) {
     c.saveGState()
-    c.addPath(pa); c.clip()
-    c.addPath(pb); c.setFillColor(rgba(228,234,242,0.92)); c.fillPath()
+    c.addPath(roundedRect(rect, radius)); c.clip()
+    let g = CGGradient(colorsSpace: srgb(), colors: [c1, c2] as CFArray, locations: [0, 1])!
+    c.drawLinearGradient(g, start: CGPoint(x: rect.minX, y: rect.maxY),
+                         end: CGPoint(x: rect.maxX, y: rect.minY), options: [])
     c.restoreGState()
-
-    // Glass hairlines.
-    c.setLineWidth(max(1, 0.015 * w))
-    c.addPath(pa); c.setStrokeColor(rgba(255,255,255,0.58)); c.strokePath()
-    c.addPath(pb); c.setStrokeColor(rgba(255,255,255,0.42)); c.strokePath()
 }
 
-// Monochrome silhouette for template / themed use: two outlines + solid seam,
-// all in one color (alpha carries the shape; system tints it).
-func drawMarkMono(_ c: CGContext, _ R: CGRect, _ color: CGColor) {
-    let w = R.width
-    let s = 0.60 * w
-    let cr = 0.34 * s
-    let off = 0.135 * w
-    let a = CGRect(x: R.midX - off - s/2, y: R.midY - off - s/2, width: s, height: s)
-    let b = CGRect(x: R.midX + off - s/2, y: R.midY + off - s/2, width: s, height: s)
-    let pa = roundedRect(a, cr), pb = roundedRect(b, cr)
-    // solid seam
-    c.saveGState(); c.addPath(pa); c.clip()
-    c.addPath(pb); c.setFillColor(color); c.fillPath(); c.restoreGState()
-    // outlines
-    c.setLineWidth(max(1.2, 0.085 * w))
-    c.setLineJoin(.round)
-    c.addPath(pa); c.setStrokeColor(color); c.strokePath()
-    c.addPath(pb); c.setStrokeColor(color); c.strokePath()
+// Fill a rounded rect with a vertical (top -> bottom) gradient.
+func fillVertGrad(_ c: CGContext, _ rect: CGRect, _ radius: CGFloat,
+                  _ top: CGColor, _ bottom: CGColor) {
+    c.saveGState()
+    c.addPath(roundedRect(rect, radius)); c.clip()
+    let g = CGGradient(colorsSpace: srgb(), colors: [top, bottom] as CFArray, locations: [0, 1])!
+    c.drawLinearGradient(g, start: CGPoint(x: rect.midX, y: rect.maxY),
+                         end: CGPoint(x: rect.midX, y: rect.minY), options: [])
+    c.restoreGState()
 }
 
-// Slate frosted-glass tile with a soft top highlight + hairline edge.
+// MARK: - The Merge mark, drawn into square art box R (1024 SVG space, flipped Y).
+func drawMergeMark(_ c: CGContext, _ R: CGRect) {
+    let scale = R.width / 1024.0
+    // SVG (top-down) -> CG (bottom-up) mappers within R.
+    func PX(_ sx: Double) -> CGFloat { R.minX + CGFloat(sx) * scale }
+    func PY(_ sy: Double) -> CGFloat { R.maxY - CGFloat(sy) * scale }   // flip
+    func RECT(_ sx: Double, _ sy: Double, _ sw: Double, _ sh: Double) -> CGRect {
+        CGRect(x: PX(sx), y: PY(sy + sh), width: CGFloat(sw) * scale, height: CGFloat(sh) * scale)
+    }
+    func rad(_ v: Double) -> CGFloat { CGFloat(v) * scale }
+
+    let phoneTop = rgba(14, 124, 140, 1)   // #0E7C8C
+    let phoneBot = rgba(11, 95, 108, 1)    // #0B5F6C
+    let macTop   = rgba(70, 210, 226, 1)   // #46D2E2
+    let macBot   = rgba(23, 167, 186, 1)   // #17A7BA
+
+    // --- Mac (landscape), behind: screen + slim base ---
+    fillDiagGrad(c, RECT(470, 392, 392, 262), rad(40), macTop, macBot)   // screen
+    fillDiagGrad(c, RECT(556, 654, 220, 34), rad(16), macTop, macBot)    // base/deck
+    // screen inset (subtle white)
+    c.addPath(roundedRect(RECT(520, 430, 300, 150), rad(18)))
+    c.setFillColor(rgba(255, 255, 255, 0.16)); c.fillPath()
+
+    // --- Light knockout so the overlap reads as two devices ---
+    // Matches the SVG's ground-filled ring; use the tile's neutral vertical grad.
+    fillVertGrad(c, RECT(316, 252, 248, 520), rad(66),
+                 rgba(241, 245, 246, 1), rgba(224, 231, 233, 1))
+
+    // --- Phone (portrait), in front, deeper teal ---
+    fillDiagGrad(c, RECT(332, 268, 216, 488), rad(58), phoneTop, phoneBot)
+    // camera cue
+    let camR = rad(11)
+    c.addPath(CGPath(ellipseIn: CGRect(x: PX(440) - camR, y: PY(306) - camR,
+                                       width: camR * 2, height: camR * 2), transform: nil))
+    c.setFillColor(rgba(143, 233, 242, 0.85)); c.fillPath()
+
+    // --- Single soft gloss (large sizes only) ---
+    if R.width >= 128 {
+        let gR = rad(70)
+        c.addPath(CGPath(ellipseIn: CGRect(x: PX(392) - gR, y: PY(330) - gR,
+                                           width: gR * 2, height: gR * 2), transform: nil))
+        c.setFillColor(rgba(255, 255, 255, 0.10)); c.fillPath()
+    }
+}
+
+// Frosted-neutral squircle tile (#F1F5F6 -> #E0E7E9) with a subtle top light.
 func drawTile(_ c: CGContext, _ rect: CGRect, _ radius: CGFloat) {
     c.saveGState()
-    let clip = roundedRect(rect, radius)
-    c.addPath(clip); c.clip()
-    // vertical slate gradient (top lighter → bottom darker)
+    c.addPath(roundedRect(rect, radius)); c.clip()
+    // base vertical neutral gradient (top lighter -> bottom slightly darker)
     let grad = CGGradient(colorsSpace: srgb(),
-                          colors: [rgba(69,82,95,1), rgba(34,43,54,1)] as CFArray,
+                          colors: [rgba(241, 245, 246, 1), rgba(224, 231, 233, 1)] as CFArray,
                           locations: [0, 1])!
     c.drawLinearGradient(grad, start: CGPoint(x: rect.midX, y: rect.maxY),
                          end: CGPoint(x: rect.midX, y: rect.minY), options: [])
-    // top inner highlight
+    // subtle top light
     let hl = CGGradient(colorsSpace: srgb(),
-                        colors: [rgba(255,255,255,0.14), rgba(255,255,255,0)] as CFArray,
+                        colors: [rgba(255, 255, 255, 0.30), rgba(255, 255, 255, 0)] as CFArray,
                         locations: [0, 1])!
     c.drawLinearGradient(hl, start: CGPoint(x: rect.midX, y: rect.maxY),
-                         end: CGPoint(x: rect.midX, y: rect.maxY - rect.height*0.42), options: [])
+                         end: CGPoint(x: rect.midX, y: rect.maxY - rect.height * 0.50), options: [])
     c.restoreGState()
     // hairline edge
     c.addPath(roundedRect(rect.insetBy(dx: 0.5, dy: 0.5), radius))
-    c.setLineWidth(max(1, rect.width*0.006))
-    c.setStrokeColor(rgba(255,255,255,0.22)); c.strokePath()
+    c.setLineWidth(max(1, rect.width * 0.005))
+    c.setStrokeColor(rgba(255, 255, 255, 0.40)); c.strokePath()
 }
 
-// Full app-icon composite on a transparent canvas (macOS-style margin + shadow).
+// Full app-icon composite on a transparent canvas (macOS margin + shadow).
 func drawAppIcon(_ px: Int, shadow: Bool = true) -> CGContext {
     let c = ctx(px)
     let S = CGFloat(px)
     let inset = S * 0.0977
-    let content = CGRect(x: inset, y: inset, width: S - 2*inset, height: S - 2*inset)
+    let content = CGRect(x: inset, y: inset, width: S - 2 * inset, height: S - 2 * inset)
     let radius = content.width * 0.2246
     if shadow && px >= 128 {
         c.saveGState()
-        c.setShadow(offset: CGSize(width: 0, height: -S*0.012),
-                    blur: S*0.02, color: rgba(0,0,0,0.35))
-        c.addPath(roundedRect(content, radius)); c.setFillColor(rgba(0,0,0,1)); c.fillPath()
+        c.setShadow(offset: CGSize(width: 0, height: -S * 0.012),
+                    blur: S * 0.02, color: rgba(0, 0, 0, 0.28))
+        c.addPath(roundedRect(content, radius)); c.setFillColor(rgba(0, 0, 0, 1)); c.fillPath()
         c.restoreGState()
     }
     drawTile(c, content, radius)
-    let markSide = content.width * 0.62
-    let mark = CGRect(x: content.midX - markSide/2, y: content.midY - markSide/2,
-                      width: markSide, height: markSide)
-    drawMark(c, mark)
+    drawMergeMark(c, content)
     return c
 }
 
-// Rounded-square launcher icon (Android legacy): fill the whole canvas tile.
+// Rounded-square launcher icon (Android legacy raster fallback).
 func drawAndroidLegacy(_ px: Int, round: Bool) -> CGContext {
     let c = ctx(px)
     let S = CGFloat(px)
-    let rect = CGRect(x: 0, y: 0, width: S, height: S).insetBy(dx: S*0.06, dy: S*0.06)
-    let radius = round ? rect.width/2 : rect.width*0.235
+    let rect = CGRect(x: 0, y: 0, width: S, height: S).insetBy(dx: S * 0.06, dy: S * 0.06)
+    let radius = round ? rect.width / 2 : rect.width * 0.235
     drawTile(c, rect, radius)
-    let markSide = rect.width * 0.60
-    let mark = CGRect(x: rect.midX - markSide/2, y: rect.midY - markSide/2,
-                      width: markSide, height: markSide)
-    drawMark(c, mark)
+    drawMergeMark(c, rect)
     return c
 }
 
@@ -158,52 +183,121 @@ for (name, px) in macSizes {
     write(drawAppIcon(px), "\(OUT)/macos/appicon/\(name).png")
 }
 
-// MARK: - Menu-bar template (monochrome, isTemplate); pt ~ 18
-func drawMenuBar(_ px: Int) -> CGContext {
+// MARK: - Menu-bar template (monochrome, isTemplate). 44 viewBox, flipped Y.
+// Merge silhouette with a negative-space seam knockout.
+func drawMenuBarMerge(_ px: Int) -> CGContext {
     let c = ctx(px)
     let S = CGFloat(px)
-    let mark = CGRect(x: S*0.06, y: S*0.06, width: S*0.88, height: S*0.88)
-    drawMarkMono(c, mark, rgba(0,0,0,1))
+    let scale = S / 44.0
+    func RECT(_ sx: Double, _ sy: Double, _ sw: Double, _ sh: Double) -> CGRect {
+        CGRect(x: CGFloat(sx) * scale, y: S - CGFloat(sy + sh) * scale,
+               width: CGFloat(sw) * scale, height: CGFloat(sh) * scale)
+    }
+    c.addPath(roundedRect(RECT(13, 9, 10, 26), 3 * scale))   // phone
+    c.addPath(roundedRect(RECT(20, 16, 17, 13), 3 * scale))  // mac
+    c.setFillColor(rgba(0, 0, 0, 1)); c.fillPath()
+    // seam knockout
+    c.setBlendMode(.clear)
+    c.addPath(roundedRect(RECT(21.4, 14, 1.8, 18), 0.9 * scale)); c.fillPath()
+    c.setBlendMode(.normal)
     return c
+}
+
+// Bridge "C + two dots" fallback silhouette (reads at 16px).
+func drawMenuBarBridge(_ px: Int) -> CGContext {
+    let c = ctx(px)
+    let S = CGFloat(px)
+    let cx = S * 0.50, cy = S * 0.50
+    let r = S * 0.30
+    let sw = S * 0.145
+    let a1 = 52.0 * .pi / 180.0    // top-right endpoint
+    let a2 = 308.0 * .pi / 180.0   // bottom-right endpoint (gap on the right)
+    // C arc (CCW from a1 over the left to a2)
+    let path = CGMutablePath()
+    path.addArc(center: CGPoint(x: cx, y: cy), radius: r,
+                startAngle: CGFloat(a1), endAngle: CGFloat(a2), clockwise: false)
+    c.addPath(path)
+    c.setStrokeColor(rgba(0, 0, 0, 1))
+    c.setLineWidth(sw); c.setLineCap(.round)
+    c.strokePath()
+    // two device dots at the arc endpoints
+    let dot = S * 0.115
+    for a in [a1, a2] {
+        let px0 = cx + r * CGFloat(cos(a)), py0 = cy + r * CGFloat(sin(a))
+        c.addPath(CGPath(ellipseIn: CGRect(x: px0 - dot, y: py0 - dot,
+                                           width: dot * 2, height: dot * 2), transform: nil))
+    }
+    c.setFillColor(rgba(0, 0, 0, 1)); c.fillPath()
+    return c
+}
+
+func drawMenuBar(_ px: Int) -> CGContext {
+    MENUBAR == "bridge" ? drawMenuBarBridge(px) : drawMenuBarMerge(px)
 }
 write(drawMenuBar(18), "\(OUT)/macos/menubar/MenuBarIcon.png")
 write(drawMenuBar(36), "\(OUT)/macos/menubar/MenuBarIcon@2x.png")
 
+// Validation previews: real 16px + a 44px, each upscaled (nearest) for eyeballing,
+// plus both silhouette candidates so the choice is reviewable.
+func upscale(_ src: CGContext, _ to: Int) -> CGImage {
+    let img = src.makeImage()!
+    let c = ctx(to)
+    c.interpolationQuality = .none
+    c.draw(img, in: CGRect(x: 0, y: 0, width: to, height: to))
+    return c.makeImage()!
+}
+writeImage(upscale(drawMenuBarMerge(16), 320), "\(OUT)/validate/menubar-merge-16-up.png")
+writeImage(upscale(drawMenuBarBridge(16), 320), "\(OUT)/validate/menubar-bridge-16-up.png")
+write(drawMenuBarMerge(16), "\(OUT)/validate/menubar-merge-16.png")
+write(drawMenuBarBridge(16), "\(OUT)/validate/menubar-bridge-16.png")
+
 // MARK: - Android raster mipmaps (fallback for pre-adaptive launchers)
-let dens: [(String, Int)] = [("mdpi",48),("hdpi",72),("xhdpi",96),("xxhdpi",144),("xxxhdpi",192)]
+let dens: [(String, Int)] = [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)]
 for (d, px) in dens {
     write(drawAndroidLegacy(px, round: false), "\(OUT)/android/mipmap-\(d)/ic_launcher.png")
     write(drawAndroidLegacy(px, round: true),  "\(OUT)/android/mipmap-\(d)/ic_launcher_round.png")
 }
 
-// MARK: - Preview (marketing 1024 with a soft backdrop)
+// MARK: - Marketing preview (1024 with a soft backdrop)
 func drawPreview() -> CGContext {
     let c = ctx(1024)
-    c.setFillColor(rgba(238,240,244,1)); c.fill(CGRect(x:0,y:0,width:1024,height:1024))
+    c.setFillColor(rgba(238, 240, 244, 1)); c.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))
     let icon = drawAppIcon(1024).makeImage()!
     c.draw(icon, in: CGRect(x: 112, y: 112, width: 800, height: 800))
     return c
 }
 write(drawPreview(), "\(OUT)/preview/compote-icon-preview.png")
+// a clean 512 app-icon preview for the design review
+write(drawAppIcon(512), "\(OUT)/preview/compote-icon-512.png")
+// 44px menu-bar preview (chosen glyph)
+writeImage(upscale(drawMenuBar(44), 176), "\(OUT)/preview/menubar-44.png")
+writeImage(upscale(drawMenuBar(16), 176), "\(OUT)/preview/menubar-16.png")
 
-// MARK: - emit rounded-rect path data (108 viewport) for Android vector drawables
+// MARK: - Android adaptive vector paths (108 viewport; mark in the 66dp safe zone)
+// SVG mark bounding box (1024 space): x[316..862], y[252..772] -> 546 x 520.
 func rrPath(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ r: Double) -> String {
-    let x2 = x+w, y2 = y+h
+    let x2 = x + w, y2 = y + h
     func f(_ v: Double) -> String { String(format: "%.3f", v) }
-    return "M\(f(x+r)),\(f(y)) H\(f(x2-r)) A\(f(r)),\(f(r)) 0 0 1 \(f(x2)),\(f(y+r)) "
-         + "V\(f(y2-r)) A\(f(r)),\(f(r)) 0 0 1 \(f(x2-r)),\(f(y2)) "
-         + "H\(f(x+r)) A\(f(r)),\(f(r)) 0 0 1 \(f(x)),\(f(y2-r)) "
-         + "V\(f(y+r)) A\(f(r)),\(f(r)) 0 0 1 \(f(x+r)),\(f(y)) Z"
+    return "M\(f(x + r)),\(f(y)) H\(f(x2 - r)) A\(f(r)),\(f(r)) 0 0 1 \(f(x2)),\(f(y + r)) "
+         + "V\(f(y2 - r)) A\(f(r)),\(f(r)) 0 0 1 \(f(x2 - r)),\(f(y2)) "
+         + "H\(f(x + r)) A\(f(r)),\(f(r)) 0 0 1 \(f(x)),\(f(y2 - r)) "
+         + "V\(f(y + r)) A\(f(r)),\(f(r)) 0 0 1 \(f(x + r)),\(f(y)) Z"
 }
-// 108 viewport, mark centered in the 66dp safe zone.
-let W = 66.0, cx = 54.0
-let s = 0.60*W, cr = 0.34*s, off = 0.135*W
-let ax = cx - off - s/2, ay = cx - off - s/2
-let bx = cx + off - s/2, by = cx + off - s/2
-let center = cx - (s-2*off)/2, cs = s-2*off, ccr = 0.34*cs
-var out = "PATH_A=\(rrPath(ax,ay,s,s,cr))\n"
-out    += "PATH_B=\(rrPath(bx,by,s,s,cr))\n"
-out    += "PATH_SEAM=\(rrPath(center,center,cs,cs,ccr))\n"
+let aScale = 66.0 / 546.0
+let cxS = 589.0, cyS = 512.0
+func aX(_ sx: Double) -> Double { 54 + (sx - cxS) * aScale }
+func aY(_ sy: Double) -> Double { 54 + (sy - cyS) * aScale }   // Android is top-down too
+func aRR(_ sx: Double, _ sy: Double, _ sw: Double, _ sh: Double, _ r: Double) -> String {
+    rrPath(aX(sx), aY(sy), sw * aScale, sh * aScale, r * aScale)
+}
+var out = ""
+out += "PHONE=\(aRR(332, 268, 216, 488, 58))\n"
+out += "MAC_SCREEN=\(aRR(470, 392, 392, 262, 40))\n"
+out += "MAC_BASE=\(aRR(556, 654, 220, 34, 16))\n"
+out += "MAC_INSET=\(aRR(520, 430, 300, 150, 18))\n"
+out += "KNOCKOUT=\(aRR(316, 252, 248, 520, 66))\n"
+// camera: circle center (440,306) r11 -> rounded square r=w/2
+out += "CAMERA=\(aRR(440 - 11, 306 - 11, 22, 22, 11))\n"
 try? out.write(toFile: "\(OUT)/android-paths.txt", atomically: true, encoding: .utf8)
 
-print("done -> \(OUT)")
+print("done -> \(OUT)  (menubar=\(MENUBAR))")

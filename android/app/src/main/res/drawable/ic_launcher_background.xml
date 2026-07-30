@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Compote adaptive-icon background: full-bleed slate frosted-glass tile.
-     Vertical gradient (top lighter -> bottom darker) matching the macOS app tile. -->
+<!-- Compote adaptive-icon background: full-bleed frosted-neutral tile matching the
+     macOS "Merge" app tile (#F1F5F6 top -> #E0E7E9 bottom) so the teal forms of the
+     foreground read as two devices on a calm neutral ground. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
@@ -13,8 +14,8 @@
                 android:type="linear"
                 android:startX="54" android:startY="0"
                 android:endX="54" android:endY="108"
-                android:startColor="#45525F"
-                android:endColor="#222B36" />
+                android:startColor="#F1F5F6"
+                android:endColor="#E0E7E9" />
         </aapt:attr>
     </path>
 </vector>
