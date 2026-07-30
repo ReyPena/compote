@@ -156,9 +156,19 @@ public enum Pairing {
         }
     }
 
-    /// Responder role (accepter). Enforces trust (`IDENTITY_CHANGED`), the QR→SAS downgrade block,
-    /// token validity, commit verification, and rate limiting before deriving the SAS or pinning.
-    /// `tokenPolicy` non-nil → a QR was displayed (token-bearing requests only). nil → SAS mode.
+    /// Responder role (accepter). Enforces trust (`IDENTITY_CHANGED`), token validity, commit
+    /// verification, and rate limiting before deriving the SAS or pinning.
+    ///
+    /// `tokenPolicy` non-nil → a QR is currently displayed, so a token-bearing request takes the QR
+    /// auto-pin path (the token must be valid: single-use + unexpired). `tokenPolicy` nil → SAS mode.
+    ///
+    /// `allowSasFallback` governs a *token-absent* request while a QR is displayed:
+    /// - `false` (default, strict/interop): reject it (`INVALID_TOKEN`) — the historic QR→SAS
+    ///   downgrade block, kept for JVM parity and the token-only interop rig.
+    /// - `true` (the macOS show-code screen): fall through to the SAS compare path. The Mac shows a
+    ///   QR *and* a type-in address simultaneously, so a phone may legitimately scan the QR (token →
+    ///   auto-pin) OR add-by-address (no token → SAS). The SAS path still requires the human to
+    ///   compare the 6 digits on both screens, so this is not an attacker-exploitable downgrade.
     public static func responder(
         transport: FrameTransport,
         localDevice: DeviceIdentity,
@@ -167,6 +177,7 @@ public enum Pairing {
         trustStore: TrustStore,
         tokenPolicy: TokenPolicy? = nil,
         rateLimiter: RateLimiter? = nil,
+        allowSasFallback: Bool = false,
         randomNonce: @escaping @Sendable () -> Data = { Pairing.randomBytes(Pairing.nonceLen) }
     ) -> PendingPairing {
         let localCertDER = Data(localDevice.certificateDER)
@@ -193,16 +204,28 @@ public enum Pairing {
                 return resolved(.identityChanged)
             }
 
-            // QR→SAS downgrade block + token validation.
+            // Token validation + (optional) SAS fallback.
             let presentedToken = req.pairingToken
             let hasToken = !presentedToken.isEmpty
             let qrPath: Bool
             if let tokenPolicy {
-                if !hasToken || !tokenPolicy.consume(presentedToken) {
+                if hasToken {
+                    // A QR is displayed and this dial carries a token → QR auto-pin path; the token
+                    // must be valid (single-use + unexpired) or we fail closed.
+                    guard tokenPolicy.consume(presentedToken) else {
+                        try? writeResponseReject(transport, .invalidToken)
+                        return resolved(.invalidToken)
+                    }
+                    qrPath = true
+                } else if allowSasFallback {
+                    // A QR is displayed but this dial carries no token (add-by-address): the human
+                    // still compares the SAS, so serve the SAS path rather than rejecting.
+                    qrPath = false
+                } else {
+                    // Strict/interop: a token was required and none was presented.
                     try? writeResponseReject(transport, .invalidToken)
                     return resolved(.invalidToken)
                 }
-                qrPath = true
             } else {
                 if hasToken {
                     // No QR displayed, so a token cannot be validated → reject rather than silently ignore.

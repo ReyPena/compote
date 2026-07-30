@@ -198,3 +198,50 @@ public final class QrTokenPolicy: TokenPolicy, @unchecked Sendable {
         return true
     }
 }
+
+/// A thread-safe registry of currently-valid one-time QR tokens, as a single `TokenPolicy` the
+/// responder can consult for the whole life of a listener. The show-code screen calls `register`
+/// each time it renders a new QR (on entry, manual refresh, and TTL auto-refresh); an inbound
+/// token-bearing `PairingRequest` is accepted iff it matches a registered token that is unexpired
+/// and unused, and that token is then burned (single-use). Expired entries are swept lazily.
+///
+/// This exists (vs. the single-token `QrTokenPolicy`) because the Mac keeps listening across QR
+/// refreshes and brief overlaps: a phone may scan a QR that was shown moments before the countdown
+/// rolled it over, and both the old and new token can legitimately be live at once.
+public final class QrTokenRegistry: TokenPolicy, @unchecked Sendable {
+    private struct Entry { let token: Data; let expiresAt: Date }
+    private let now: @Sendable () -> Date
+    private let lock = NSLock()
+    private var entries: [Entry] = []
+
+    public init(now: @escaping @Sendable () -> Date = { Date() }) {
+        self.now = now
+    }
+
+    /// Registers `token` as valid until `expiresAt` (single-use). Sweeps expired entries.
+    public func register(_ token: Data, expiresAt: Date) {
+        lock.lock(); defer { lock.unlock() }
+        let t = now()
+        entries.removeAll { $0.expiresAt <= t }
+        entries.append(Entry(token: token, expiresAt: expiresAt))
+    }
+
+    public func consume(_ presented: Data) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let t = now()
+        entries.removeAll { $0.expiresAt <= t }
+        guard let idx = entries.firstIndex(where: { Self.constantTimeEqual($0.token, presented) }) else {
+            return false
+        }
+        entries.remove(at: idx)   // burn on use
+        return true
+    }
+
+    private static func constantTimeEqual(_ a: Data, _ b: Data) -> Bool {
+        guard a.count == b.count else { return false }
+        let x = Array(a), y = Array(b)
+        var diff: UInt8 = 0
+        for i in 0..<x.count { diff |= x[i] ^ y[i] }
+        return diff == 0
+    }
+}

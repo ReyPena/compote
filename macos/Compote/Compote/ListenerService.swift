@@ -5,58 +5,17 @@ import Observation
 import CompoteProtocol
 import CompoteTransport
 
-// MARK: - Production blocking frame transport
+// MARK: - Errors
 
-/// Blocking `FrameTransport` over a live, already-`.ready` mutual-TLS `NWConnection` — the
-/// production twin of the interop rig's `BlockingNWFrameTransport`. Wraps `FramedConnection`'s
-/// async `send`/`receiveOne` and blocks the calling thread on a `DispatchSemaphore` until each
-/// frame is handed off / decoded, turning Network.framework's async stream into the synchronous,
-/// one-frame-at-a-time contract that `Pairing`/`Connection.establishOrPair` expect.
-///
-/// The connection's I/O callbacks run on its own dedicated serial queue (set by whoever called
-/// `connection.start(queue:)`), while `establishOrPair` drives the transport from a *different*
-/// background thread — so the semaphore wait never deadlocks against the queue that signals it.
-final class NWBlockingFrameTransport: FrameTransport, @unchecked Sendable {
-    private let framed: FramedConnection
-    /// Bounds a stalled peer (`PAIRING_TIMEOUT` is 120s; give a small margin) so a phone that
-    /// opens the socket then sends nothing fails loud rather than hanging the pairing thread.
-    private static let frameTimeout: TimeInterval = 130
-
-    init(connection: NWConnection) { self.framed = FramedConnection(connection: connection) }
-
-    func writeFrame(_ env: CompoteEnvelope) throws {
-        let sem = DispatchSemaphore(value: 0)
-        var sendError: Error?
-        framed.send(env) { error in sendError = error; sem.signal() }
-        if sem.wait(timeout: .now() + Self.frameTimeout) == .timedOut {
-            throw ListenerError.timeout("writeFrame")
-        }
-        if let sendError { throw sendError }
-    }
-
-    func readFrame() throws -> CompoteEnvelope? {
-        let sem = DispatchSemaphore(value: 0)
-        var result: Result<CompoteEnvelope, Error>?
-        framed.receiveOne { r in result = r; sem.signal() }
-        if sem.wait(timeout: .now() + Self.frameTimeout) == .timedOut {
-            throw ListenerError.timeout("readFrame")
-        }
-        switch result! {
-        case .success(let env): return env
-        case .failure(let error):
-            if case FrameError.truncated = error { return nil }   // clean EOF at a frame boundary
-            throw error
-        }
-    }
-}
+/// The app's blocking `FrameTransport` is `CompoteTransport.BlockingNWFrameTransport` — the ONE
+/// implementation shared with the interop/test rig (`Sources/CompoteTransport/
+/// BlockingNWFrameTransport.swift`). This file no longer carries a private copy.
 
 enum ListenerError: Error, CustomStringConvertible {
-    case timeout(String)
     case certUnavailable
 
     var description: String {
         switch self {
-        case .timeout(let w): return "listener timed out waiting for \(w)"
         case .certUnavailable: return "peer TLS certificate unavailable after handshake"
         }
     }
@@ -69,10 +28,14 @@ enum ListenerError: Error, CustomStringConvertible {
 /// `Connection.establishOrPair` in the responder role off-main over `NWBlockingFrameTransport`;
 /// `teardown()` cancels the socket idempotently and no thread/socket leaks.
 ///
-/// Runs in SAS mode (`tokenPolicy: nil`): a manual-IP / QR-dialed initiator that does the
-/// commit-then-reveal SAS choreography reaches the S1′ confirm with a genuinely derived code. (The
-/// QR-token auto-pin *responder* mode is a deliberate follow-up — the token is carried in the QR
-/// for the initiator's dial + fingerprint verification.)
+/// Serves BOTH inbound dial paths from the same connection (the show-code screen displays a QR *and*
+/// a type-in address at once, so the responder can't know in advance which the phone will use):
+/// - **QR scan** — the request carries the QR's one-time token; the `tokenPolicy` (the listener's
+///   `QrTokenRegistry`) validates it single-use + TTL and the peer auto-pins (no SAS compare; the
+///   initiator already verified this Mac's cert fingerprint from the QR's `fp`).
+/// - **Add-by-address** — the request carries no token; `allowSasFallback: true` serves the
+///   commit-then-reveal SAS path, reaching the S1′ confirm with a genuinely derived 6-digit code.
+/// A token that is present but expired/unknown fails closed (`.invalidToken`), never a silent pin.
 final class RealPairingSession: ResponderPairingSession, @unchecked Sendable {
     let peerNameHint: String
     let fileVaultOff: Bool
@@ -81,6 +44,7 @@ final class RealPairingSession: ResponderPairingSession, @unchecked Sendable {
     private let appDevice: DeviceIdentity
     private let appIdentity: CompoteIdentity
     private let trustStore: TrustStore
+    private let tokenPolicy: TokenPolicy
     private let onEnd: @Sendable () -> Void
 
     private let lock = NSLock()
@@ -90,6 +54,7 @@ final class RealPairingSession: ResponderPairingSession, @unchecked Sendable {
          appDevice: DeviceIdentity,
          appIdentity: CompoteIdentity,
          trustStore: TrustStore,
+         tokenPolicy: TokenPolicy,
          peerNameHint: String,
          fileVaultOff: Bool,
          onEnd: @escaping @Sendable () -> Void) {
@@ -97,6 +62,7 @@ final class RealPairingSession: ResponderPairingSession, @unchecked Sendable {
         self.appDevice = appDevice
         self.appIdentity = appIdentity
         self.trustStore = trustStore
+        self.tokenPolicy = tokenPolicy
         self.peerNameHint = peerNameHint
         self.fileVaultOff = fileVaultOff
         self.onEnd = onEnd
@@ -116,13 +82,14 @@ final class RealPairingSession: ResponderPairingSession, @unchecked Sendable {
             throw ListenerError.certUnavailable
         }
         return try Connection.establishOrPair(
-            transport: NWBlockingFrameTransport(connection: connection),
+            transport: BlockingNWFrameTransport(connection: connection),
             localDevice: appDevice,
             localIdentity: appIdentity,
             presentedLeafDER: peerLeafDER,
             trustStore: trustStore,
             isInitiator: false,
-            tokenPolicy: nil)   // SAS mode — see type doc.
+            tokenPolicy: tokenPolicy,      // QR-scan dials auto-pin against a registered token…
+            allowSasFallback: true)        // …add-by-address dials (no token) take the SAS path.
     }
 
     func teardown() {
@@ -170,18 +137,37 @@ final class ListenerService {
     /// Fired (on the main actor) when Local-Network access is denied (drives the MR1 banner).
     var onDenied: (() -> Void)?
 
+    /// Bonjour TXT-record key carrying the Mac's human-readable name (the Android side reads this to
+    /// show "MacBook Pro" instead of the raw device-id GUID). The GUID stays available under `did`.
+    static let txtNameKey = "n"
+    /// Bonjour TXT-record key carrying the stable device-id GUID (the pinning key).
+    static let txtDeviceIDKey = "did"
+
     private let device: DeviceIdentity
     private let identity: CompoteIdentity
     private let trustStore: TrustStore
+    /// Human-readable Mac name advertised over Bonjour (TXT `n` + the service instance name).
+    private let friendlyName: String
+    /// Live one-time QR tokens (single-use + TTL); the show-code screen registers each new QR's
+    /// token here, and inbound token-bearing dials are validated against it for the QR auto-pin path.
+    let tokenRegistry = QrTokenRegistry()
     private let queue = DispatchQueue(label: "app.compote.listener")
 
     private var listener: NWListener?
     private var pairingInFlight = false
 
-    init(device: DeviceIdentity, identity: CompoteIdentity, trustStore: TrustStore) {
+    init(device: DeviceIdentity, identity: CompoteIdentity, trustStore: TrustStore,
+         friendlyName: String = Host.current().localizedName ?? "Mac") {
         self.device = device
         self.identity = identity
         self.trustStore = trustStore
+        self.friendlyName = friendlyName.isEmpty ? "Mac" : friendlyName
+    }
+
+    /// Registers a one-time QR token as valid until `expiresAt` (single-use). Called by the
+    /// show-code screen every time it renders/refreshes a QR so a scan of that QR can auto-pin.
+    func registerToken(_ token: Data, expiresAt: Date) {
+        tokenRegistry.register(token, expiresAt: expiresAt)
     }
 
     /// Starts (idempotently) the real listener + Bonjour advertisement on an ephemeral port.
@@ -191,8 +177,11 @@ final class ListenerService {
         status = .starting
 
         var txt = NWTXTRecord()
-        txt["did"] = device.deviceID
-        let service = NWListener.Service(name: device.deviceID,
+        txt[Self.txtDeviceIDKey] = device.deviceID   // stable pinning key
+        txt[Self.txtNameKey] = friendlyName          // human-readable name for the peer's device list
+        // Advertise under the friendly instance name (peers that ignore TXT still see a real name);
+        // the GUID remains in the TXT `did` for pinning. Bonjour de-dupes instance-name collisions.
+        let service = NWListener.Service(name: friendlyName,
                                          type: BonjourDiscovery.serviceType,
                                          txtRecord: txt)
 
@@ -288,6 +277,7 @@ final class ListenerService {
                 appDevice: self.device,
                 appIdentity: self.identity,
                 trustStore: self.trustStore,
+                tokenPolicy: self.tokenRegistry,
                 peerNameHint: "your phone",
                 fileVaultOff: false,
                 onEnd: { [weak self] in

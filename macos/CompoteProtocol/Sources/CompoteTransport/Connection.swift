@@ -39,7 +39,8 @@ public enum Connection {
         token: Data? = nil,
         expectedFingerprint: String? = nil,
         tokenPolicy: TokenPolicy? = nil,
-        rateLimiter: RateLimiter? = nil
+        rateLimiter: RateLimiter? = nil,
+        allowSasFallback: Bool = false
     ) throws -> Established {
         // Identity exchange (mirrors JVM Handshake.exchange): send ours, read the peer's.
         var identityEnv = CompoteEnvelope()
@@ -79,7 +80,8 @@ public enum Connection {
                 peerDeviceID: peer.deviceID,
                 trustStore: trustStore,
                 tokenPolicy: tokenPolicy,
-                rateLimiter: rateLimiter
+                rateLimiter: rateLimiter,
+                allowSasFallback: allowSasFallback
             )
         }
         return .needsPairing(peer: peer, negotiated: negotiated, pending: pending)

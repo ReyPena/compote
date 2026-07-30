@@ -80,7 +80,7 @@ enum RealListenerSelfTest {
         let initBox = Box<(String?, PairingResult)>()
         DispatchQueue.global().async {
             let est = try? Connection.establishOrPair(
-                transport: NWBlockingFrameTransport(connection: client),
+                transport: BlockingNWFrameTransport(connection: client),
                 localDevice: phoneDevice, localIdentity: identity("phone-selftest"),
                 presentedLeafDER: macLeafAsPhoneSeesIt, trustStore: phoneStore, isInitiator: true)
             guard case .needsPairing(_, _, let pending)? = est else {

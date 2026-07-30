@@ -10,8 +10,50 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "NsdDiscovery"
 
-/** A resolved `_compote._tcp` peer: its advertised name plus the dialable endpoint. */
-data class ResolvedPeer(val name: String, val host: String, val port: Int)
+/**
+ * A resolved `_compote._tcp` peer. [name] is the Mac's friendly, human-readable label (Bonjour TXT
+ * `n`, e.g. "Rey's MacBook Pro"); [deviceId] is the stable GUID pin key (TXT `did`, falling back to
+ * the service instance name); [host] is the NsdManager-resolved numeric IP and [port] the dial port.
+ * We surface [name] — never the raw [deviceId] GUID — in the D1 list.
+ */
+data class ResolvedPeer(val name: String, val deviceId: String, val host: String, val port: Int)
+
+/**
+ * Friendly display name from a resolved service's TXT attributes: the Bonjour `n` record (the Mac's
+ * computer name). Falls back to a plain, human-friendly [fallback] ("Mac") — NEVER the raw deviceId
+ * GUID — when `n` is absent or blank. Pure/Android-free so the choice is unit-testable.
+ */
+internal fun peerDisplayName(attributes: Map<String, ByteArray?>, fallback: String = "Mac"): String {
+    val n = attributes["n"]?.toString(Charsets.UTF_8)?.trim().orEmpty()
+    return n.ifEmpty { fallback }
+}
+
+/**
+ * Stable pin key from a resolved service: the TXT `did` GUID, falling back to the mDNS service
+ * instance name when absent. This stays INTERNAL (never shown to the user). Pure/Android-free.
+ */
+internal fun peerDeviceId(attributes: Map<String, ByteArray?>, serviceName: String): String {
+    val did = attributes["did"]?.toString(Charsets.UTF_8)?.trim().orEmpty()
+    return did.ifEmpty { serviceName }
+}
+
+/**
+ * True iff [host] is a numeric IP literal (IPv4 dotted-quad or IPv6, incl. an optional zone id) and
+ * therefore dialable WITHOUT a name lookup. Pure and DNS-free (never touches the network), so a
+ * `.local` mDNS hostname returns false and gets resolved to an IP before we dial (a raw socket
+ * `connect()` to `.local` is unreliable on Android and manifests as a hang → "code expired").
+ */
+internal fun isNumericIp(host: String): Boolean {
+    if (host.isEmpty()) return false
+    if (host.contains(':')) {
+        // Strip any IPv6 zone id (e.g. "fe80::1%en0") — the interface name is free-form text.
+        val addr = host.substringBefore('%')
+        return addr.isNotEmpty() && addr.all { it in "0123456789abcdefABCDEF:." }
+    }
+    val parts = host.split('.')
+    if (parts.size != 4) return false
+    return parts.all { p -> p.isNotEmpty() && p.all(Char::isDigit) && (p.toIntOrNull() ?: -1) in 0..255 }
+}
 
 /**
  * Real LAN discovery over `NsdManager` (Android's mDNS/DNS-SD). Browses `_compote._tcp`, resolves
@@ -90,8 +132,13 @@ class NsdDiscovery(context: Context) {
             override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
                 val host = serviceInfo.host?.hostAddress
                 if (host != null && serviceInfo.port > 0) {
-                    resolved[serviceInfo.serviceName] =
-                        ResolvedPeer(serviceInfo.serviceName, host, serviceInfo.port)
+                    val attrs: Map<String, ByteArray?> = serviceInfo.attributes
+                    resolved[serviceInfo.serviceName] = ResolvedPeer(
+                        name = peerDisplayName(attrs),
+                        deviceId = peerDeviceId(attrs, serviceInfo.serviceName),
+                        host = host, // NsdManager-resolved numeric IP — never a `.local` host string
+                        port = serviceInfo.port,
+                    )
                     emit()
                 }
                 finishResolve()
