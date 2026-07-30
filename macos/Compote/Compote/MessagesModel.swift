@@ -270,6 +270,9 @@ final class MessagesModel {
 
     /// One page of conversation summaries: append (de-duped) newest-first and advance the cursor.
     func applyConversationList(_ list: CompoteSmsConversationList) {
+        // Re-gate late frames: a page in flight when `messages` dropped (after `clearAll`) must NOT
+        // re-materialize SMS bodies/addresses — drop it so nothing sensitive lingers while disabled.
+        guard enabled else { return }
         isLoadingConversations = false
         for wire in list.conversations where !convIDs.contains(wire.threadID) {
             conversations.append(SmsConversationRow(wire))
@@ -283,6 +286,8 @@ final class MessagesModel {
     /// bubbles; an older page (scroll-up) PREPENDS them. Displayed oldest-first (newest at the bottom).
     /// Ignores a page for a thread that is no longer open.
     func applyThread(_ thread: CompoteSmsThread) {
+        // Re-gate late frames: a thread page arriving after the capability dropped must not resurrect bodies.
+        guard enabled else { return }
         guard openThreadID == thread.threadID else { isLoadingThread = false; loadingOlder = false; return }
         isLoadingThread = false
         // Wire is most-recent-first → reverse to oldest-first for display; de-dupe by id.
@@ -304,6 +309,8 @@ final class MessagesModel {
     /// The phone's outcome for an `SmsSendRequest`: correlate by `client_ref` and flip the optimistic
     /// bubble sending → sent (adopting the real id) or → failed (offering a retry).
     func applySendResult(_ result: CompoteSmsSendResult) {
+        // Re-gate late frames: a send-result arriving after the capability dropped must not touch state.
+        guard enabled else { return }
         guard !result.clientRef.isEmpty,
               let idx = messages.firstIndex(where: { $0.clientRef == result.clientRef }) else { return }
         let old = messages[idx]
@@ -324,6 +331,8 @@ final class MessagesModel {
     /// A live inbound SMS (phone → Mac): append it to the open thread if it matches, and bump the
     /// conversation list (moving the thread to the front + incrementing unread when not open).
     func applyIncoming(_ incoming: CompoteSmsIncoming) {
+        // Re-gate late frames: an incoming SMS arriving after the capability dropped must not re-populate.
+        guard enabled else { return }
         guard incoming.hasMessage else { return }
         let m = incoming.message
         let isOpen = (openThreadID == m.threadID)

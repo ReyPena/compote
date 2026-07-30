@@ -1266,6 +1266,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         NotificationBridge.setSession(null)
         ClipboardBridge.setSession(null)
         FileTransferBridge.setSession(null)
+        FileTransferBridge.purgePartials() // SF-1: resume across a re-pair is impossible — purge staged `.part`s
         PhotoBridge.setSession(null)
         ContactsBridge.setSession(null)
         smsSupport.setSession(null)

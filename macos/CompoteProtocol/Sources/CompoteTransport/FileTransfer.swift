@@ -39,13 +39,21 @@ public enum FileName {
 
     /// Caps the basename so that `<name>.<sha16>.part` (and the raw name) stays well under
     /// NAME_MAX (255) — otherwise part-creation would throw AFTER we've already sent FileAccept.
-    /// Preserves the extension: truncates the stem, keeps up to `maxTotal` UTF-8 bytes.
-    static func capLength(_ name: String, maxTotal: Int = 200) -> String {
+    /// Preserves a reasonable extension: truncates the stem to fit within `maxTotal` UTF-8 bytes.
+    ///
+    /// SF-4: a pathological name like `"a." + <300 chars>` makes `pathExtension` treat the whole
+    /// 300-char tail as the extension, collapsing the stem budget to 1 while the extension alone
+    /// still blows past NAME_MAX. We therefore cap the EXTENSION too (to `maxExtBytes`) and, as a
+    /// belt-and-suspenders final pass, hard-bound the WHOLE result to `maxTotal` bytes.
+    static func capLength(_ name: String, maxTotal: Int = 200, maxExtBytes: Int = 16) -> String {
         if name.utf8.count <= maxTotal { return name }
         let ns = name as NSString
-        let ext = ns.pathExtension
+        var ext = ns.pathExtension
         let stem = ns.deletingPathExtension
-        // Reserve room for ".<ext>" if present; keep the extension intact.
+        // A ludicrously long "extension" must not consume the whole budget: truncate it so a
+        // reasonable stem always survives (grapheme-wise removeLast keeps UTF-8 boundaries valid).
+        while ext.utf8.count > maxExtBytes, !ext.isEmpty { ext.removeLast() }
+        // Reserve room for ".<ext>" if present.
         let suffix = ext.isEmpty ? "" : ".\(ext)"
         let budget = max(1, maxTotal - suffix.utf8.count)
         var truncated = stem
@@ -53,7 +61,10 @@ public enum FileName {
             truncated.removeLast()
         }
         if truncated.isEmpty { truncated = "file" }
-        return truncated + suffix
+        var result = truncated + suffix
+        // Guarantee the WHOLE basename is within the bound regardless of grapheme sizes.
+        while result.utf8.count > maxTotal, !result.isEmpty { result.removeLast() }
+        return result.isEmpty ? "file" : result
     }
 }
 

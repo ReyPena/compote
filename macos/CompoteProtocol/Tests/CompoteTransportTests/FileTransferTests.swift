@@ -40,6 +40,21 @@ final class FileTransferTests: XCTestCase {
         XCTAssertEqual(FileName.sanitize("short.txt"), "short.txt")
     }
 
+    func testSanitizeCapsPathologicalLongExtension() {
+        // SF-4: `"a." + <300 chars>` makes pathExtension swallow the whole tail; the old cap left the
+        // basename ~302 bytes so `<name>.<sha16>.part` blew past NAME_MAX and createFile threw AFTER
+        // FileAccept. The WHOLE basename (stem + extension) must now be bounded.
+        let hugeExt = String(repeating: "x", count: 300)
+        let capped = FileName.sanitize("a." + hugeExt)
+        XCTAssertLessThanOrEqual(capped.utf8.count, 200, "whole basename must be capped: \(capped.utf8.count)")
+        // Even with the ".<sha16>.part" suffix the final part filename stays under NAME_MAX (255).
+        XCTAssertLessThan(capped.utf8.count + ".0123456789abcdef.part".utf8.count, 255)
+        // An all-extension pathological name (no stem, ".<300 chars>") is likewise bounded and non-empty.
+        let allExt = FileName.sanitize("." + hugeExt)
+        XCTAssertFalse(allExt.isEmpty)
+        XCTAssertLessThanOrEqual(allExt.utf8.count, 200)
+    }
+
     // MARK: - Size cap: peer streams past offer.size -> failed + FileCancel + no part
 
     func testStreamPastOfferedSizeIsRejectedAndDeletesPart() throws {

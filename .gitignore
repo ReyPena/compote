@@ -13,3 +13,17 @@ DerivedData/
 # Local SDK path (machine-specific)
 android/local.properties
 dist/
+# Signing material / secrets — never commit (SF-7)
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision
+*.cer
+*.certSigningRequest
+keystore.properties
+signing.properties
+*.keychain
+*.keychain-db
