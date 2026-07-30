@@ -48,6 +48,7 @@ struct CompoteApp: App {
         ContactsSelfTest.runIfRequested()
         LaunchRoutingSelfTest.runIfRequested()
         StrayInboundSelfTest.runIfRequested()
+        UsbConnectivitySelfTest.runIfRequested()
         #endif
     }
 

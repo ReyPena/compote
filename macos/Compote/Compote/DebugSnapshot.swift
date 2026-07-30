@@ -34,6 +34,13 @@ enum DebugSnapshot {
             }
             return
         }
+        if CommandLine.arguments.contains("--usb-snapshot") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                performUsb()
+            }
+            return
+        }
         if CommandLine.arguments.contains("--shares-snapshot") {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(2))
@@ -167,6 +174,21 @@ enum DebugSnapshot {
             let view = PairingBackdrop { ConnectedView().environment(app) }
             renderPolish(view, 760, 900, scheme,
                          to: out.appendingPathComponent("reconnecting-macos-\(tag).png"))
+        }
+        NSApp.terminate(nil)
+    }
+
+    /// USB-tethering deliverable render (`feat/usb`): the Connected screen for a live peer connected
+    /// **over USB** — the subtle "over USB" transport badge beside the status pill — in light + dark.
+    @MainActor private static func performUsb() {
+        let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        NSLog("COMPOTE_USB_DIR=%@", out.path)
+        for scheme in [ColorScheme.light, .dark] {
+            let tag = scheme == .light ? "light" : "dark"
+            let app = AppState(); app.setUsbDemo(live: true)
+            let view = PairingBackdrop { ConnectedView().environment(app) }
+            renderPolish(view, 760, 900, scheme,
+                         to: out.appendingPathComponent("usb-macos-\(tag).png"))
         }
         NSApp.terminate(nil)
     }

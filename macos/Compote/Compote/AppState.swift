@@ -83,6 +83,19 @@ struct FileTransferProgress: Equatable, Sendable, Identifiable {
     }
 }
 
+/// The physical link the current live session is running over — surfaced on the Connected screen as a
+/// small "over Wi-Fi" / "over USB" indicator. NEVER a trust/security input: USB reuses the identical
+/// pinned-mTLS session as Wi-Fi (see `UsbDialer`), so this is display-only and can't widen exposure.
+enum ConnectionTransport: String, Equatable, Sendable {
+    case wifi
+    case usb
+
+    /// Short user-facing suffix for the Connected screen ("Connected over USB").
+    var label: String { self == .usb ? "over USB" : "over Wi-Fi" }
+    /// SF Symbol reinforcing the label (never color-alone).
+    var symbolName: String { self == .usb ? "cable.connector" : "wifi" }
+}
+
 /// A live battery report (PROTOCOL.md `Battery`). `low` is an OS hint, NOT derived from `level`.
 struct BatteryReading: Equatable, Sendable {
     /// 0…100.
@@ -132,6 +145,16 @@ final class AppState {
     /// Static device info for the connected/paired peer (from `Identity`), or nil when nothing is
     /// paired. Kept across a session drop (paired-offline) and cleared only on forget.
     private(set) var device: ConnectedDevice?
+
+    /// The link the current live session is on (Wi-Fi or USB), or nil when there is no live session.
+    /// Display-only — drives the Connected screen's "over USB"/"over Wi-Fi" indicator. Cleared the
+    /// instant the session goes offline so the indicator can never claim a transport with no session.
+    private(set) var activeTransport: ConnectionTransport?
+
+    /// The currently-available USB-tether link (phone gateway + our tether address), or nil when no USB
+    /// tether is up. Independent of the session: it reflects link availability, set by the USB link
+    /// monitor. Never a trust input.
+    private(set) var usbLink: UsbLink?
 
     /// Latest battery report from the peer, or nil until the first report / when unavailable.
     private(set) var battery: BatteryReading?
@@ -234,9 +257,10 @@ final class AppState {
     /// connected. Whether `battery` is negotiated is carried in `device.capabilities`; the actual
     /// reading arrives asynchronously via `updateBattery`. A reconnect to the same peer keeps any
     /// last-known battery reading until the peer re-reports.
-    func peerConnected(_ device: ConnectedDevice) {
+    func peerConnected(_ device: ConnectedDevice, transport: ConnectionTransport = .wifi) {
         self.device = device
         session = .paired(name: device.name, live: true)
+        activeTransport = transport
         // A fresh session: discard any stale live-capability state and await the phone's first
         // `CapabilityUpdate`. Until it arrives, only handshake-negotiated infra caps read Active.
         enabledCapabilities = nil
@@ -312,6 +336,13 @@ final class AppState {
     func peerReconnecting(_ device: ConnectedDevice) {
         self.device = device
         session = .connecting(name: device.name)
+        activeTransport = nil   // no live session yet — the indicator hides until one is adopted.
+    }
+
+    /// Publishes USB-tether link availability (from the USB link monitor). nil ⇒ no tether. Display-only
+    /// availability; adopting a session over it stays gated on the pinned dial (`UsbDialer`).
+    func usbLinkChanged(_ link: UsbLink?) {
+        usbLink = link
     }
 
     /// A known peer's session dropped, or the bounded reconnect window elapsed with no re-dial: the
@@ -325,12 +356,14 @@ final class AppState {
         case .degraded(let name):   session = .paired(name: name, live: false)
         case .none:                 break
         }
+        activeTransport = nil   // no live session → no transport claim.
     }
 
     /// The peer was forgotten / unpaired — back to the first-run resting state; clears all peer state.
     func peerForgotten() {
         session = .none
         device = nil
+        activeTransport = nil
         battery = nil
         enabledCapabilities = nil
         requestedCapabilities = []
@@ -375,6 +408,14 @@ final class AppState {
             capabilities: [Capability.battery, Capability.ping])
         session = .paired(name: "Rey's Pixel 8", live: live)
         battery = BatteryReading(level: 76, charging: true, low: false)
+    }
+
+    /// Drives the Connected screen's transport indicator for the USB snapshot: a live peer connected
+    /// over the USB tether (the "Connected over USB" affordance), with a USB link available.
+    func setUsbDemo(live: Bool = true) {
+        setConnectedDemo(live: live)
+        activeTransport = live ? .usb : nil
+        usbLink = UsbLink(interfaceName: "en6", localAddress: "192.168.42.87", gateway: UsbLink.phoneGateway)
     }
 
     /// Drives the interactive shares panel for the Task-3 snapshot: battery + ping + notifications +

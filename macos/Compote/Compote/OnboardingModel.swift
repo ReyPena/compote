@@ -104,6 +104,18 @@ final class OnboardingModel {
     /// it is imperative session plumbing, not observable UI state.
     @ObservationIgnored private var liveSession: LiveSession?
 
+    /// The link the current live session is running over (Wi-Fi = the inbound responder path; USB = a
+    /// pinned dial to the tether gateway). Tracked so a Wi-Fi session can prefer/switch to USB and so
+    /// the coordinator won't redundantly re-dial USB while already on it. `@ObservationIgnored` — the
+    /// observable projection lives in `AppState.activeTransport`.
+    @ObservationIgnored private var activeTransport: ConnectionTransport?
+
+    /// Detects the USB-tether link and dials the phone gateway over the EXISTING pinned mTLS path
+    /// (pinned-only — never TOFU on USB). Owned here so it can be armed on launch and cancelled on a
+    /// user Disconnect/Forget (so a link change can never resurrect a torn-down session).
+    /// `@ObservationIgnored` — imperative session plumbing.
+    @ObservationIgnored private let usbConnectivity: UsbConnectivityCoordinator
+
     /// Backing store for the lazily-created presenter. Optional (not `lazy`) so the privacy sweep can
     /// no-op via `_notifier?` when nothing was ever posted — never force-creating the presenter (and
     /// thus never touching `UNUserNotificationCenter`) just to remove nothing.
@@ -197,13 +209,23 @@ final class OnboardingModel {
         self.host = ProcessInfo.processInfo.hostName
         let device = IdentityStore.loadOrCreate()   // stable across launches (Keychain / container)
         self.identity = device
-        self.compoteIdentity = OnboardingModel.makeCompoteIdentity(deviceID: device.deviceID)
-        self.trustStore = trustStore ?? OnboardingModel.makeTrustStore()
+        let compoteIdentity = OnboardingModel.makeCompoteIdentity(deviceID: device.deviceID)
+        self.compoteIdentity = compoteIdentity
+        let resolvedTrust = trustStore ?? OnboardingModel.makeTrustStore()
+        self.trustStore = resolvedTrust
         self.rememberedStore = rememberedStore ?? FileRememberedDeviceStore.makeDefault()
         self.listener = ListenerService(device: device, identity: compoteIdentity,
-                                        trustStore: self.trustStore, friendlyName: deviceName)
+                                        trustStore: resolvedTrust, friendlyName: deviceName)
+        // USB path: a wired-ethernet link monitor + a pinned-only gateway dialer over the SAME mTLS
+        // path as Wi-Fi. Constructed here, started on launch (`routeOnLaunch`) so it monitors from the
+        // first run; the pinned dial only fires once a peer is pinned.
+        self.usbConnectivity = UsbConnectivityCoordinator(
+            monitor: NWUsbLinkMonitor(),
+            dialer: NetworkUsbDialer(localDevice: device, localIdentity: compoteIdentity,
+                                     trustStore: resolvedTrust, peerNameHint: "your phone"))
         regenerate()
         wireListener()
+        wireUsbConnectivity()
         // Publish transfer progress into AppState on the main actor; arm the self-clear on a terminal.
         fileTransfers.setProgressHandler { [weak self] progress in
             Task { @MainActor in self?.applyTransferProgress(progress) }
@@ -236,6 +258,7 @@ final class OnboardingModel {
     /// where no SAS could ever complete. Returns the route it took (for the self-test).
     @discardableResult
     func routeOnLaunch() -> LaunchRoute {
+        usbConnectivity.start()   // monitor the USB tether from launch (dial only fires once pinned).
         let route = LaunchRoute.decide(remembered: rememberedStore.load()) { [trustStore] deviceID in
             trustStore.pinned(deviceID: deviceID) != nil   // gate on the REAL pin, not just the roster.
         }
@@ -295,16 +318,34 @@ final class OnboardingModel {
         }
     }
 
+    /// Wires the USB coordinator: it queries the current pinned peer / disconnect flag / transport, and
+    /// calls back to publish link availability and to adopt a pinned peer reached over the tether.
+    private func wireUsbConnectivity() {
+        usbConnectivity.pinnedDeviceID = { [weak self] in
+            guard let self, !self.connectedDeviceID.isEmpty else { return nil }
+            return self.connectedDeviceID
+        }
+        usbConnectivity.isUserDisconnected = { [weak self] in self?.userDisconnected ?? false }
+        usbConnectivity.currentTransport = { [weak self] in self?.activeTransport }
+        usbConnectivity.onLinkChanged = { [weak self] link in self?.appState?.usbLinkChanged(link) }
+        // A pinned peer reached over the tether: adopt it exactly like a Wi-Fi reconnect, but tagged as
+        // the USB transport. Cleanly replaces any Wi-Fi session (startLiveSession ends the old first).
+        usbConnectivity.onAdopt = { [weak self] peer in self?.enterConnected(peer, transport: .usb) }
+    }
+
     // MARK: Connected home screen + live session
 
-    /// A trusted, live peer arrived (initial pair or reconnect): publish its info to `AppState`, show
-    /// the Connected home screen, and adopt the persistent control channel as a `LiveSession`.
-    func enterConnected(_ peer: PairedPeer) {
+    /// A trusted, live peer arrived (initial pair or reconnect, over Wi-Fi or USB): publish its info to
+    /// `AppState`, show the Connected home screen, and adopt the persistent control channel as a
+    /// `LiveSession`. `transport` records the link so the Connected screen shows "over USB"/"over Wi-Fi"
+    /// and the USB coordinator won't redundantly re-dial while already on USB.
+    func enterConnected(_ peer: PairedPeer, transport: ConnectionTransport = .wifi) {
         reconnectTimeoutTask?.cancel()   // the peer arrived — stop the offline fallback.
         reconnectTimeoutTask = nil
+        activeTransport = transport
         let device = ConnectedDevice(name: peer.name, manufacturer: peer.manufacturer,
                                      model: peer.model, capabilities: peer.capabilities)
-        appState?.peerConnected(device)
+        appState?.peerConnected(device, transport: transport)
         connectedDeviceID = peer.deviceID
         userDisconnected = false
         step = .connected
@@ -313,6 +354,9 @@ final class OnboardingModel {
             deviceID: peer.deviceID, name: peer.name, manufacturer: peer.manufacturer,
             model: peer.model, capabilities: Array(peer.capabilities)))
         startLiveSession(peer.channel)
+        // Prefer USB for throughput: if we just came up on Wi-Fi but a tether is already present, dial
+        // USB and switch. (No-op when already on USB, or when no USB link is up.)
+        if transport == .wifi { usbConnectivity.reconsider() }
     }
 
     private func startLiveSession(_ channel: LiveChannel?) {
@@ -499,6 +543,7 @@ final class OnboardingModel {
     /// pin + device info. Auto-reconnect stays enabled, so the phone reappearing re-links.
     private func sessionDropped() {
         liveSession = nil
+        activeTransport = nil   // no live session → the coordinator may dial USB again on the next link event.
         clipboardSync.stop()
         fileTransfers.detach()   // any in-flight transfer unwinds as interrupted (part retained for resume).
         photoGallery.detach()    // drop the in-memory listing/thumbnails (privacy).
@@ -511,6 +556,8 @@ final class OnboardingModel {
     /// paired-offline; suppress auto-reconnect until the user asks. Does NOT unpair.
     func disconnect() {
         userDisconnected = true
+        usbConnectivity.cancelInFlight()   // an in-flight USB dial must NOT resurrect this Disconnect.
+        activeTransport = nil
         liveSession?.end()
         liveSession = nil
         clipboardSync.stop()
@@ -529,6 +576,7 @@ final class OnboardingModel {
         listener.start()   // idempotent — ensures we're listening after a manual re-check.
         if let device = appState?.device { appState?.peerReconnecting(device) }
         armReconnectWindow()
+        usbConnectivity.reconsider()   // if a tether is up, prefer a USB re-dial straight away.
     }
 
     /// **Forget this device** (unpair): tear down the session, remove the pin, and return to the
@@ -536,6 +584,8 @@ final class OnboardingModel {
     func forgetPeer() {
         reconnectTimeoutTask?.cancel()
         reconnectTimeoutTask = nil
+        usbConnectivity.cancelInFlight()   // no USB re-adopt after unpair.
+        activeTransport = nil
         liveSession?.end()
         liveSession = nil
         clipboardSync.stop()

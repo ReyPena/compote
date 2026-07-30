@@ -125,10 +125,16 @@ struct ConnectedView: View {
                 }
             }
 
-            StatusPill(state: model.connectionState)
+            HStack(spacing: 8) {
+                StatusPill(state: model.connectionState)
+                // Subtle, neutral-glass transport hint — only while a live session is on a known link.
+                if isLive, let transport = model.activeTransport {
+                    TransportBadge(transport: transport)
+                }
+            }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(peerName), \(model.device?.makerModel ?? ""), \(model.connectionState.indicatorLabel)")
+        .accessibilityLabel("\(peerName), \(model.device?.makerModel ?? ""), \(model.connectionState.indicatorLabel)\(isLive && model.activeTransport != nil ? ", connected \(model.activeTransport!.label)" : "")")
     }
 
     // MARK: - Footer (Disconnect / Reconnect / Done / Forget)
@@ -217,6 +223,29 @@ private struct StatusPill: View {
         .overlay(Capsule().strokeBorder(state.tint.opacity(0.30)))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(label)
+    }
+}
+
+// MARK: - Transport badge
+
+/// A subtle, neutral-glass "over Wi-Fi" / "over USB" hint shown beside the status pill while a live
+/// session is up. Icon + label (never color-alone, §3); purely informational — USB and Wi-Fi carry the
+/// identical pinned-mTLS session, so this signals throughput/link, never a security difference.
+private struct TransportBadge: View {
+    let transport: ConnectionTransport
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: transport.symbolName)
+                .font(.system(size: 12, weight: .semibold))
+            Text(transport.label).font(.callout.weight(.medium))
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(.quaternary.opacity(0.5), in: .capsule)
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.10)))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Connected \(transport.label)")
     }
 }
 

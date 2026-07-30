@@ -382,6 +382,53 @@ fun IdentityChangedScreen(vm: PairingViewModel) {
     }
 }
 
+/**
+ * "Connect over USB" affordance. Detects USB-tethering state (re-checked on every ON_RESUME, so
+ * toggling it in Settings and returning updates the card + arms the phone's inbound listener). When
+ * NOT tethered it deep-links to the OS USB-tethering setting with an HONEST one-liner — Android gives
+ * apps no API to enable tethering, so we can only open the setting, never flip it. When tethered it is
+ * purely informational (the Mac can now dial the phone over the cable).
+ */
+@Composable
+private fun UsbConnectCard(vm: PairingViewModel) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var state by remember { mutableStateOf<UsbTetherState>(UsbTetherState.Inactive) }
+
+    // Re-detect on ON_RESUME (returning from Settings) and arm/disarm the inbound listener.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                state = runCatching { detectUsbTether(scanInterfaces()) }.getOrDefault(UsbTetherState.Inactive)
+                vm.refreshUsbListener()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val affordance = usbAffordance(state)
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(affordance.title, style = MaterialTheme.typography.titleMedium)
+            Text(affordance.body)
+            if (affordance.deepLinkToSettings && affordance.actionLabel != null) {
+                Button(
+                    onClick = {
+                        // Best-effort deep-link: the direct AOSP component first, then the wireless-
+                        // settings fallback (OEMs move the toggle around); never crash if neither exists.
+                        val opened = runCatching { context.startActivity(tetherSettingsIntent()) }.isSuccess
+                        if (!opened) {
+                            runCatching { context.startActivity(tetherSettingsFallbackIntent()) }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text(affordance.actionLabel) }
+            }
+        }
+    }
+}
+
 /** A phone-side network diagnosis for the troubleshooter — what the phone can detect about itself. */
 private data class NetDiagnosis(val subnet: String?, val vpnActive: Boolean)
 
@@ -445,7 +492,10 @@ fun TroubleshooterScreen(vm: PairingViewModel) {
             }
         }
 
-        // Rung 3 — AP / guest isolation (explain).
+        // Rung 3 — Connect over USB (a wired path that works with NO Wi-Fi / on hostile networks).
+        UsbConnectCard(vm)
+
+        // Rung 4 — AP / guest isolation (explain).
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Guest or public Wi-Fi", style = MaterialTheme.typography.titleMedium)
