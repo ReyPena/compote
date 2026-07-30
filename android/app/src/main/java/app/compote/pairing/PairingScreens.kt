@@ -583,6 +583,11 @@ private fun ConnectedDeviceScreen(vm: PairingViewModel, showContinue: Boolean) {
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text("Disconnect") }
         }
+        // Features & Permissions — the per-capability control center (also in Settings).
+        TextButton(
+            onClick = vm::openFeatures,
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) { Text("Features & Permissions") }
         // Forget unpairs (removes the pin + roster). Always available; the destructive last resort.
         TextButton(
             onClick = { confirmForget = true },

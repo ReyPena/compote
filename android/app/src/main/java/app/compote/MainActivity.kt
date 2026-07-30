@@ -27,6 +27,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.compote.settings.AppearanceScreen
+import app.compote.settings.FeaturesScreen
+import app.compote.settings.SettingsMenuScreen
 import app.compote.settings.ThemePref
 import app.compote.settings.ThemePreferenceStore
 import app.compote.pairing.CameraPrimingScreen
@@ -56,6 +58,7 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             val store = remember { ThemePreferenceStore(context) }
             var themePref by remember { mutableStateOf(store.load()) }
+            var showSettings by remember { mutableStateOf(false) }
             var showAppearance by remember { mutableStateOf(false) }
             val darkTheme = when (themePref) {
                 ThemePref.LIGHT -> false
@@ -64,16 +67,24 @@ class MainActivity : ComponentActivity() {
             }
             CompoteTheme(darkTheme = darkTheme) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    if (showAppearance) {
-                        AppearanceScreen(
+                    val vm: PairingViewModel = viewModel()
+                    when {
+                        showAppearance -> AppearanceScreen(
                             current = themePref,
                             onSelect = { pref -> themePref = pref; store.save(pref) },
                             onBack = { showAppearance = false },
                         )
-                    } else {
-                        val vm: PairingViewModel = viewModel()
+                        // Features & Permissions: reachable from Settings, the Connected screen, and a
+                        // Mac-triggered CapabilityRequest (vm.showFeatures). Back returns to origin.
+                        vm.showFeatures -> FeaturesScreen(vm, onBack = { vm.closeFeatures() })
+                        showSettings -> SettingsMenuScreen(
+                            onAppearance = { showSettings = false; showAppearance = true },
+                            onFeatures = { showSettings = false; vm.openFeatures() },
+                            onBack = { showSettings = false },
+                        )
+                        else -> {
                         when (vm.screen) {
-                            PairingScreen.WELCOME -> WelcomeScreen(vm, onOpenSettings = { showAppearance = true })
+                            PairingScreen.WELCOME -> WelcomeScreen(vm, onOpenSettings = { showSettings = true })
                             PairingScreen.CAMERA_PRIMING -> CameraPrimingScreen(vm)
                             PairingScreen.QR_SCANNER -> QrScannerScreen(vm)
                             PairingScreen.QR_PAIRING -> QrPairingScreen(vm)
@@ -90,6 +101,7 @@ class MainActivity : ComponentActivity() {
                             PairingScreen.FAILED -> PairingFailedScreen(vm)
                             PairingScreen.DEV_SCENARIOS -> DevScenariosScreen(vm)
                             PairingScreen.SELF_TEST -> SelfTestScreen(onBack = vm::onBackToWelcome)
+                        }
                         }
                     }
                 }

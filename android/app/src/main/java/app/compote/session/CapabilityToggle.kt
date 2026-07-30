@@ -1,0 +1,131 @@
+package app.compote.session
+
+import app.compote.protocol.gen.CapabilityUpdate
+import app.compote.protocol.gen.Envelope
+
+/**
+ * A user-facing capability the Features / Permissions control center exposes as an independent toggle
+ * (Notifications, Messages, Contacts, Files, Photos, Clipboard). Each maps to a canonical lowercase
+ * wire id (PROTOCOL.md §8.1) and — for all but [CLIPBOARD] — an Android permission that MUST be
+ * granted before the capability may be advertised/active (no over-claim to the Mac).
+ */
+enum class ToggleableCapability(val id: String) {
+    NOTIFICATIONS("notifications"),
+    MESSAGES("messages"),
+    CONTACTS("contacts"),
+    FILES("files"),
+    PHOTOS("photos"),
+    CLIPBOARD("clipboard"),
+    ;
+
+    /** Clipboard is an app-level enable — no OS permission gates it (PROTOCOL.md §8.1). */
+    val requiresPermission: Boolean get() = this != CLIPBOARD
+
+    public companion object {
+        /** Resolves a canonical id (case/space-insensitive) to a capability, or null if unrecognized. */
+        public fun fromId(id: String): ToggleableCapability? =
+            entries.firstOrNull { it.id == id.trim().lowercase() }
+    }
+}
+
+/**
+ * READ_SMS/RECEIVE_SMS are Google Play policy-restricted (SMS/Call-Log Permissions policy): a Play
+ * Store build may NOT request them, so Messages is only offered in the full/sideload build. There is
+ * no product flavor yet, so this is a single flag; the current sideload/debug build sets it true so the
+ * toggle still requests SMS at runtime.
+ * TODO(dist): gate on the real product flavor / BuildConfig before any Play submission.
+ */
+public const val MESSAGES_SUPPORTED_IN_BUILD: Boolean = true
+
+// Runtime permission ids as literals (kept off android.Manifest so the mapping is JVM-testable).
+public const val PERM_READ_SMS: String = "android.permission.READ_SMS"
+public const val PERM_RECEIVE_SMS: String = "android.permission.RECEIVE_SMS"
+public const val PERM_READ_CONTACTS: String = "android.permission.READ_CONTACTS"
+public const val PERM_READ_MEDIA_IMAGES: String = "android.permission.READ_MEDIA_IMAGES"
+public const val PERM_READ_MEDIA_VIDEO: String = "android.permission.READ_MEDIA_VIDEO"
+public const val PERM_READ_EXTERNAL_STORAGE: String = "android.permission.READ_EXTERNAL_STORAGE"
+
+/** Android 13 (Tiramisu): the granular READ_MEDIA_* permissions replace READ_EXTERNAL_STORAGE. */
+private const val SDK_TIRAMISU = 33
+
+/**
+ * The Android runtime permissions that gate [cap] on this [sdkInt] (PROTOCOL.md §8.1). NOTIFICATIONS
+ * is notification-listener access (granted via a Settings deep link, NOT a runtime permission) and
+ * CLIPBOARD needs none, so both return empty. Photos/Files use the granular READ_MEDIA_* on 33+ and
+ * fall back to READ_EXTERNAL_STORAGE below. Pure/Android-free (literal ids + an int) so it is
+ * unit-testable on the JVM.
+ */
+public fun runtimePermissionsFor(cap: ToggleableCapability, sdkInt: Int): List<String> = when (cap) {
+    ToggleableCapability.NOTIFICATIONS -> emptyList()
+    ToggleableCapability.CLIPBOARD -> emptyList()
+    ToggleableCapability.MESSAGES -> listOf(PERM_READ_SMS, PERM_RECEIVE_SMS)
+    ToggleableCapability.CONTACTS -> listOf(PERM_READ_CONTACTS)
+    ToggleableCapability.PHOTOS ->
+        if (sdkInt >= SDK_TIRAMISU) listOf(PERM_READ_MEDIA_IMAGES) else listOf(PERM_READ_EXTERNAL_STORAGE)
+    ToggleableCapability.FILES ->
+        if (sdkInt >= SDK_TIRAMISU) listOf(PERM_READ_MEDIA_VIDEO) else listOf(PERM_READ_EXTERNAL_STORAGE)
+}
+
+/**
+ * Whether a single [cap] is enabled: its toggle [intentOn] AND (it needs no OS permission — clipboard —
+ * OR its permission is [granted]). This is the ONLY gate; a toggle-on-but-ungranted capability is never
+ * enabled (no over-claim).
+ */
+public fun isCapabilityEnabled(cap: ToggleableCapability, intentOn: Boolean, granted: Boolean): Boolean =
+    intentOn && (!cap.requiresPermission || granted)
+
+/**
+ * The FULL set of capability ids the phone currently has ENABLED+GRANTED — feeds
+ * [Identity.outgoing_capabilities] on the next connect AND every live [CapabilityUpdate]. [alwaysOn]
+ * are the non-toggleable producers (battery) that are always advertised. A toggleable capability
+ * appears ONLY when [isCapabilityEnabled] holds, so a revoke recomputed on resume drops it here.
+ */
+public fun enabledCapabilityIds(
+    intents: Map<ToggleableCapability, Boolean>,
+    granted: Set<ToggleableCapability>,
+    alwaysOn: Set<String> = setOf(Capabilities.BATTERY),
+): Set<String> {
+    val toggled = ToggleableCapability.entries
+        .filter { isCapabilityEnabled(it, intents[it] == true, it in granted) }
+        .map { it.id }
+    return alwaysOn + toggled
+}
+
+/** The live control-center status of one capability row (text-labeled, never color-alone in the UI). */
+public enum class CapabilityStatus { OFF, ON, NEEDS_PERMISSION, REVOKED }
+
+/**
+ * Classifies a row: OFF (toggle off), ON (enabled+granted, or clipboard toggle-on), NEEDS_PERMISSION
+ * (toggle on, permission never granted) or REVOKED (toggle on, was granted then turned off in system
+ * settings — surfaced on ON_RESUME). Pure so the NEEDS_PERMISSION vs REVOKED distinction is testable.
+ */
+public fun capabilityStatus(
+    cap: ToggleableCapability,
+    intentOn: Boolean,
+    permissionGranted: Boolean,
+    wasEverGranted: Boolean,
+): CapabilityStatus = when {
+    !intentOn -> CapabilityStatus.OFF
+    !cap.requiresPermission -> CapabilityStatus.ON
+    permissionGranted -> CapabilityStatus.ON
+    wasEverGranted -> CapabilityStatus.REVOKED
+    else -> CapabilityStatus.NEEDS_PERMISSION
+}
+
+/**
+ * Builds the [CapabilityUpdate] [Envelope] carrying the FULL current enabled set (not a delta,
+ * §8.3), sorted for a stable wire order. Pure/Android-free.
+ */
+public fun capabilityUpdateEnvelope(enabled: Set<String>): Envelope =
+    Envelope.newBuilder()
+        .setProtocolVersion(1)
+        .setCapabilityUpdate(CapabilityUpdate.newBuilder().addAllCapabilities(enabled.sorted()))
+        .build()
+
+/**
+ * Pure routing for an inbound [CapabilityRequest] (Mac→phone, §8.4): maps the requested id to the
+ * toggleable capability whose OS prompt the phone should surface. Returns null for an unrecognized id
+ * or one with no user-grantable prompt (battery/ping) — a no-op, NEVER an auto-enable.
+ */
+public fun capabilityForRequest(capabilityId: String): ToggleableCapability? =
+    ToggleableCapability.fromId(capabilityId)

@@ -1,6 +1,7 @@
 package app.compote.pairing
 
 import android.app.Application
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
@@ -8,15 +9,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import app.compote.BuildConfig
+import app.compote.MainActivity
 import app.compote.protocol.gen.Identity
 import app.compote.session.BatteryReporter
 import app.compote.session.Capabilities
+import app.compote.session.CapabilityGrants
+import app.compote.session.CapabilityPreferenceStore
+import app.compote.session.CapabilityRequestPlugin
 import app.compote.session.ConnectionCoordinator
 import app.compote.session.ConnectionState
+import app.compote.session.DeviceMetadata
 import app.compote.session.PluginRegistry
 import app.compote.session.SessionChannel
+import app.compote.session.ToggleableCapability
 import app.compote.session.buildLocalIdentity
+import app.compote.session.capabilityForRequest
+import app.compote.session.capabilityUpdateEnvelope
 import app.compote.session.deviceMetadata
+import app.compote.session.enabledCapabilityIds
 import app.compote.session.sessionIsStale
 import app.compote.session.BatteryPlugin
 import app.compote.transport.DeviceIdentity
@@ -213,6 +223,28 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     var notificationsEverGranted by mutableStateOf(false)
         private set
 
+    // ---- Features / Permissions control center (per-capability toggles) -----------------------
+
+    /** Persisted per-capability toggle INTENT (on/off), independent of the OS grant (Task 2 §2). */
+    var capabilityIntents by mutableStateOf<Map<ToggleableCapability, Boolean>>(emptyMap())
+        private set
+
+    /** LIVE OS-granted capabilities; re-read on ON_RESUME so a revoke flips the row + drops the cap. */
+    var capabilityGranted by mutableStateOf<Set<ToggleableCapability>>(emptySet())
+        private set
+
+    /** Sticky: capabilities observed granted this process, so a later revoke reads back as REVOKED. */
+    var capabilityEverGranted by mutableStateOf<Set<ToggleableCapability>>(emptySet())
+        private set
+
+    /** Nav flag: the Features & Permissions screen is showing (Settings / Connected / Mac-triggered). */
+    var showFeatures by mutableStateOf(false)
+        private set
+
+    /** A Mac `CapabilityRequest` landed → auto-surface THIS capability's prompt once on the screen. */
+    var pendingCapabilityPrompt by mutableStateOf<ToggleableCapability?>(null)
+        private set
+
     private val appCtx = app.applicationContext
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "pairing-io").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
@@ -266,8 +298,21 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Persistent post-pairing session ------------------------------------------------------
 
-    /** Plugins hosted over the live control channel; battery is a producer (advertises OUTGOING). */
-    private val registry = PluginRegistry().apply { register(BatteryPlugin) }
+    /** Persists per-capability toggle intent across launches (Task 2 §2). */
+    private val capabilityStore by lazy { CapabilityPreferenceStore(appCtx) }
+
+    /** The last enabled set pushed in a `CapabilityUpdate`, so we only re-send on a real change. */
+    @Volatile private var lastSentCapabilities: Set<String>? = null
+
+    /**
+     * Plugins hosted over the live control channel: battery is a producer (advertises OUTGOING); the
+     * capability-request plugin surfaces an inbound Mac `CapabilityRequest` as an OS prompt (§8.4) —
+     * it NEVER auto-enables. The router callback hops to main before touching Compose/nav state.
+     */
+    private val registry = PluginRegistry().apply {
+        register(BatteryPlugin)
+        register(CapabilityRequestPlugin { id -> onMain { handleCapabilityRequest(id) } })
+    }
 
     /** Drives [connectionState] + owns the live [SessionChannel]; never touches the trust store. */
     private val coordinator = ConnectionCoordinator { st -> onMain { connectionState = st } }
@@ -286,14 +331,30 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     private var lastHost: String? = null
     private var lastPort: Int = 0
 
-    /** The populated outgoing Identity (name / maker / model / battery cap), built once off-main. */
-    @Volatile private var cachedLocalIdentity: Identity? = null
+    /** Cached static device metadata (name / maker / model) read once off-main; the Identity proto is
+     *  rebuilt per dial so its outgoing_capabilities reflects the CURRENT enabled set (Task 2 §3). */
+    @Volatile private var cachedMeta: DeviceMetadata? = null
+
+    private fun metadata(): DeviceMetadata = cachedMeta ?: deviceMetadata(appCtx).also { cachedMeta = it }
+
+    /**
+     * The outgoing capability ids advertised at the NEXT handshake: always the pairing control cap +
+     * the live enabled set (battery + every toggle that is ON and whose permission is granted). Never
+     * advertises an ungranted capability (no over-claim).
+     */
+    private fun outgoingCapabilityIds(): List<String> =
+        (listOf(Capabilities.PAIRING) + enabledCapabilityIds(capabilityIntents, capabilityGranted)).distinct()
 
     private fun localIdentityProto(): Identity =
-        cachedLocalIdentity ?: buildLocalIdentity(identity().deviceId, deviceMetadata(appCtx))
-            .also { cachedLocalIdentity = it }
+        buildLocalIdentity(identity().deviceId, metadata(), outgoing = outgoingCapabilityIds())
 
     init {
+        // Load persisted toggle intents + the live OS grant state up front so the first dial's Identity
+        // advertises the correct enabled set and the Features screen opens with accurate rows.
+        capabilityIntents = runCatching { capabilityStore.loadIntents() }.getOrDefault(emptyMap())
+        capabilityGranted = runCatching { CapabilityGrants.grantedSet(appCtx) }.getOrDefault(emptySet())
+        capabilityEverGranted = capabilityGranted
+
         // Warm the identity + populated Identity proto so the first real dial is fast (off-main;
         // Keystore + BC key work + Settings/Build metadata read).
         io.execute { runCatching { localIdentityProto() } }
@@ -887,6 +948,9 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     coordinator.connected(channel)
                     if (Capabilities.BATTERY in negotiated) startBattery(channel)
+                    // Announce the live enabled set once on connect (§8.3), then again on every change.
+                    lastSentCapabilities = null
+                    sendCapabilityUpdate(channel)
                 }
             }
         }
@@ -1041,6 +1105,78 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
             // productionStore, so Forget removes it there (not the transient scenario store).
             devId?.let { runCatching { productionStore.unpin(it) } }
             runCatching { rememberedStore.clear() }
+        }
+    }
+
+    // ---- Features / Permissions control center -------------------------------------------------
+
+    /**
+     * Turn a capability ON/OFF (Task 2 §2). Persists the intent, then recomputes the enabled set and
+     * pushes a live `CapabilityUpdate` if connected. Turning ON does NOT grant anything here — the
+     * screen requests the OS permission; the capability only becomes enabled once granted (gated by
+     * [enabledCapabilityIds]). Turning OFF drops it immediately (and re-advertises the smaller set).
+     */
+    fun setCapabilityIntent(cap: ToggleableCapability, on: Boolean) {
+        capabilityIntents = capabilityIntents + (cap to on)
+        io.execute { runCatching { capabilityStore.setIntent(cap, on) } }
+        onCapabilityStateChanged()
+    }
+
+    /**
+     * Re-read the LIVE OS grant state (called on the Features screen's ON_RESUME). A revoke made in
+     * system settings drops the capability from the enabled set + flips its row to REVOKED; a grant
+     * completes a pending toggle. Re-advertises via `CapabilityUpdate` iff the enabled set changed.
+     */
+    fun onCapabilitiesResumed() {
+        val granted = runCatching { CapabilityGrants.grantedSet(appCtx) }.getOrDefault(emptySet())
+        capabilityGranted = granted
+        capabilityEverGranted = capabilityEverGranted + granted
+        onCapabilityStateChanged()
+    }
+
+    private fun onCapabilityStateChanged() {
+        // The outgoing Identity is rebuilt per dial from the current enabled set, so nothing to cache;
+        // just push a live update to any current session.
+        sendCapabilityUpdate(coordinator.channel)
+    }
+
+    /** Sends a `CapabilityUpdate` carrying the FULL current enabled set, only when it actually changed. */
+    private fun sendCapabilityUpdate(channel: SessionChannel?) {
+        val ch = channel ?: return
+        val enabled = enabledCapabilityIds(capabilityIntents, capabilityGranted)
+        if (enabled == lastSentCapabilities) return
+        lastSentCapabilities = enabled
+        ch.send(capabilityUpdateEnvelope(enabled))
+    }
+
+    /** Open the Features & Permissions screen (from Settings or the Connected screen). */
+    fun openFeatures() { showFeatures = true }
+
+    /** Leave the Features screen (and drop any un-consumed Mac prompt request). */
+    fun closeFeatures() { showFeatures = false; pendingCapabilityPrompt = null }
+
+    /** The screen consumes the one-shot Mac-triggered prompt so it auto-launches only once. */
+    fun clearPendingCapabilityPrompt() { pendingCapabilityPrompt = null }
+
+    /**
+     * Inbound Mac `CapabilityRequest` (§8.4): bring the app forward and open the Features screen with
+     * THIS capability queued to prompt. Never auto-enables (the user must grant); an unknown or
+     * non-promptable id (battery/ping) is a no-op. Runs on the main thread (router hops here).
+     */
+    private fun handleCapabilityRequest(id: String) {
+        val cap = capabilityForRequest(id) ?: return
+        bringAppToForeground()
+        pendingCapabilityPrompt = cap
+        showFeatures = true
+    }
+
+    /** Bring [MainActivity] to the front so the Mac-triggered prompt is visible (singleTask reorder). */
+    private fun bringAppToForeground() {
+        runCatching {
+            appCtx.startActivity(
+                Intent(appCtx, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+            )
         }
     }
 

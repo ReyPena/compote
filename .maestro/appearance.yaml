@@ -6,6 +6,9 @@ appId: app.compote
 # A1 Welcome
 - assertVisible: "Connect your Mac."
 - tapOn: "Settings"
+# Settings menu → Appearance.
+- assertVisible: "Settings"
+- tapOn: "Appearance"
 # Settings › Appearance — System is the default selection.
 - assertVisible: "Appearance"
 - assertVisible:

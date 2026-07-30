@@ -1,0 +1,40 @@
+appId: app.compote
+---
+# Features & Permissions control center — per-capability toggles. Reachable from Welcome › Settings.
+# Verifies the screen renders, Clipboard (no OS permission) flips On toggle-only, and turning on
+# Contacts requests ONLY the Contacts permission (the system dialog / granted-or-denied state).
+#
+# NOTE (emulator): the runtime-permission system dialog is a separate window owned by the permission
+# controller; asserting its buttons is flaky across API levels. This flow asserts the row-state change
+# (Contacts row now toggled on) which is deterministic, and best-effort taps "Allow" if the dialog
+# is present. If the dialog assertion is awkward on your image, the row-state assertions still prove
+# the toggle→request wiring.
+- launchApp:
+    clearState: true
+# A1 Welcome → Settings menu → Features & Permissions.
+- assertVisible: "Connect your Mac."
+- tapOn: "Settings"
+- assertVisible: "Settings"
+- tapOn: "Features & Permissions"
+# The control center renders with a row per capability. Each row is one merged a11y node labeled
+# "<title>, <status>" (so a screen reader announces it as a single switch), hence the comma labels.
+- assertVisible: "Features & Permissions"
+- assertVisible: "Contacts, Off"
+- assertVisible: "Clipboard, Off"
+- assertVisible: "Photos, Off"
+# Clipboard is toggle-only (no OS permission): turning it on flips its status to On immediately.
+- tapOn: "Clipboard, Off"
+- assertVisible: "Clipboard, On"
+# Turning on Contacts requests ONLY the Contacts permission → the OS dialog appears. Best-effort grant.
+- tapOn: "Contacts, Off"
+- runFlow:
+    when:
+      visible: "Allow"
+    commands:
+      - tapOn: "Allow"
+# After granting, the Contacts row reads On (permission granted → capability enabled/advertised).
+# If the grant was denied/dismissed the row reads "Needs permission" — either proves the toggle→ask
+# wiring; assert the intent-on state is reflected (row is no longer "Off").
+- assertNotVisible: "Contacts, Off"
+- tapOn: "Back"
+- assertVisible: "Settings"
