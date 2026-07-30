@@ -298,13 +298,17 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         // Keystore + BC key work + Settings/Build metadata read).
         io.execute { runCatching { localIdentityProto() } }
 
-        // Launch routing (task §1): a remembered/paired device SKIPS onboarding → known-device screen
-        // + auto-reconnect; first-run onboards. The roster read is a few bytes, so it is fine on the
-        // constructing (main) thread; the actual discovery + dial run off-main in the reconnect.
+        // Launch routing (task §1): SKIP onboarding → known-device screen + auto-reconnect ONLY when a
+        // remembered device is BOTH in the roster AND still pinned in the productionStore — routing off
+        // the real paired state, so a roster-without-pin (external clear / partial file loss / DEBUG
+        // loopback phantom) onboards instead of stranding on a device that can never reconnect. The
+        // roster + pin reads are a few bytes; the discovery + dial run off-main in the reconnect.
         val remembered = runCatching { rememberedStore.load() }.getOrNull()
-        rememberedDevice = remembered
-        screen = launchScreen(remembered)
-        if (remembered != null) {
+        val pinned = remembered != null &&
+            runCatching { productionStore.pinned(remembered.deviceId) != null }.getOrElse { false }
+        rememberedDevice = remembered.takeIf { pinned }
+        screen = launchScreen(remembered, pinned)
+        if (pinned && remembered != null) {
             pairedWith = remembered.displayName
             currentPeerName = remembered.displayName
             lastPeerDeviceId = remembered.deviceId
@@ -1030,11 +1034,12 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         rememberedDevice = null
         val inflight = dial
         dial = null
-        val storeToUnpin = activeStore
         resetStateToWelcome()
         thread(name = "forget", isDaemon = true) {
             runCatching { inflight?.cancel() }
-            devId?.let { runCatching { storeToUnpin.unpin(it) } }
+            // Unpin the PERSISTENT store explicitly: a remembered device's pin only ever lives in the
+            // productionStore, so Forget removes it there (not the transient scenario store).
+            devId?.let { runCatching { productionStore.unpin(it) } }
             runCatching { rememberedStore.clear() }
         }
     }

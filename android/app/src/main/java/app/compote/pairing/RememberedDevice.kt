@@ -18,12 +18,16 @@ data class RememberedDevice(
 )
 
 /**
- * Pure launch-routing decision (task §1): a remembered/paired device skips onboarding and lands on
- * the known-device screen (which then auto-reconnects); first-run (no paired device) onboards. Kept
- * Android-free so the routing is unit-testable off-device.
+ * Pure launch-routing decision (task §1): skip onboarding into the known-device screen (which then
+ * auto-reconnects) ONLY when the roster remembers a device AND the trust store actually still holds
+ * its pin ([isPinned]). Routing off the REAL paired state — not the roster file alone — means an
+ * external data clear, a partial roster-file loss, or a DEBUG-loopback phantom (roster present, no
+ * pin) correctly onboards instead of stranding the user on a known-device that can never reconnect
+ * (reconnect is `.ready`/pinned-only). First-run (no remembered device) onboards. Android-free so
+ * the routing is unit-testable off-device.
  */
-internal fun launchScreen(remembered: RememberedDevice?): PairingScreen =
-    if (remembered != null) PairingScreen.KNOWN_DEVICE else PairingScreen.WELCOME
+internal fun launchScreen(remembered: RememberedDevice?, isPinned: Boolean): PairingScreen =
+    if (remembered != null && isPinned) PairingScreen.KNOWN_DEVICE else PairingScreen.WELCOME
 
 /**
  * Whether the known-device screen offers **Reconnect** (task §3): only when NOT currently connected

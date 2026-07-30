@@ -20,16 +20,19 @@ class RememberedDeviceStoreTest {
 
     private fun store() = RememberedDeviceStore(File(tmp.newFolder("roster"), "remembered_device"))
 
-    // ---- Launch routing (pure function of paired-state) ---------------------------------------
+    // ---- Launch routing (pure function of REAL paired-state) ----------------------------------
+
+    private val remembered = RememberedDevice("mac-1", "Rey's MacBook Pro", 1_000L)
 
     @Test fun unpairedLaunchesIntoOnboarding() =
-        assertEquals(PairingScreen.WELCOME, launchScreen(null))
+        assertEquals(PairingScreen.WELCOME, launchScreen(null, isPinned = false))
 
-    @Test fun pairedLaunchesIntoKnownDevice() =
-        assertEquals(
-            PairingScreen.KNOWN_DEVICE,
-            launchScreen(RememberedDevice("mac-1", "Rey's MacBook Pro", 1_000L)),
-        )
+    @Test fun rememberedAndPinnedLaunchesIntoKnownDevice() =
+        assertEquals(PairingScreen.KNOWN_DEVICE, launchScreen(remembered, isPinned = true))
+
+    /** Roster present but the trust store has NO matching pin → onboarding (route off real state). */
+    @Test fun rememberedWithoutPinOnboards() =
+        assertEquals(PairingScreen.WELCOME, launchScreen(remembered, isPinned = false))
 
     // ---- Roster persistence (display name + deviceId + last-seen) ------------------------------
 
@@ -69,9 +72,10 @@ class RememberedDeviceStoreTest {
     @Test fun forgetReturnsLaunchToOnboarding() {
         val s = store()
         s.save(RememberedDevice("mac-1", "MacBook Pro", 1L))
-        assertEquals(PairingScreen.KNOWN_DEVICE, launchScreen(s.load()))
+        // Forget unpins too, so model the pin as present before Forget and gone after.
+        assertEquals(PairingScreen.KNOWN_DEVICE, launchScreen(s.load(), isPinned = true))
         s.clear() // Forget clears the roster …
-        assertEquals(PairingScreen.WELCOME, launchScreen(s.load())) // … so the next launch onboards.
+        assertEquals(PairingScreen.WELCOME, launchScreen(s.load(), isPinned = false)) // … next launch onboards.
     }
 
     // ---- Offline known-device shows Reconnect --------------------------------------------------
