@@ -129,8 +129,8 @@ enum RealListenerSelfTest {
         id.deviceID = deviceID
         id.deviceType = .desktop
         id.protocolVersion = 1
-        id.incomingCapabilities = ["compote.ping"]
-        id.outgoingCapabilities = ["compote.ping"]
+        id.incomingCapabilities = ["ping"]
+        id.outgoingCapabilities = ["ping"]
         return id
     }
 }

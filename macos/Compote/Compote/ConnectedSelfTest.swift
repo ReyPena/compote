@@ -23,7 +23,9 @@ enum ConnectedSelfTest {
 
     @MainActor private static func perform() async {
         routeUnit()
+        capabilityUnit()
         await liveLoop()
+        await capabilityLoop()
         NSLog("COMPOTE_CONNECTED_SELFTEST=DONE")
     }
 
@@ -43,6 +45,45 @@ enum ConnectedSelfTest {
 
         app.updateBattery(BatteryReading(level: 76, charging: true, low: false))
         check("route.battery-updates", app.battery == BatteryReading(level: 76, charging: true, low: false))
+    }
+
+    // MARK: - A2) Live-capability state: CapabilityUpdate authority + no-over-claim + asked→active
+
+    @MainActor private static func capabilityUnit() {
+        let app = AppState()
+        app.setConnectedDemo(live: true)   // handshake caps: battery + ping only
+
+        // No-over-claim: before any CapabilityUpdate, a permission cap is NOT Active even though the
+        // handshake infra caps (battery/ping) are.
+        check("cap.no-overclaim-preupdate", !app.confirmedCapabilities.contains(Capability.notifications))
+        check("cap.infra-active-from-handshake", app.confirmedCapabilities.contains(Capability.battery)
+                && app.confirmedCapabilities.contains(Capability.ping))
+
+        // A CapabilityUpdate is AUTHORITATIVE: notifications now Active; battery/ping still Active.
+        app.updateEnabledCapabilities([Capability.notifications, Capability.battery, Capability.ping])
+        check("cap.update-activates", app.confirmedCapabilities.contains(Capability.notifications))
+        check("cap.update-keeps-infra", app.confirmedCapabilities.contains(Capability.battery))
+
+        // Ask a not-yet-enabled cap → transient "asked" state, NOT Active.
+        app.markCapabilityRequested(Capability.messages)
+        check("cap.asked-recorded", app.requestedCapabilities.contains(Capability.messages))
+        check("cap.asked-not-active", !app.confirmedCapabilities.contains(Capability.messages))
+
+        // The phone confirms it in the next update → asked clears, cap flips Active.
+        app.updateEnabledCapabilities([Capability.notifications, Capability.messages,
+                                       Capability.battery, Capability.ping])
+        check("cap.asked-to-active", app.confirmedCapabilities.contains(Capability.messages)
+                && !app.requestedCapabilities.contains(Capability.messages))
+
+        // A later update that DROPS notifications supersedes the handshake set → no longer Active.
+        app.updateEnabledCapabilities([Capability.messages, Capability.battery, Capability.ping])
+        check("cap.update-supersedes", !app.confirmedCapabilities.contains(Capability.notifications))
+
+        // A fresh connect discards live-capability state (await the phone's first update again).
+        app.peerConnected(ConnectedDevice(name: "Pixel 8", manufacturer: "Google", model: "Pixel 8",
+                                          capabilities: [Capability.battery, Capability.ping]))
+        check("cap.connect-resets", app.enabledCapabilities == nil
+                && !app.confirmedCapabilities.contains(Capability.messages))
     }
 
     // MARK: - B) Live loop over an in-memory transport (routes Battery, then drops on EOF)
@@ -79,6 +120,45 @@ enum ConnectedSelfTest {
         check("live.end-idempotent", true)
     }
 
+    // MARK: - C) Live loop: CapabilityUpdate routes into AppState; requestCapability emits a request
+
+    @MainActor private static func capabilityLoop() async {
+        let app = AppState()
+        app.setConnectedDemo(live: true)   // handshake: battery + ping
+
+        // Frame: a CapabilityUpdate enabling notifications + clipboard, then EOF.
+        var update = CompoteEnvelope()
+        var body = CompoteCapabilityUpdate()
+        body.capabilities = [Capability.notifications, Capability.clipboard,
+                             Capability.battery, Capability.ping]
+        update.capabilityUpdate = body
+        // Block after the update (don't EOF) so the session stays live for the write-path assertion.
+        let transport = QueueFrameTransport(frames: [update], eofWhenDrained: false)
+
+        let session = LiveSession(
+            channel: LiveChannel(transport: transport, connection: nil),
+            sendHeartbeat: false,
+            onBattery: { reading in Task { @MainActor in app.updateBattery(reading) } },
+            onCapabilities: { caps in Task { @MainActor in app.updateEnabledCapabilities(caps) } },
+            onDrop: {})
+
+        let routed = await waitFor {
+            app.confirmedCapabilities.contains(Capability.notifications)
+                && app.confirmedCapabilities.contains(Capability.clipboard)
+        }
+        check("live.routes-capability-update", routed)
+        // Still no-over-claim: a cap the update omitted is NOT Active.
+        check("live.capability-no-overclaim", !app.confirmedCapabilities.contains(Capability.messages))
+
+        // requestCapability emits exactly one CapabilityRequest frame carrying the id.
+        session.requestCapability(Capability.messages)
+        let sent = transport.writtenCapabilityRequests
+        check("live.request-emitted", sent == [Capability.messages])
+
+        transport.close()   // unblock the read loop, then tear down.
+        session.end()
+    }
+
     // MARK: - helpers
 
     private final class Flag: @unchecked Sendable {
@@ -105,16 +185,46 @@ enum ConnectedSelfTest {
 /// clean EOF at a frame boundary — the same signal `BlockingNWFrameTransport` gives on a closed
 /// socket). Writes are dropped (heartbeat is disabled in the test).
 private final class QueueFrameTransport: FrameTransport, @unchecked Sendable {
-    private let lock = NSLock()
+    private let cond = NSCondition()
     private var frames: [CompoteEnvelope]
+    private var writes: [CompoteEnvelope] = []
+    /// When true (the default), a drained queue reads as a clean EOF (`nil`). When false, `readFrame`
+    /// BLOCKS on a drained queue until `close()` — mirroring a live socket that stays open, so the
+    /// session doesn't tear down before the test exercises the write path.
+    private let eofWhenDrained: Bool
+    private var closed = false
 
-    init(frames: [CompoteEnvelope]) { self.frames = frames }
+    init(frames: [CompoteEnvelope], eofWhenDrained: Bool = true) {
+        self.frames = frames
+        self.eofWhenDrained = eofWhenDrained
+    }
 
-    func writeFrame(_ env: CompoteEnvelope) throws {}
+    func writeFrame(_ env: CompoteEnvelope) throws {
+        cond.lock(); defer { cond.unlock() }
+        writes.append(env)
+    }
 
     func readFrame() throws -> CompoteEnvelope? {
-        lock.lock(); defer { lock.unlock() }
-        return frames.isEmpty ? nil : frames.removeFirst()
+        cond.lock(); defer { cond.unlock() }
+        while frames.isEmpty {
+            if eofWhenDrained || closed { return nil }
+            cond.wait()
+        }
+        return frames.removeFirst()
+    }
+
+    /// Unblocks a `readFrame` waiting on a drained (non-EOF) queue with a clean EOF.
+    func close() {
+        cond.lock(); closed = true; cond.broadcast(); cond.unlock()
+    }
+
+    /// The capability ids of every `CapabilityRequest` this transport was asked to write, in order.
+    var writtenCapabilityRequests: [String] {
+        cond.lock(); defer { cond.unlock() }
+        return writes.compactMap { env in
+            if case .capabilityRequest(let r) = env.body { return r.capability }
+            return nil
+        }
     }
 }
 #endif

@@ -1,12 +1,25 @@
 import Foundation
 import Observation
 
-/// Wire capability ids (PROTOCOL.md §8). Nonisolated so both the (MainActor) UI and the identity
+/// Wire capability ids (PROTOCOL.md §8.1). Nonisolated so both the (MainActor) UI and the identity
 /// builders can reference them. `battery` is the id the phone advertises outgoing + the Mac
-/// advertises incoming so `Battery` reports are negotiated; `ping` is the liveness heartbeat.
+/// advertises incoming so `Battery` reports are negotiated; `ping` is the liveness heartbeat. The
+/// `notifications`…`clipboard` ids are the user-permission-gated plugin capabilities the phone can
+/// toggle on and advertise live via `CapabilityUpdate` (never a trust input — §8.2).
 enum Capability {
     static let battery = "battery"
-    static let ping = "compote.ping"
+    static let ping = "ping"
+    static let notifications = "notifications"
+    static let messages = "messages"
+    static let contacts = "contacts"
+    static let files = "files"
+    static let photos = "photos"
+    static let clipboard = "clipboard"
+
+    /// Handshake-negotiated infra capabilities that are NOT user-permission-gated: their Active truth
+    /// is the negotiated `Identity` set (a real confirmation from the phone), not the toggle-driven
+    /// `CapabilityUpdate`. Kept out of the "ask to enable" flow.
+    static let infra: Set<String> = [battery, ping]
 }
 
 /// Static, display-only device metadata for the paired peer (from `Identity`, PROTOCOL.md §4).
@@ -82,9 +95,30 @@ final class AppState {
     /// Latest battery report from the peer, or nil until the first report / when unavailable.
     private(set) var battery: BatteryReading?
 
+    /// The phone's AUTHORITATIVE live-enabled permission capabilities from the latest `CapabilityUpdate`
+    /// (PROTOCOL.md §8.3). Nil until the first update arrives this session — before that, no permission
+    /// capability is claimed Active (never over-claimed from the handshake). Once set it SUPERSEDES the
+    /// handshake `Identity` caps for the permission features; infra caps (battery/ping) are unaffected.
+    private(set) var enabledCapabilities: Set<String>?
+
+    /// Permission capabilities the user has asked the phone to enable (a `CapabilityRequest` was sent)
+    /// that the phone hasn't yet confirmed via a `CapabilityUpdate`. Drives the transient "Asked…" row
+    /// state — NOT Active — so a request never masquerades as a granted capability. Cleared for a
+    /// capability once a `CapabilityUpdate` confirms it (→ Active), and on fresh connect / forget.
+    private(set) var requestedCapabilities: Set<String> = []
+
     /// The capability id the peer uses to stream battery reports (PROTOCOL.md §8). Present in the
     /// negotiated set iff the Mac advertised `battery` incoming and the phone advertised it outgoing.
     static let batteryCapability = Capability.battery
+
+    /// The capabilities the phone has CONFIRMED it currently shares — the shares panel's ONLY Active
+    /// source. Permission caps come from the latest live `CapabilityUpdate` (authoritative; empty until
+    /// the first one arrives — never inferred from the handshake). Infra caps (battery/ping) come from
+    /// the handshake-negotiated `Identity` set. Never claims a capability the phone hasn't confirmed.
+    var confirmedCapabilities: Set<String> {
+        let negotiatedInfra = (device?.capabilities ?? []).intersection(Capability.infra)
+        return (enabledCapabilities ?? []).union(negotiatedInfra)
+    }
 
     /// Menu-bar glyph state — a pure projection of `session` (like Android's
     /// `screenForResult`): the same session always yields the same indicator.
@@ -112,12 +146,32 @@ final class AppState {
     func peerConnected(_ device: ConnectedDevice) {
         self.device = device
         session = .paired(name: device.name, live: true)
+        // A fresh session: discard any stale live-capability state and await the phone's first
+        // `CapabilityUpdate`. Until it arrives, only handshake-negotiated infra caps read Active.
+        enabledCapabilities = nil
+        requestedCapabilities = []
         if !device.capabilities.contains(Self.batteryCapability) { battery = nil }
     }
 
     /// A fresh battery report from the peer over the live session.
     func updateBattery(_ reading: BatteryReading) {
         battery = reading
+    }
+
+    /// A live `CapabilityUpdate` from the phone (PROTOCOL.md §8.3): the AUTHORITATIVE enabled set,
+    /// superseding the handshake caps for the permission features for the rest of the session. Any
+    /// capability the phone just confirmed clears its pending "Asked…" state (asked → Active).
+    func updateEnabledCapabilities(_ capabilities: Set<String>) {
+        enabledCapabilities = capabilities
+        requestedCapabilities.subtract(capabilities)
+    }
+
+    /// The user asked the phone to enable a capability from the shares panel (a `CapabilityRequest`
+    /// was sent). Records the transient "Asked…" state — NOT Active. A no-op if the phone has already
+    /// confirmed the capability (it's Active), so a redundant ask never downgrades a live capability.
+    func markCapabilityRequested(_ capability: String) {
+        guard !confirmedCapabilities.contains(capability) else { return }
+        requestedCapabilities.insert(capability)
     }
 
     /// A remembered (pinned) peer being auto-reconnected on launch / after a manual Reconnect: publish
@@ -147,6 +201,8 @@ final class AppState {
         session = .none
         device = nil
         battery = nil
+        enabledCapabilities = nil
+        requestedCapabilities = []
     }
 
     // MARK: - Version (read from the bundle Info.plist, never hardcoded in Swift)
@@ -185,6 +241,16 @@ final class AppState {
             capabilities: [Capability.battery, Capability.ping])
         session = .paired(name: "Rey's Pixel 8", live: live)
         battery = BatteryReading(level: 76, charging: true, low: false)
+    }
+
+    /// Drives the interactive shares panel for the Task-3 snapshot: battery + ping + notifications +
+    /// clipboard confirmed Active (via a live `CapabilityUpdate`), Messages freshly "Asked" (pending),
+    /// the remaining permission caps Off / askable — exercising all three row states at once.
+    func setSharesDemo(live: Bool = true) {
+        setConnectedDemo(live: live)
+        updateEnabledCapabilities([Capability.battery, Capability.ping,
+                                   Capability.notifications, Capability.clipboard])
+        markCapabilityRequested(Capability.messages)
     }
     #endif
 }

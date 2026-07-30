@@ -106,5 +106,27 @@ public interface EnvelopeOrBuilder extends
    */
   app.compote.protocol.gen.PairingConfirm getPairingConfirm();
 
+  /**
+   * <code>.compote.v1.CapabilityUpdate capability_update = 22;</code>
+   * @return Whether the capabilityUpdate field is set.
+   */
+  boolean hasCapabilityUpdate();
+  /**
+   * <code>.compote.v1.CapabilityUpdate capability_update = 22;</code>
+   * @return The capabilityUpdate.
+   */
+  app.compote.protocol.gen.CapabilityUpdate getCapabilityUpdate();
+
+  /**
+   * <code>.compote.v1.CapabilityRequest capability_request = 23;</code>
+   * @return Whether the capabilityRequest field is set.
+   */
+  boolean hasCapabilityRequest();
+  /**
+   * <code>.compote.v1.CapabilityRequest capability_request = 23;</code>
+   * @return The capabilityRequest.
+   */
+  app.compote.protocol.gen.CapabilityRequest getCapabilityRequest();
+
   public app.compote.protocol.gen.Envelope.BodyCase getBodyCase();
 }

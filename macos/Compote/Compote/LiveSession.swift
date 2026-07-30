@@ -29,9 +29,13 @@ struct LiveChannel: @unchecked Sendable {
 final class LiveSession: @unchecked Sendable {
     private let channel: LiveChannel
     private let onBattery: @Sendable (BatteryReading) -> Void
+    private let onCapabilities: @Sendable (Set<String>) -> Void
     private let onDrop: @Sendable () -> Void
 
     private let lock = NSLock()
+    /// Serializes outbound frames (heartbeat `Ping` vs. user `CapabilityRequest`) so two writers can
+    /// never interleave bytes on the shared transport and corrupt a frame.
+    private let writeLock = NSLock()
     private var ended = false
     private var droppedOnce = false
     private var readThread: Thread?
@@ -46,9 +50,11 @@ final class LiveSession: @unchecked Sendable {
     init(channel: LiveChannel,
          sendHeartbeat: Bool = true,
          onBattery: @escaping @Sendable (BatteryReading) -> Void,
+         onCapabilities: @escaping @Sendable (Set<String>) -> Void = { _ in },
          onDrop: @escaping @Sendable () -> Void) {
         self.channel = channel
         self.onBattery = onBattery
+        self.onCapabilities = onCapabilities
         self.onDrop = onDrop
         start(sendHeartbeat: sendHeartbeat)
     }
@@ -84,8 +90,29 @@ final class LiveSession: @unchecked Sendable {
         var env = CompoteEnvelope()
         env.protocolVersion = 1
         env.ping = CompotePing()
-        do { try channel.transport.writeFrame(env) }
-        catch { drop() }   // a dead peer / broken socket surfaces as a write failure → paired-offline.
+        // A dead peer / broken socket surfaces as a write failure → drop → paired-offline.
+        if !send(env) { drop() }
+    }
+
+    /// Sends an advisory `CapabilityRequest` (PROTOCOL.md §8.4): "please enable X on your phone". The
+    /// phone still requires the user to grant it; the authoritative result is the phone's next
+    /// `CapabilityUpdate`. A no-op once the session has ended; a write failure is left to the heartbeat
+    /// / read loop to surface as a drop (so a transient ask never itself tears the session down).
+    func requestCapability(_ capability: String) {
+        if isEnded { return }
+        var env = CompoteEnvelope()
+        env.protocolVersion = 1
+        var req = CompoteCapabilityRequest()
+        req.capability = capability
+        env.capabilityRequest = req
+        _ = send(env)
+    }
+
+    /// Serialized frame write shared by every outbound path. Returns false on transport failure.
+    private func send(_ env: CompoteEnvelope) -> Bool {
+        writeLock.lock(); defer { writeLock.unlock() }
+        do { try channel.transport.writeFrame(env); return true }
+        catch { return false }
     }
 
     private func readLoop() {
@@ -104,15 +131,18 @@ final class LiveSession: @unchecked Sendable {
         }
     }
 
-    /// Routes one received envelope. Only `Battery` is acted on today; every other body (including
-    /// unknown/future ones, which decode to `nil`) is ignored so the loop is forward-compatible.
-    /// Exposed for the self-test.
+    /// Routes one received envelope. `Battery` and the live `CapabilityUpdate` are acted on; every
+    /// other body (including unknown/future ones, which decode to `nil`) is ignored so the loop stays
+    /// forward-compatible. Exposed for the self-test.
     func route(_ env: CompoteEnvelope) {
         switch env.body {
         case .battery(let b):
             onBattery(BatteryReading(level: Int(min(b.level, 100)), charging: b.charging, low: b.low))
+        case .capabilityUpdate(let u):
+            // The phone's authoritative live-enabled set (PROTOCOL.md §8.3) — supersedes handshake caps.
+            onCapabilities(Set(u.capabilities))
         default:
-            break   // ping / identity / pairing / unknown — nothing to do on the control channel.
+            break   // ping / identity / pairing / request / unknown — nothing to do on this channel.
         }
     }
 

@@ -18,6 +18,8 @@ message Envelope {
     PairingRequest pairing_request = 19;
     PairingResponse pairing_response = 20;
     PairingConfirm pairing_confirm = 21;
+    CapabilityUpdate capability_update = 22;
+    CapabilityRequest capability_request = 23;
   }
 }
 
@@ -98,6 +100,25 @@ message PairingConfirm {
 
 message Ping {
   string message = 1;
+}
+
+// Live, authoritative set of capabilities the sender currently has ENABLED and
+// granted. Sent by the phone over the ESTABLISHED (paired) session: once on
+// connect and again whenever the user toggles a capability on/off (or the OS
+// permission is granted/revoked). This SUPERSEDES/refines the handshake set in
+// Identity.outgoing_capabilities for display + feature-gating (see PROTOCOL.md
+// §8.3). Display/feature-gating only — never a trust input; pairing stays on the
+// pinned cert. Absent capability => not currently enabled.
+message CapabilityUpdate {
+  repeated string capabilities = 1;  // canonical lowercase ids currently enabled+granted
+}
+
+// Advisory Mac→phone ask: "please enable this capability." The phone surfaces the
+// OS permission prompt for that capability; it does NOT auto-enable (the user must
+// still grant the permission). Purely a hint — the authoritative state is whatever
+// the phone reports back in the next CapabilityUpdate (see PROTOCOL.md §8.4).
+message CapabilityRequest {
+  string capability = 1;             // canonical lowercase id being requested
 }
 
 // Live battery report, sent over the ESTABLISHED (paired) session by a peer that

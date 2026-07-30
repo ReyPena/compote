@@ -13,6 +13,10 @@ object Capabilities {
 
     /** Live battery reporting; advertised OUTGOING (the phone sends, the Mac receives). */
     const val BATTERY: String = "battery"
+
+    /** Connection-health / liveness echo (PROTOCOL.md §8.1). Canonical bare id `ping` (NOT
+     *  `compote.ping`); always advertised so the Mac's "Connection health" row reads Active. */
+    const val PING: String = "ping"
 }
 
 /**
