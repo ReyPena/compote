@@ -31,7 +31,8 @@ struct UsbLink: Equatable, Sendable {
     /// (the phone binds ephemerally + advertises via mDNS on Wi-Fi), so the USB direct-IP dial uses a
     /// documented default the phone side also honours on the tether interface (coordinated with the
     /// Android USB affordance). If mDNS traverses the RNDIS link, a resolved port supersedes this.
-    static let defaultCompotePort: UInt16 = 51820
+    /// MUST match Android's `UsbTether.USB_TETHER_PORT` (the phone's `TetherListener` bind port).
+    static let defaultCompotePort: UInt16 = 51780
 }
 
 /// One network interface as seen by the tether detector — a tiny, `Sendable` projection of a
