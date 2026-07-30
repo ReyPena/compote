@@ -29,6 +29,11 @@ message Envelope {
     FileChunk file_chunk = 30;
     FileComplete file_complete = 31;
     FileCancel file_cancel = 32;
+    PhotoLibraryRequest photo_library_request = 33;
+    PhotoListing photo_listing = 34;
+    PhotoThumbnailRequest photo_thumbnail_request = 35;
+    PhotoThumbnail photo_thumbnail = 36;
+    PhotoDownloadRequest photo_download_request = 37;
   }
 }
 
@@ -240,4 +245,69 @@ message FileComplete {
 message FileCancel {
   string transfer_id = 1;
   string reason = 2;        // short human/diagnostic reason (may be empty); never file content
+}
+
+// ---- Photos (phone → Mac browse + download; see PROTOCOL.md §8.8) ----
+// Gated by the "photos" capability: sent ONLY while the capability is enabled and negotiated,
+// and the phone holds READ_MEDIA_IMAGES/READ_MEDIA_VIDEO. Phone → Mac only in the MVP: the Mac
+// browses the phone's photo library and pulls originals; there is NO Mac → phone photo push (that
+// is the files plugin's share path). PRIVACY: the library listing and thumbnails are SENSITIVE —
+// they flow ONLY over the encrypted, paired session while `photos` is enabled, and MUST NOT be
+// cached in plaintext at rest (in-memory only). ORIGINALS are transferred by REUSING the file
+// engine (§8.7) — FileOffer/FileChunk/FileComplete/FileCancel, verified + resumable — NOT a
+// parallel transfer path. Flow:
+//   1. Mac   -> phone: PhotoLibraryRequest   (paged, newest-first, cursor)
+//   2. phone -> Mac:   PhotoListing          (a page of PhotoItem + next_cursor)
+//   3. Mac   -> phone: PhotoThumbnailRequest (ids of the visible cells)
+//   4. phone -> Mac:   PhotoThumbnail*       (one downscaled JPEG per id)
+//   5. Mac   -> phone: PhotoDownloadRequest  (id of the chosen item)
+//   6. phone -> Mac:   FileOffer + FileChunk* + FileComplete (the ORIGINAL over the file engine §8.7)
+
+// Step 1: Mac asks for a page of the library, newest photo/video first. All fields optional.
+message PhotoLibraryRequest {
+  int32 limit = 1;      // max items to return in this page (server clamps; 0 => server default)
+  int64 before_ms = 2;  // only items taken strictly before this epoch-millis (0 => most recent)
+  string cursor = 3;    // opaque continuation from a prior PhotoListing.next_cursor (empty => first page)
+}
+
+// Step 2: one page of library metadata (NO pixels). Ordered newest-first; `next_cursor` is empty
+// when there are no more items. Thumbnails/originals are fetched separately (steps 3–6).
+message PhotoListing {
+  repeated PhotoItem items = 1;  // this page's items, newest-first
+  string next_cursor = 2;        // opaque continuation for the next page; empty => end of library
+}
+
+// Metadata for one photo or video in the phone's library. `id` is an opaque phone-local handle
+// (e.g. a MediaStore id) used to request the thumbnail and the original; never a filesystem path.
+message PhotoItem {
+  string id = 1;            // opaque phone-local id; used in PhotoThumbnailRequest/PhotoDownloadRequest
+  string name = 2;          // display name (advisory; the download receiver still sanitizes to a basename)
+  int64 taken_at_ms = 3;    // capture time, epoch millis (the newest-first sort key)
+  int64 size = 4;           // original size in bytes (>= 0)
+  string mime = 5;          // MIME type, e.g. "image/jpeg" / "video/mp4"
+  int32 width = 6;          // original pixel width (0 if unknown)
+  int32 height = 7;         // original pixel height (0 if unknown)
+  bool is_video = 8;        // true iff this is a video (show a badge + duration)
+  int64 duration_ms = 9;    // video duration in millis (0 for stills)
+}
+
+// Step 3: Mac asks for downscaled thumbnails of specific items (typically the visible grid cells).
+message PhotoThumbnailRequest {
+  repeated string ids = 1;  // PhotoItem.id values to thumbnail; the phone answers one PhotoThumbnail each
+}
+
+// Step 4: one downscaled JPEG thumbnail. Budget: long edge <= ~256 px and payload <= ~32 KB, so a
+// grid of cells stays within the frame-size budget. NOT the original — originals ride §8.7.
+message PhotoThumbnail {
+  string id = 1;      // the PhotoItem.id this thumbnail is for
+  bytes jpeg = 2;     // downscaled JPEG bytes (<= ~32 KB; long edge <= ~256 px)
+  int32 width = 3;    // thumbnail pixel width
+  int32 height = 4;   // thumbnail pixel height
+}
+
+// Step 5: Mac requests the full-resolution original for one item. The phone does NOT answer with a
+// photos-specific body — it resolves the id and REUSES the file engine (§8.7): it sends a FileOffer
+// (name/size/sha256) and streams FileChunks, verified + resumable, exactly like any file transfer.
+message PhotoDownloadRequest {
+  string id = 1;      // the PhotoItem.id to download; answered via FileOffer/FileChunk/... (§8.7)
 }

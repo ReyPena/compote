@@ -227,5 +227,60 @@ public interface EnvelopeOrBuilder extends
    */
   app.compote.protocol.gen.FileCancel getFileCancel();
 
+  /**
+   * <code>.compote.v1.PhotoLibraryRequest photo_library_request = 33;</code>
+   * @return Whether the photoLibraryRequest field is set.
+   */
+  boolean hasPhotoLibraryRequest();
+  /**
+   * <code>.compote.v1.PhotoLibraryRequest photo_library_request = 33;</code>
+   * @return The photoLibraryRequest.
+   */
+  app.compote.protocol.gen.PhotoLibraryRequest getPhotoLibraryRequest();
+
+  /**
+   * <code>.compote.v1.PhotoListing photo_listing = 34;</code>
+   * @return Whether the photoListing field is set.
+   */
+  boolean hasPhotoListing();
+  /**
+   * <code>.compote.v1.PhotoListing photo_listing = 34;</code>
+   * @return The photoListing.
+   */
+  app.compote.protocol.gen.PhotoListing getPhotoListing();
+
+  /**
+   * <code>.compote.v1.PhotoThumbnailRequest photo_thumbnail_request = 35;</code>
+   * @return Whether the photoThumbnailRequest field is set.
+   */
+  boolean hasPhotoThumbnailRequest();
+  /**
+   * <code>.compote.v1.PhotoThumbnailRequest photo_thumbnail_request = 35;</code>
+   * @return The photoThumbnailRequest.
+   */
+  app.compote.protocol.gen.PhotoThumbnailRequest getPhotoThumbnailRequest();
+
+  /**
+   * <code>.compote.v1.PhotoThumbnail photo_thumbnail = 36;</code>
+   * @return Whether the photoThumbnail field is set.
+   */
+  boolean hasPhotoThumbnail();
+  /**
+   * <code>.compote.v1.PhotoThumbnail photo_thumbnail = 36;</code>
+   * @return The photoThumbnail.
+   */
+  app.compote.protocol.gen.PhotoThumbnail getPhotoThumbnail();
+
+  /**
+   * <code>.compote.v1.PhotoDownloadRequest photo_download_request = 37;</code>
+   * @return Whether the photoDownloadRequest field is set.
+   */
+  boolean hasPhotoDownloadRequest();
+  /**
+   * <code>.compote.v1.PhotoDownloadRequest photo_download_request = 37;</code>
+   * @return The photoDownloadRequest.
+   */
+  app.compote.protocol.gen.PhotoDownloadRequest getPhotoDownloadRequest();
+
   public app.compote.protocol.gen.Envelope.BodyCase getBodyCase();
 }

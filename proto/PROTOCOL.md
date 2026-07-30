@@ -341,7 +341,7 @@ accept is negotiated by the capability strings in `Identity.incoming_capabilitie
 | `messages` | (plugin) | The phone shares SMS/messaging. Gated on `READ_SMS`/`RECEIVE_SMS` (full/sideload builds only). |
 | `contacts` | (plugin) | The phone shares contacts. Gated on `READ_CONTACTS`. |
 | `files` | `FileOffer`/`FileAccept`/`FileChunk`/`FileComplete`/`FileCancel` (Envelope fields 28–32) | Bidirectional file transfer (§8.7): either peer may offer a file, streamed in chunks over the established session, SHA-256-verified and offset-resumable. Gated on storage / `READ_MEDIA_*` on the phone. |
-| `photos` | (plugin) | The phone shares photos/videos. Gated on `READ_MEDIA_IMAGES`/`READ_MEDIA_VIDEO`. |
+| `photos` | `PhotoLibraryRequest`/`PhotoListing`/`PhotoThumbnailRequest`/`PhotoThumbnail`/`PhotoDownloadRequest` (Envelope fields 33–37) | Phone → Mac photo/video browse + download (§8.8): the Mac pages the phone's library (newest-first), fetches downscaled thumbnails, and pulls **originals over the file engine** (§8.7). Gated on `READ_MEDIA_IMAGES`/`READ_MEDIA_VIDEO`. |
 | `clipboard` | (plugin) | The phone shares clipboard contents. No special OS permission (app-level enable). |
 
 (The example id `compote.battery` from planning was **not** adopted — the canonical token is the
@@ -533,3 +533,52 @@ other body); a dedicated payload side-channel socket is a documented **follow-up
 > leave plaintext copies outside the destination the user chose (the temp part lives in a
 > scratch/temp area and is deleted on cancel/failure). This handling feeds the tracked
 > security-review pass.
+
+### 8.8 Photos (phone → Mac browse + download)
+
+Five bodies let the Mac browse the phone's photo/video library and pull originals, **gated by the
+`photos` capability** (§8.1): they are sent ONLY while `photos` is enabled and negotiated (present
+in the live `CapabilityUpdate`, §8.3) on both peers **and** the phone holds
+`READ_MEDIA_IMAGES`/`READ_MEDIA_VIDEO`. When the toggle is off or the media permission is revoked,
+none of these bodies are sent or served (the Mac MUST NOT render the gallery until the phone has
+confirmed `photos` in a `CapabilityUpdate`).
+
+This is **phone → Mac only** in the MVP: the Mac enumerates and downloads; there is **no Mac →
+phone photo push** (pushing files to the phone is the `files` plugin's share path, §8.7).
+
+| Body | Envelope field | Direction | Meaning |
+|---|---|---|---|
+| `PhotoLibraryRequest` | 33 | Mac → phone | "Give me a page of the library" — `limit`, `before_ms`, opaque `cursor`. |
+| `PhotoListing` | 34 | phone → Mac | One page of `PhotoItem` metadata (no pixels) + `next_cursor`. |
+| `PhotoThumbnailRequest` | 35 | Mac → phone | "Thumbnail these ids" — the visible grid cells. |
+| `PhotoThumbnail` | 36 | phone → Mac | One downscaled JPEG for an id (long edge ≤ ~256 px, ≤ ~32 KB). |
+| `PhotoDownloadRequest` | 37 | Mac → phone | "Send me the original for this id" — answered via the **file engine** (§8.7). |
+
+- **Paging (cursor, newest-first).** `PhotoListing` items are ordered **newest-first** by capture
+  time. `PhotoLibraryRequest.limit` bounds a page (the phone clamps to a server maximum; `0` ⇒
+  server default); `before_ms` returns only items taken strictly before that epoch-millis (`0` ⇒
+  most recent). `cursor` is an **opaque** continuation — the Mac echoes back a prior
+  `PhotoListing.next_cursor` to fetch the next page and stops when `next_cursor` is empty. The
+  cursor is phone-defined; the Mac MUST treat it as an opaque token, never parse it.
+- **Thumbnail size budget (normative).** A `PhotoThumbnail.jpeg` is a **downscaled** JPEG with a
+  long edge of **≤ ~256 px** and a payload of **≤ ~32 KB**, so a screen full of grid cells stays
+  within the frame-size budget and the phone never decodes/ships full frames (no OOM/frame
+  blowups). Thumbnails are NOT originals.
+- **Originals ride the verified/resumable file engine (normative).** A `PhotoDownloadRequest` is
+  **not** answered with a photos-specific transfer body. The phone resolves the `id` and REUSES the
+  file transfer engine (§8.7): it sends a `FileOffer` (name/size/whole-file `sha256`) and streams
+  `FileChunk`s, end-to-end SHA-256-verified and offset-resumable, committed via temp-file + atomic
+  rename. There is **no parallel photo transfer path**. The received `PhotoItem.name` is
+  attacker-controlled and MUST be sanitized to a bare basename on the receiver exactly as in §8.7.
+- **Ids are opaque handles.** `PhotoItem.id` is a phone-local handle (e.g. a MediaStore id), never
+  a filesystem path; the Mac uses it only in `PhotoThumbnailRequest`/`PhotoDownloadRequest`.
+- **Forward-compat.** Ordinary feature bodies: unknown future fields are ignored (§2, §3); a peer
+  that never negotiated `photos` never sends or expects them.
+
+> **PRIVACY (normative).** The library **listing** and **thumbnails** are **sensitive** (they
+> reveal what is in the user's camera roll). They flow **only** over the encrypted, paired session
+> (§6) and **only** while the `photos` capability is enabled. Implementations MUST NOT keep a
+> **plaintext at-rest cache** of the listing or thumbnails — they live in an **in-memory** cache
+> only and are dropped when the session ends or `photos` is disabled. Do **not** log photo names,
+> paths, or EXIF (log ids/counts/outcomes only). Originals inherit §8.7's privacy handling. This
+> handling feeds the tracked security-review pass.
