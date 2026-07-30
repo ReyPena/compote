@@ -1,6 +1,42 @@
 import Foundation
 import Observation
 
+/// Wire capability ids (PROTOCOL.md §8). Nonisolated so both the (MainActor) UI and the identity
+/// builders can reference them. `battery` is the id the phone advertises outgoing + the Mac
+/// advertises incoming so `Battery` reports are negotiated; `ping` is the liveness heartbeat.
+enum Capability {
+    static let battery = "battery"
+    static let ping = "compote.ping"
+}
+
+/// Static, display-only device metadata for the paired peer (from `Identity`, PROTOCOL.md §4).
+/// NEVER a trust input — pinning stays on the leaf cert + `device_id`. `capabilities` is the
+/// negotiated set (usable in at least one direction) that drives the "What <phone> shares" panel.
+struct ConnectedDevice: Equatable, Sendable {
+    /// Friendly name to show (`Identity.display_name`, else manufacturer+model, else a fallback).
+    var name: String
+    /// e.g. "Google" (`Identity.manufacturer`); may be empty.
+    var manufacturer: String
+    /// e.g. "Pixel 8" (`Identity.model`); may be empty.
+    var model: String
+    /// Negotiated capabilities (usable in ≥1 direction) — the permissions summary source.
+    var capabilities: Set<String>
+
+    /// "Google Pixel 8" / "Pixel 8" / "Google" — the maker+model subtitle, or nil when both empty.
+    var makerModel: String? {
+        let parts = [manufacturer, model].filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+}
+
+/// A live battery report (PROTOCOL.md `Battery`). `low` is an OS hint, NOT derived from `level`.
+struct BatteryReading: Equatable, Sendable {
+    /// 0…100.
+    var level: Int
+    var charging: Bool
+    var low: Bool
+}
+
 /// Semantic pairing/session lifecycle, independent of its menu-bar *presentation*.
 /// This is the model of record; `ConnectionState` is a pure projection of it
 /// (`ConnectionState(_:)`). Real mDNS discovery + session-liveness monitoring feed
@@ -39,6 +75,17 @@ final class AppState {
     /// The one stored fact. Everything the menu shows is projected from this.
     private(set) var session: SessionStatus = .none
 
+    /// Static device info for the connected/paired peer (from `Identity`), or nil when nothing is
+    /// paired. Kept across a session drop (paired-offline) and cleared only on forget.
+    private(set) var device: ConnectedDevice?
+
+    /// Latest battery report from the peer, or nil until the first report / when unavailable.
+    private(set) var battery: BatteryReading?
+
+    /// The capability id the peer uses to stream battery reports (PROTOCOL.md §8). Present in the
+    /// negotiated set iff the Mac advertised `battery` incoming and the phone advertised it outgoing.
+    static let batteryCapability = Capability.battery
+
     /// Menu-bar glyph state — a pure projection of `session` (like Android's
     /// `screenForResult`): the same session always yields the same indicator.
     var connectionState: ConnectionState { ConnectionState(session) }
@@ -58,16 +105,34 @@ final class AppState {
         session = .paired(name: name, live: live)
     }
 
-    /// A known peer's session dropped but the pin is intact — paired, offline.
+    /// A peer reached a live, trusted session: publish its static device info and flip the indicator
+    /// connected. Whether `battery` is negotiated is carried in `device.capabilities`; the actual
+    /// reading arrives asynchronously via `updateBattery`. A reconnect to the same peer keeps any
+    /// last-known battery reading until the peer re-reports.
+    func peerConnected(_ device: ConnectedDevice) {
+        self.device = device
+        session = .paired(name: device.name, live: true)
+        if !device.capabilities.contains(Self.batteryCapability) { battery = nil }
+    }
+
+    /// A fresh battery report from the peer over the live session.
+    func updateBattery(_ reading: BatteryReading) {
+        battery = reading
+    }
+
+    /// A known peer's session dropped but the pin is intact — paired, offline. Device info + the last
+    /// battery reading are retained so the Connected screen can still show who's paired.
     func peerWentOffline() {
         if case .paired(let name, _) = session {
             session = .paired(name: name, live: false)
         }
     }
 
-    /// The peer was forgotten / unpaired — back to the first-run resting state.
+    /// The peer was forgotten / unpaired — back to the first-run resting state; clears all peer state.
     func peerForgotten() {
         session = .none
+        device = nil
+        battery = nil
     }
 
     // MARK: - Version (read from the bundle Info.plist, never hardcoded in Swift)
@@ -96,6 +161,16 @@ final class AppState {
         case .degraded:      session = .degraded(name: "Pixel 8")
         case .unpaired:      session = .none
         }
+    }
+
+    /// Drives the full Connected home screen for screenshots / self-tests with a representative peer
+    /// (no live phone required). `live` toggles connected vs. paired-offline.
+    func setConnectedDemo(live: Bool = true) {
+        device = ConnectedDevice(
+            name: "Rey's Pixel 8", manufacturer: "Google", model: "Pixel 8",
+            capabilities: [Capability.battery, Capability.ping])
+        session = .paired(name: "Rey's Pixel 8", live: live)
+        battery = BatteryReading(level: 76, charging: true, low: false)
     }
     #endif
 }

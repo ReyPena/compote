@@ -10,6 +10,7 @@ enum OnboardingStep: Equatable {
     case localNetwork       // M2
     case showCode           // M3
     case pairing            // S1′ / M5 / M6 / M7 / MR2 / MR-mismatch (driven by PairingCoordinator)
+    case connected          // Connected home screen (post-pair main window) — fixes the "stuck on paired" screen
     case doctor             // T′ connection doctor
 }
 
@@ -81,6 +82,24 @@ final class OnboardingModel {
     /// Drives the S1′/M5/M6/M7/MR2/MR-mismatch screens from the real protocol outcome.
     let pairing = PairingCoordinator()
 
+    /// App-level state to publish device info / battery / status into. Set once by `CompoteApp` after
+    /// construction (weak to avoid a retain cycle; `AppState` outlives this model). Nil in the offscreen
+    /// snapshot path, where AppState is injected directly.
+    @ObservationIgnored weak var appState: AppState?
+
+    /// The persistent post-pair control channel, or nil when offline / no channel (loopback). Owned
+    /// here so a Disconnect / Forget / reconnect can tear it down and rebuild it. `@ObservationIgnored`:
+    /// it is imperative session plumbing, not observable UI state.
+    @ObservationIgnored private var liveSession: LiveSession?
+
+    /// The pinned peer's `device_id`, for the Forget/unpin path.
+    private(set) var connectedDeviceID: String = ""
+
+    /// True after the user taps **Disconnect** — suppresses auto-reconnect (the listener rejects a
+    /// re-dial) until they tap **Reconnect**. A *liveness* drop (peer away) leaves this false, so the
+    /// phone reappearing reconnects automatically.
+    private(set) var userDisconnected = false
+
     #if DEBUG
     /// In-process loopback initiator (the Swift analogue of Android's LoopbackPairing) — the debug
     /// scaffolding that lets the responder screens run against a real handshake with no phone.
@@ -125,12 +144,78 @@ final class OnboardingModel {
         }
         listener.onInboundSession = { [weak self] session in
             guard let self else { session.teardown(); return }
-            // Only service a real inbound peer while showing the code; never hijack an in-flight
-            // attempt or a terminal screen.
-            guard self.step == .showCode else { session.teardown(); return }
-            self.step = .pairing
+            // Accept an inbound peer while (a) showing the code — the initial pairing — or (b) already
+            // on the Connected screen and NOT user-disconnected — a liveness reconnect (the pinned peer
+            // re-dials; the handshake takes the `.ready` reconnect path invisibly behind ConnectedView).
+            // Any other screen, or a user-initiated Disconnect, tears the inbound down.
+            let reconnecting = self.step == .connected && !self.userDisconnected
+            guard self.step == .showCode || reconnecting else { session.teardown(); return }
+            if self.step == .showCode { self.step = .pairing }   // reconnect stays on the Connected screen
             self.pairing.start(session)
         }
+    }
+
+    // MARK: Connected home screen + live session
+
+    /// A trusted, live peer arrived (initial pair or reconnect): publish its info to `AppState`, show
+    /// the Connected home screen, and adopt the persistent control channel as a `LiveSession`.
+    func enterConnected(_ peer: PairedPeer) {
+        let device = ConnectedDevice(name: peer.name, manufacturer: peer.manufacturer,
+                                     model: peer.model, capabilities: peer.capabilities)
+        appState?.peerConnected(device)
+        connectedDeviceID = peer.deviceID
+        userDisconnected = false
+        step = .connected
+        startLiveSession(peer.channel)
+    }
+
+    private func startLiveSession(_ channel: LiveChannel?) {
+        liveSession?.end()
+        liveSession = nil
+        guard let channel else { return }   // loopback / channel-less reconnect: connected, no live loop.
+        liveSession = LiveSession(
+            channel: channel,
+            onBattery: { [weak self] reading in
+                Task { @MainActor in self?.appState?.updateBattery(reading) }
+            },
+            onDrop: { [weak self] in
+                Task { @MainActor in self?.sessionDropped() }
+            })
+    }
+
+    /// A liveness drop (transport failed / idle timeout / EOF): flip to paired-offline but keep the
+    /// pin + device info. Auto-reconnect stays enabled, so the phone reappearing re-links.
+    private func sessionDropped() {
+        liveSession = nil
+        appState?.peerWentOffline()
+    }
+
+    /// **Disconnect** (from the Connected screen's confirm dialog): end the live session and stay
+    /// paired-offline; suppress auto-reconnect until the user asks. Does NOT unpair.
+    func disconnect() {
+        userDisconnected = true
+        liveSession?.end()
+        liveSession = nil
+        appState?.peerWentOffline()
+    }
+
+    /// **Reconnect**: re-enable inbound so the pinned phone's next dial re-links (the Mac is a
+    /// responder, so it waits for the phone rather than dialing out).
+    func reconnect() {
+        userDisconnected = false
+    }
+
+    /// **Forget this device** (unpair): tear down the session, remove the pin, and return to the
+    /// resting state ready to pair again. The only path that removes a pin outside MR2.
+    func forgetPeer() {
+        liveSession?.end()
+        liveSession = nil
+        pairing.cancel()
+        if !connectedDeviceID.isEmpty { trustStore.unpin(deviceID: connectedDeviceID) }
+        connectedDeviceID = ""
+        userDisconnected = false
+        appState?.peerForgotten()
+        advance(to: .showCode)
     }
 
     /// Builds the app's `CompoteIdentity` (capabilities + device_id) for the wire handshake.
@@ -139,8 +224,10 @@ final class OnboardingModel {
         id.deviceID = deviceID
         id.deviceType = .desktop
         id.protocolVersion = 1
-        id.incomingCapabilities = ["compote.ping"]
-        id.outgoingCapabilities = ["compote.ping"]
+        // The Mac RECEIVES battery from the phone, so it advertises `battery` incoming (negotiation
+        // is directional). It never sends battery, so `battery` is not outgoing. `ping` is bidirectional.
+        id.incomingCapabilities = [Capability.ping, Capability.battery]
+        id.outgoingCapabilities = [Capability.ping]
         return id
     }
 

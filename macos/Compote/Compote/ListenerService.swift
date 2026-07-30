@@ -49,6 +49,12 @@ final class RealPairingSession: ResponderPairingSession, @unchecked Sendable {
 
     private let lock = NSLock()
     private var tornDown = false
+    /// The transport reused for both pairing and the subsequent live control channel — stored so
+    /// `detachLiveChannel()` hands off the SAME `FramedConnection` (preserving any buffered bytes).
+    private var transport: BlockingNWFrameTransport?
+    /// Set once the live channel is handed off to a `LiveSession`; teardown then must not cancel the
+    /// socket (the `LiveSession` owns it).
+    private var detached = false
 
     init(connection: NWConnection,
          appDevice: DeviceIdentity,
@@ -81,8 +87,10 @@ final class RealPairingSession: ResponderPairingSession, @unchecked Sendable {
         guard let peerLeafDER = ListenerService.presentedLeafDER(connection) else {
             throw ListenerError.certUnavailable
         }
+        let transport = BlockingNWFrameTransport(connection: connection)
+        lock.lock(); self.transport = transport; lock.unlock()
         return try Connection.establishOrPair(
-            transport: BlockingNWFrameTransport(connection: connection),
+            transport: transport,
             localDevice: appDevice,
             localIdentity: appIdentity,
             presentedLeafDER: peerLeafDER,
@@ -92,13 +100,24 @@ final class RealPairingSession: ResponderPairingSession, @unchecked Sendable {
             allowSasFallback: true)        // …add-by-address dials (no token) take the SAS path.
     }
 
+    /// Hands the kept-open control channel to a `LiveSession`. Reuses the pairing transport so no
+    /// bytes buffered after the last pairing frame are lost. Marks the session detached so `teardown()`
+    /// leaves the socket to the `LiveSession`. Returns nil if already torn down or before establishment.
+    func detachLiveChannel() -> LiveChannel? {
+        lock.lock(); defer { lock.unlock() }
+        guard !tornDown, let transport else { return nil }
+        detached = true
+        return LiveChannel(transport: transport, connection: connection)
+    }
+
     func teardown() {
         lock.lock()
         if tornDown { lock.unlock(); return }
         tornDown = true
+        let cancelSocket = !detached   // if handed to a LiveSession, that owns the socket now.
         lock.unlock()
-        connection.cancel()   // unblocks any in-flight blocking read/write in runBlocking()
-        onEnd()
+        if cancelSocket { connection.cancel() }   // unblocks any in-flight blocking read/write
+        onEnd()   // frees the listener's pairing-in-flight guard so a reconnect can be accepted.
     }
 }
 

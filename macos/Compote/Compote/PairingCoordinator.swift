@@ -7,6 +7,19 @@ import CompoteTransport
 /// The phases map 1:1 onto the protocol's commit-then-reveal ordering (§5.1, §7.9): the Mac is the
 /// *responder* and confirms **second**, so `Connection.establishOrPair` (responder role) does not
 /// return a `PendingPairing` until the initiator has committed. That single fact drives S1′-a → S1′-b.
+/// A trusted, live peer handed to the app the instant an attempt reaches a PINNED/`.ready` steady
+/// state. Carries the display-only device metadata (from `Identity`), the negotiated capability set,
+/// and the kept-open control `channel` (nil for the DEBUG loopback / reconnect-with-no-channel).
+struct PairedPeer {
+    /// Stable pinning key (`Identity.device_id`), for the Forget/unpin path.
+    let deviceID: String
+    let name: String
+    let manufacturer: String
+    let model: String
+    let capabilities: Set<String>
+    let channel: LiveChannel?
+}
+
 enum PairingPhase: Equatable {
     /// S1′-a — the responder establishment is running but the initiator has not committed yet, so
     /// there is no decision to present. Confirm/Reject are disabled + announced ("confirm on phone").
@@ -43,6 +56,16 @@ protocol ResponderPairingSession: Sendable {
     func run() async throws -> Established
     /// Cancels every owned socket/listener and joins any background peer task. Idempotent.
     func teardown()
+    /// After a PINNED/`.ready` success, detach and hand off the live control channel (the kept-open
+    /// transport + socket), transferring ownership so a `LiveSession` — not this — owns the socket and
+    /// `teardown()` will NOT cancel it. Returns nil for sessions with no persistent channel (the DEBUG
+    /// loopback). Call exactly once, immediately on success.
+    func detachLiveChannel() -> LiveChannel?
+}
+
+extension ResponderPairingSession {
+    /// Default: no persistent channel (loopback / test sessions).
+    func detachLiveChannel() -> LiveChannel? { nil }
 }
 
 /// Drives the responder pairing UI against a `ResponderPairingSession`. `@MainActor`-isolated UI
@@ -56,12 +79,12 @@ protocol ResponderPairingSession: Sendable {
 final class PairingCoordinator {
     private(set) var phase: PairingPhase
 
-    /// Fired when an attempt reaches a *trusted* steady state — a genuine two-sided
-    /// PINNED, or a pinned peer taking the reconnect path. Carries the peer name so
-    /// the app-level `AppState` indicator can flip to connected/paired. Never fires
-    /// on reject/timeout/identity-changed (no false "paired"). Set by the app; the
-    /// coordinator itself stays transport- and AppState-agnostic.
-    var onPaired: ((_ peerName: String) -> Void)?
+    /// Fired when an attempt reaches a *trusted* steady state — a genuine two-sided PINNED, or a
+    /// pinned peer taking the reconnect path. Carries the peer's device info, negotiated capabilities,
+    /// and the live control `channel`, so the app can drive the Connected screen + start a
+    /// `LiveSession`. Never fires on reject/timeout/identity-changed (no false "connected"). Set by
+    /// the app; the coordinator itself stays transport- and AppState-agnostic.
+    var onConnected: ((PairedPeer) -> Void)?
     /// Fired when a peer is forgotten (MR2 unpin) — the indicator returns to not-paired.
     var onForgotten: (() -> Void)?
 
@@ -73,6 +96,10 @@ final class PairingCoordinator {
     private var pending: PendingPairing?
     private var session: ResponderPairingSession?
     private var runTask: Task<Void, Never>?
+    /// The peer's exchanged `Identity` (display-only metadata) + the negotiated capability set,
+    /// captured from `Established` so `succeed` can publish the full `PairedPeer`.
+    private var peerIdentity: CompoteIdentity?
+    private var negotiated: Set<String> = []
 
     init(phase: PairingPhase = .waitingForPeer(peer: "your phone")) {
         self.phase = phase
@@ -103,11 +130,15 @@ final class PairingCoordinator {
 
     private func handle(_ established: Established, peer: String, fileVaultOff: Bool) {
         switch established {
-        case .ready:
+        case .ready(let s):
             // A pinned, matching peer took the reconnect path — already trusted, no confirm.
+            peerIdentity = s.peer
+            negotiated = s.negotiated
             succeed(peer: peer, fileVaultOff: fileVaultOff)
             teardownSession()
-        case .needsPairing(_, _, let pending):
+        case .needsPairing(let peerID, let neg, let pending):
+            peerIdentity = peerID
+            negotiated = neg
             if let result = pending.result {
                 // Already resolved before any local decision: QR auto-pin, identity-changed, or a
                 // peer reject / invalid token. None of these present a Confirm/Reject to the user.
@@ -168,7 +199,26 @@ final class PairingCoordinator {
     /// signals the app-level indicator. Only ever called on a real PINNED / reconnect.
     private func succeed(peer: String, fileVaultOff: Bool) {
         phase = .success(peer: peer, fileVaultOff: fileVaultOff)
-        onPaired?(peer)
+        // Detach the live channel BEFORE the imminent teardownSession() so the socket is transferred
+        // to the LiveSession rather than cancelled. nil for the loopback (no persistent channel).
+        let channel = session?.detachLiveChannel()
+        onConnected?(PairedPeer(
+            deviceID: peerIdentity?.deviceID ?? "",
+            name: displayName(fallback: peer),
+            manufacturer: peerIdentity?.manufacturer ?? "",
+            model: peerIdentity?.model ?? "",
+            capabilities: negotiated,
+            channel: channel))
+    }
+
+    /// Prefers the peer's `display_name`, then "manufacturer model", then the wire hint. Display-only.
+    private func displayName(fallback: String) -> String {
+        if let id = peerIdentity {
+            if !id.displayName.isEmpty { return id.displayName }
+            let makerModel = [id.manufacturer, id.model].filter { !$0.isEmpty }.joined(separator: " ")
+            if !makerModel.isEmpty { return makerModel }
+        }
+        return fallback
     }
 
     /// MR2 recovery: clear the stale pin, then start a fresh attempt. Never a silent re-TOFU — the
