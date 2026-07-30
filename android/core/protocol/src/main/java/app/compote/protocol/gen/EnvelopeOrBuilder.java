@@ -161,5 +161,16 @@ public interface EnvelopeOrBuilder extends
    */
   app.compote.protocol.gen.NotificationAction getNotificationAction();
 
+  /**
+   * <code>.compote.v1.Clipboard clipboard = 27;</code>
+   * @return Whether the clipboard field is set.
+   */
+  boolean hasClipboard();
+  /**
+   * <code>.compote.v1.Clipboard clipboard = 27;</code>
+   * @return The clipboard.
+   */
+  app.compote.protocol.gen.Clipboard getClipboard();
+
   public app.compote.protocol.gen.Envelope.BodyCase getBodyCase();
 }

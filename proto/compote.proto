@@ -23,6 +23,7 @@ message Envelope {
     Notification notification = 24;
     NotificationRemoved notification_removed = 25;
     NotificationAction notification_action = 26;
+    Clipboard clipboard = 27;
   }
 }
 
@@ -168,4 +169,16 @@ message NotificationAction {
   }
   string key = 1;           // the Notification.key to act on
   Action action = 2;
+}
+
+// ---- Clipboard sharing (bidirectional; see PROTOCOL.md §8.6) ----
+// Gated by the "clipboard" capability: sent ONLY while the capability is
+// enabled and negotiated on both sides. Text-only MVP (rich types are future).
+// PRIVACY: clipboard content is sensitive (may contain passwords/2FA/tokens). It
+// flows only over the encrypted session, MUST NOT be persisted in plaintext
+// beyond the live pasteboard, and MUST NOT be written to logs. Implementers cap
+// size (skip text > ~100 KB) and prevent loops (never echo a just-received value).
+message Clipboard {
+  string text = 1;    // the clipboard text (UTF-8); the only content type in v1
+  int64 at_ms = 2;    // sender wall-clock time the clipboard changed, epoch millis
 }

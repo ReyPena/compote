@@ -434,3 +434,45 @@ intentionally omitted (`app_name` only) to keep frames small.
 > `NotificationRemoved` / disconnect / capability-off. There is **no plaintext cache database**
 > and no on-disk log of notification `title`/`text`. Implementations MUST NOT write notification
 > content to application logs. This handling feeds the tracked security-review pass.
+
+### 8.6 Clipboard sharing (bidirectional)
+
+One body shares clipboard contents between the phone and the Mac, **gated by the `clipboard`
+capability** (§8.1): it is sent ONLY while the capability is enabled and negotiated (present in
+the live `CapabilityUpdate`, §8.3) on both peers. When the toggle is off, no `Clipboard` body is
+sent or accepted. Unlike notifications, the flow is **bidirectional** — either peer may send.
+
+| Body | Envelope field | Direction | Meaning |
+|---|---|---|---|
+| `Clipboard` | 27 | phone ↔ Mac | The sender's clipboard changed; apply `text` locally. |
+
+- **Fields.** `text` = the clipboard contents as UTF-8 (the only content type in v1);
+  `at_ms` = the sender's wall-clock time the clipboard changed, epoch millis (advisory — useful
+  for last-write-wins tie-breaks and staleness, never a trust input).
+- **Text-only MVP.** Only plain text is carried. Rich clipboard types (images, files, RTF) are a
+  future extension (new fields/bodies, additive per §2/§3); a v1 peer ignores what it can't render.
+- **Size cap.** Clipboard payloads can be large. A sender **SHOULD** skip sharing clipboard text
+  larger than **~100 KB**; a receiver **MAY** ignore an oversize `Clipboard`. This is a soft guard
+  to keep frames small, not a wire-enforced limit.
+- **Loop prevention (implementer responsibility).** Because the flow is bidirectional and both
+  sides observe their own OS clipboard, a naïve implementation echoes values back and forth
+  forever. Each side **MUST** record the last value it received (or set locally) and **MUST NOT**
+  re-send a clipboard change that equals that value. The `at_ms` field aids de-duplication. The
+  protocol carries no loop token; suppression is the implementers' responsibility on each platform.
+- **Platform reality (normative context).** macOS `NSPasteboard` is freely readable/writable.
+  **Android 10+ restricts the clipboard**: only a foreground app (or the active IME) may read or
+  modify it. Android→Mac sharing is therefore best-effort (while Compote is foregrounded or on an
+  explicit "Send clipboard" action); Mac→Android `setPrimaryClip` applies when the app is
+  foregrounded, else is stashed and applied on next foreground. Implementations MUST communicate
+  this limitation honestly in the UI rather than fail silently.
+- **Forward-compat.** `Clipboard` is an ordinary feature body: unknown future fields are ignored
+  (§2, §3); a peer that never negotiated `clipboard` never sends or expects it.
+
+> **PRIVACY (normative).** Clipboard content is **sensitive** — it routinely contains passwords,
+> 2FA/OTP codes, API tokens, and personal text. It therefore flows **only** over the encrypted,
+> paired session (§6) and **only** while the `clipboard` capability is enabled. Neither peer may
+> persist clipboard plaintext beyond the **live OS pasteboard** (plus, on Android, a single
+> pending value awaiting foreground application, held in memory and dropped on
+> disconnect / capability-off). There is **no plaintext clipboard-history database** in v1.
+> Implementations MUST NOT write clipboard `text` to application logs. This handling feeds the
+> tracked security-review pass.
