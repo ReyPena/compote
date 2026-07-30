@@ -8,10 +8,14 @@ import SwiftUI
 /// consent — no second confirm on the QR path.
 struct ShowCodeView: View {
     @Environment(OnboardingModel.self) private var onboarding
+    @Environment(\.compoteSnapshotMode) private var snapshotMode
 
     /// Drives the countdown display + TTL auto-refresh (1 Hz).
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     @State private var now = Date()
+    /// Reveals this Mac's raw `host:port` behind the manual "Enter address instead" path (A3): the
+    /// primary view shows only the friendly device name — never the `:0` ephemeral-port artifact.
+    @State private var showManualAddress = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -29,26 +33,45 @@ struct ShowCodeView: View {
             noCameraGuidance
             addressBlock
 
-            HStack(spacing: 12) {
-                Button("Back") { onboarding.advance(to: .localNetwork) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-
-                Button {
-                    onboarding.regenerate()
-                    now = Date()
-                } label: {
+            // `.buttonStyle` needs a hosting window; the offscreen snapshot renderer draws stray bars
+            // (and a spurious "unavailable" glyph) for real buttons, so the snapshot path draws static
+            // styled labels — the live app always uses the real buttons.
+            if snapshotMode {
+                HStack(spacing: 12) {
+                    Text("Back").font(.headline).foregroundStyle(.secondary)
                     Label("Show a new code", systemImage: "arrow.clockwise")
                         .font(.headline)
-                        .padding(.vertical, 2)
+                        .padding(.vertical, 6).padding(.horizontal, 16)
+                        .background(.quaternary.opacity(0.5), in: .capsule)
+                        .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
                 }
-                .compoteGlassButton()
-            }
-            .padding(.top, 2)
+                .padding(.top, 2)
 
-            Button("Phone not connecting?") { onboarding.openDoctor() }
-                .buttonStyle(.link)
-                .font(.callout)
+                Text("Phone not connecting?")
+                    .font(.callout)
+                    .foregroundStyle(.tint)
+            } else {
+                HStack(spacing: 12) {
+                    Button("Back") { onboarding.advance(to: .localNetwork) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+
+                    Button {
+                        onboarding.regenerate()
+                        now = Date()
+                    } label: {
+                        Label("Show a new code", systemImage: "arrow.clockwise")
+                            .font(.headline)
+                            .padding(.vertical, 2)
+                    }
+                    .compoteGlassButton()
+                }
+                .padding(.top, 2)
+
+                Button("Phone not connecting?") { onboarding.openDoctor() }
+                    .buttonStyle(.link)
+                    .font(.callout)
+            }
 
             #if DEBUG
             debugScenarioEntry
@@ -76,9 +99,12 @@ struct ShowCodeView: View {
             .shadow(color: .black.opacity(0.15), radius: 10, y: 4)
     }
 
+    // A1 (top fix): a neutral, calm "waiting" status — a pulsing AMBER dot (connecting/degraded
+    // language, never a red no-entry glyph) + plain text + the honest new-code countdown. No emoji.
     private var waitingStatus: some View {
         HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
+            PulsingDot(color: Compote.Palette.statusAmber, animated: !snapshotMode)
+                .accessibilityHidden(true)
             Text("Waiting for your phone…")
                 .foregroundStyle(.secondary)
             Text("·")
@@ -88,6 +114,8 @@ struct ShowCodeView: View {
                 .foregroundStyle(.secondary)
         }
         .font(.callout)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Waiting for your phone. New code in \(onboarding.countdownString(now: now)).")
     }
 
     // No-camera path: there is deliberately NO pre-connection code here — a real pairing code (SAS)
@@ -98,7 +126,7 @@ struct ShowCodeView: View {
             Image(systemName: "keyboard")
                 .font(.title3)
                 .foregroundStyle(.secondary)
-            Text("No camera? On your phone tap **Enter address instead** and type the address below. You'll then check a matching code on both devices.")
+            Text("No camera? On your phone tap **Enter address instead**, then use **Enter address instead** here to read this Mac's address. You'll then check a matching code on both devices.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -127,17 +155,64 @@ struct ShowCodeView: View {
     }
     #endif
 
+    // A3: the primary view shows the FRIENDLY device name only ("Rey's MacBook Pro"). The raw
+    // `host:port` (and the `:0` ephemeral-port artifact, which reads as broken) is hidden behind the
+    // manual "Enter address instead" reveal, and only ever shown once a real port has been bound.
     private var addressBlock: some View {
-        VStack(spacing: 2) {
-            Text(onboarding.deviceName)
-                .font(.callout.weight(.semibold))
-            Text(onboarding.addressString)
-                .font(.system(.callout, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
+        VStack(spacing: 6) {
+            HStack(spacing: 7) {
+                Image(systemName: "laptopcomputer")
+                    .foregroundStyle(Compote.Palette.tealText)
+                    .accessibilityHidden(true)
+                Text(onboarding.deviceName)
+                    .font(.callout.weight(.semibold))
+            }
+
+            // In snapshots the `.link` button renders as a stray bar without a hosting window, and the
+            // deliberate still shows the friendly-name-only primary view — so the reveal is live-only.
+            if !snapshotMode {
+                Button {
+                    showManualAddress.toggle()
+                } label: {
+                    Text(showManualAddress ? "Hide address" : "Enter address instead")
+                }
+                .buttonStyle(.link)
+                .font(.callout)
+
+                if showManualAddress {
+                    Text(onboarding.hasResolvedAddress ? onboarding.addressString
+                                                       : "Finding this Mac's address…")
+                        .font(.system(.callout, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .transition(.opacity)
+                }
+            }
         }
         .padding(.top, 2)
+        .animation(.smooth(duration: 0.2), value: showManualAddress)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("This Mac: \(onboarding.deviceName), address \(onboarding.addressString)")
+        .accessibilityLabel("This Mac: \(onboarding.deviceName)")
+    }
+}
+
+/// A small pulsing status dot — an indeterminate, calm "in-progress" cue that reads as *waiting*, not
+/// *blocked* (unlike a red no-entry glyph). Static in the snapshot path (no animation without a
+/// hosting run loop) so stills capture a clean, solid dot.
+struct PulsingDot: View {
+    var color: Color = Compote.Palette.statusAmber
+    var animated: Bool = true
+
+    @State private var pulsing = false
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 9, height: 9)
+            .opacity(animated ? (pulsing ? 0.35 : 1) : 1)
+            .scaleEffect(animated ? (pulsing ? 0.82 : 1) : 1)
+            .animation(animated ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : nil,
+                       value: pulsing)
+            .onAppear { if animated { pulsing = true } }
     }
 }

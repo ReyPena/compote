@@ -61,7 +61,7 @@ struct CompoteApp: App {
             OnboardingView()
                 .environment(model)
                 .environment(onboarding)
-                .tint(Compote.Palette.cta)   // neutral slate accent enters via .tint
+                .tint(Compote.Palette.ctaTeal)   // Signal Teal accent + CTA fill enters via .tint
                 .preferredColorScheme(appearance.colorScheme)
         }
         .windowResizability(.contentSize)
@@ -70,7 +70,7 @@ struct CompoteApp: App {
         MenuBarExtra {
             MenuBarContent()
                 .environment(model)
-                .tint(Compote.Palette.cta)
+                .tint(Compote.Palette.ctaTeal)
                 .preferredColorScheme(appearance.colorScheme)
         } label: {
             MenuBarLabel(state: model.connectionState)
@@ -81,7 +81,7 @@ struct CompoteApp: App {
         Settings {
             SettingsView()
                 .environment(model)
-                .tint(Compote.Palette.cta)
+                .tint(Compote.Palette.ctaTeal)
                 .preferredColorScheme(appearance.colorScheme)
         }
     }

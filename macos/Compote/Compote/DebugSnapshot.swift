@@ -83,6 +83,13 @@ enum DebugSnapshot {
             }
             return
         }
+        if CommandLine.arguments.contains("--empty-plugin-snapshot") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                performEmptyPlugin()
+            }
+            return
+        }
         if CommandLine.arguments.contains("--updater-snapshot") {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1))
@@ -152,8 +159,13 @@ enum DebugSnapshot {
         for scheme in [ColorScheme.light, .dark] {
             let tag = scheme == .light ? "light" : "dark"
             let app = AppState(); app.setConnectedDemo(live: true)
-            let view = PairingBackdrop { ConnectedView().environment(app) }
-            renderPolish(view, 760, 900, scheme,
+            // A fully-shared hub: the phone shares Messages/Photos/Contacts/Files (each an Active,
+            // tappable entry-point row with a chevron), plus Clipboard (static "Active"); Notifications
+            // stays Off with its "Ask to enable" control — exercising all three row treatments at once.
+            app.updateEnabledCapabilities([Capability.battery, Capability.ping, Capability.clipboard,
+                                           Capability.messages, Capability.photos, Capability.contacts,
+                                           Capability.files])
+            renderPolish(connectedHub(app), 760, 1760, scheme,
                          to: out.appendingPathComponent("connected-macos-\(tag).png"))
         }
 
@@ -178,7 +190,7 @@ enum DebugSnapshot {
         for scheme in [ColorScheme.light, .dark] {
             let tag = scheme == .light ? "light" : "dark"
             let app = AppState(); app.setConnectedDemo(live: false)   // remembered, offline → Reconnect
-            let view = PairingBackdrop { ConnectedView().environment(app) }
+            let view = connectedHub(app)
             renderPolish(view, 760, 900, scheme,
                          to: out.appendingPathComponent("reconnecting-macos-\(tag).png"))
         }
@@ -193,7 +205,7 @@ enum DebugSnapshot {
         for scheme in [ColorScheme.light, .dark] {
             let tag = scheme == .light ? "light" : "dark"
             let app = AppState(); app.setUsbDemo(live: true)
-            let view = PairingBackdrop { ConnectedView().environment(app) }
+            let view = connectedHub(app)
             renderPolish(view, 760, 900, scheme,
                          to: out.appendingPathComponent("usb-macos-\(tag).png"))
         }
@@ -209,7 +221,7 @@ enum DebugSnapshot {
         for scheme in [ColorScheme.light, .dark] {
             let tag = scheme == .light ? "light" : "dark"
             let app = AppState(); app.setSharesDemo(live: true)
-            let view = PairingBackdrop { ConnectedView().environment(app) }
+            let view = connectedHub(app)
             renderPolish(view, 760, 980, scheme,
                          to: out.appendingPathComponent("shares-panel-macos-\(tag).png"))
         }
@@ -225,7 +237,7 @@ enum DebugSnapshot {
         for scheme in [ColorScheme.light, .dark] {
             let tag = scheme == .light ? "light" : "dark"
             let app = AppState(); app.setNotificationsDemo(live: true)
-            let view = PairingBackdrop { ConnectedView().environment(app) }
+            let view = connectedHub(app)
             renderPolish(view, 760, 1120, scheme,
                          to: out.appendingPathComponent("notifications-macos-\(tag).png"))
         }
@@ -243,13 +255,13 @@ enum DebugSnapshot {
 
             // Primary: an in-progress transfer.
             let busy = AppState(); busy.setFilesDemo(live: true)
-            renderPolish(PairingBackdrop { ConnectedView().environment(busy) }, 760, 1060, scheme,
+            renderPolish(connectedHub(busy), 760, 1060, scheme,
                          to: out.appendingPathComponent("files-macos-\(tag).png"))
 
             // Variant: the idle drop zone (files enabled, no active transfer).
             let idle = AppState(); idle.setConnectedDemo(live: true)
             idle.updateEnabledCapabilities([Capability.battery, Capability.ping, Capability.files])
-            renderPolish(PairingBackdrop { ConnectedView().environment(idle) }, 760, 1020, scheme,
+            renderPolish(connectedHub(idle), 760, 1020, scheme,
                          to: out.appendingPathComponent("files-macos-dropzone-\(tag).png"))
         }
         NSApp.terminate(nil)
@@ -346,6 +358,22 @@ enum DebugSnapshot {
         NSApp.terminate(nil)
     }
 
+    /// Empty-state deliverable render (`feat/ux-p0`): a plugin window with nothing to show yet — the
+    /// friendly "No messages yet" empty state (never a blank window). Light + dark. Proves §empty-states.
+    @MainActor private static func performEmptyPlugin() {
+        let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        NSLog("COMPOTE_EMPTY_PLUGIN_DIR=%@", out.path)
+        for scheme in [ColorScheme.light, .dark] {
+            let tag = scheme == .light ? "light" : "dark"
+            let messages = MessagesModel()   // pristine: no conversations, not loading → empty state
+            let view = MessagesView(peerName: "Rey's Pixel 8")
+                .environment(messages)
+            renderPolish(view, 760, 520, scheme,
+                         to: out.appendingPathComponent("plugin-empty-messages-macos-\(tag).png"))
+        }
+        NSApp.terminate(nil)
+    }
+
     @MainActor private static func renderPolishPairing(
         _ phase: PairingPhase, _ w: CGFloat, _ h: CGFloat, _ scheme: ColorScheme, to url: URL
     ) {
@@ -353,6 +381,19 @@ enum DebugSnapshot {
         let view = PairingBackdrop { PairingView().environment(coordinator) }
             .frame(width: w, height: h)
         renderPolish(view, w, h, scheme, to: url)
+    }
+
+    /// Wraps `ConnectedView` for an offscreen still with the plugin models it now declares always
+    /// present (Messages/Contacts/Photos) — matching the live app, where OnboardingView injects them —
+    /// so no snapshot resolves a missing environment. The models are pristine (never read here: the
+    /// hub only touches them on a live tap, which stills don't perform).
+    @MainActor private static func connectedHub(_ app: AppState) -> some View {
+        PairingBackdrop {
+            ConnectedView().environment(app)
+                .environment(MessagesModel())
+                .environment(ContactsModel())
+                .environment(PhotoGalleryModel())
+        }
     }
 
     @MainActor private static func renderPolish(
@@ -363,7 +404,7 @@ enum DebugSnapshot {
             .environment(\.compoteForceMaterialGlass, true)
             .environment(\.compoteSnapshotMode, true)
             .environment(\.colorScheme, scheme)
-            .tint(Compote.Palette.cta)
+            .tint(Compote.Palette.ctaTeal)
         render(composed, to: url)
     }
 
@@ -534,6 +575,12 @@ private struct MenuPreviewView: View {
             })
             Divider().padding(.vertical, 4)
             row(Label("Open Compote", systemImage: "macwindow"))
+            // Active plugins listed directly (A5) while connected.
+            if state == .connected {
+                row(Label("Messages", systemImage: "message"))
+                row(Label("Photos", systemImage: "photo"))
+                row(Label("Contacts", systemImage: "person.crop.circle"))
+            }
             row(Label("Send File…", systemImage: "doc.badge.arrow.up").foregroundStyle(.tertiary))
             Divider().padding(.vertical, 4)
             row(Label("Settings…", systemImage: "gearshape"))

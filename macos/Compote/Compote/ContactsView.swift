@@ -8,64 +8,27 @@ struct ContactsPanel: View {
     let peerName: String
     /// Whether the live session can carry requests (only offer browsing while connected).
     let canOpen: Bool
+    /// Open the Contacts view. Reuses `ConnectedView.openCapability` — the single open action shared
+    /// with the "What your phone shares" row, so the card and that row present the SAME sheet.
+    var onOpen: () -> Void = {}
 
-    @Environment(ContactsModel.self) private var contacts
     @Environment(\.compoteSnapshotMode) private var snapshotMode
-    @State private var showingContacts = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Contacts").font(.headline)
-            HStack(spacing: 12) {
-                Image(systemName: "person.crop.circle.fill")
-                    .font(.system(size: 22))
-                    .foregroundStyle(.tint)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Browse \(peerName)'s contacts")
-                        .font(.body.weight(.medium))
-                    Text(canOpen ? "Search names, numbers, and emails · read-only"
-                                 : "Reconnect to browse contacts")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                openButton
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 16))
+            PluginEntryCard(
+                icon: "person.crop.circle.fill",
+                title: "Browse \(peerName)'s contacts",
+                subtitle: canOpen ? "Search names, numbers, and emails · read-only"
+                                  : "Reconnect to browse contacts",
+                enabled: canOpen,
+                snapshotMode: snapshotMode,
+                accessibilityAction: "Open \(peerName)'s contacts",
+                action: onOpen
+            )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(isPresented: $showingContacts) {
-            ContactsView(peerName: peerName, onClose: { showingContacts = false })
-                .environment(contacts)
-                .frame(minWidth: 720, minHeight: 560)
-        }
-    }
-
-    @ViewBuilder private var openButton: some View {
-        // `.buttonStyle` needs a hosting window; the offscreen snapshot path draws a styled label.
-        if snapshotMode {
-            openLabel
-        } else {
-            Button {
-                contacts.requestContacts()
-                showingContacts = true
-            } label: { openLabel }
-                .buttonStyle(.plain)
-                .disabled(!canOpen)
-                .accessibilityLabel("Open \(peerName)'s contacts")
-        }
-    }
-
-    private var openLabel: some View {
-        Text("Open Contacts…")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(canOpen ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background((canOpen ? Color.accentColor : .gray).opacity(0.12), in: .capsule)
-            .overlay(Capsule().strokeBorder((canOpen ? Color.accentColor : .gray).opacity(0.30)))
     }
 }
 
@@ -81,16 +44,31 @@ struct ContactsView: View {
     @Environment(\.compoteSnapshotMode) private var snapshotMode
     @State private var searchText = ""
 
+    /// Still fetching the first page with nothing yet (and no active search).
+    private var isInitialLoading: Bool { model.contacts.isEmpty && model.isLoading && model.query.isEmpty }
+    /// The fetch settled with no contacts at all — a friendly empty state, not a blank window. (A
+    /// non-empty search that finds nothing keeps the two-column layout so the search box stays usable
+    /// and shows "No matches" inline.)
+    private var isEmpty: Bool { model.contacts.isEmpty && !model.isLoading && model.query.isEmpty }
+
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
-            HStack(spacing: 0) {
-                listColumn
-                    .frame(width: 300)
-                Divider()
-                detailColumn
-                    .frame(maxWidth: .infinity)
+            if isInitialLoading {
+                PluginLoadingState(label: "Loading contacts…")
+            } else if isEmpty {
+                PluginEmptyState(icon: "person.crop.circle",
+                                 title: "No contacts yet",
+                                 message: "Contacts from \(peerName) will appear here.")
+            } else {
+                HStack(spacing: 0) {
+                    listColumn
+                        .frame(width: 300)
+                    Divider()
+                    detailColumn
+                        .frame(maxWidth: .infinity)
+                }
             }
         }
         .background(Compote.Palette.pageBackground)

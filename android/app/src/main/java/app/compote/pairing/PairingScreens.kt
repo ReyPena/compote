@@ -73,6 +73,7 @@ import app.compote.session.FileStatus
 import app.compote.session.FileTransferInfo
 import app.compote.ui.theme.CompoteSasCodeStyle
 import app.compote.ui.theme.CompoteTheme
+import app.compote.ui.theme.compotePrimaryButtonColors
 import java.net.Inet4Address
 
 /** A1 — Welcome / pairing entry (pair before permission asks, §7.3). */
@@ -96,7 +97,11 @@ fun WelcomeScreen(vm: PairingViewModel, onOpenSettings: () -> Unit = {}) {
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.heightIn(min = 8.dp))
-        Button(onClick = vm::onScanQr, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Button(
+            onClick = vm::onScanQr,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            colors = compotePrimaryButtonColors(),
+        ) {
             Text("Scan QR code")
         }
         TextButton(onClick = vm::onEnterCodeInstead, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -145,6 +150,7 @@ fun CameraPrimingScreen(vm: PairingViewModel) {
                 if (already) vm.onCameraGranted() else launcher.launch(Manifest.permission.CAMERA)
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            colors = compotePrimaryButtonColors(),
         ) { Text("Continue") }
         TextButton(
             onClick = vm::onEnterCodeInstead,
@@ -252,6 +258,7 @@ fun SasConfirmScreen(vm: PairingViewModel) {
                 onClick = vm::onConfirm,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     .semantics { contentDescription = "Confirm, the codes match" },
+                colors = compotePrimaryButtonColors(),
             ) { Text("Codes match — Confirm") }
         }
     }
@@ -292,7 +299,11 @@ fun PairingFailedScreen(vm: PairingViewModel) {
             modifier = Modifier.semantics { heading() })
         StatusIndicator(kind = StatusKind.ERROR, label = "Error")
         Text("Something went wrong while pairing. Try again.", textAlign = TextAlign.Center)
-        Button(onClick = vm::onRetryFromFailed, modifier = Modifier.heightIn(min = 48.dp)) {
+        Button(
+            onClick = vm::onRetryFromFailed,
+            modifier = Modifier.heightIn(min = 48.dp),
+            colors = compotePrimaryButtonColors(),
+        ) {
             Text("Try again")
         }
     }
@@ -317,7 +328,11 @@ fun MismatchScreen(vm: PairingViewModel) {
                 "on your network. If you're not sure, stop and try again in a place you trust.",
             textAlign = TextAlign.Center,
         )
-        Button(onClick = vm::onRetryFromFailed, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Button(
+            onClick = vm::onRetryFromFailed,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            colors = compotePrimaryButtonColors(),
+        ) {
             Text("Try again")
         }
     }
@@ -342,7 +357,11 @@ fun ExpiredScreen(vm: PairingViewModel) {
             "Codes are short-lived on purpose. Show a new code on your Mac, then try again.",
             textAlign = TextAlign.Center,
         )
-        Button(onClick = vm::onRetryFromFailed, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Button(
+            onClick = vm::onRetryFromFailed,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            colors = compotePrimaryButtonColors(),
+        ) {
             Text("Try again")
         }
     }
@@ -374,6 +393,7 @@ fun IdentityChangedScreen(vm: PairingViewModel) {
         Button(
             onClick = vm::onForgetAndPairAgain,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            colors = compotePrimaryButtonColors(),
         ) { Text("Forget and pair again") }
         OutlinedButton(
             onClick = vm::onBackToWelcome,
@@ -522,6 +542,7 @@ fun TroubleshooterScreen(vm: PairingViewModel) {
                     onClick = { vm.onConnectByAddress(ip) },
                     enabled = ip.isNotBlank(),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    colors = compotePrimaryButtonColors(),
                 ) { Text("Connect") }
             }
         }
@@ -620,13 +641,21 @@ private fun ConnectedDeviceScreen(vm: PairingViewModel, showContinue: Boolean) {
         Text("Paired with $peer. From now on they'll reconnect " +
             "automatically — you won't have to do this again.", textAlign = TextAlign.Center)
         if (showContinue) {
-            Button(onClick = vm::onContinueFromPaired, modifier = Modifier.heightIn(min = 48.dp)) {
+            Button(
+                onClick = vm::onContinueFromPaired,
+                modifier = Modifier.heightIn(min = 48.dp),
+                colors = compotePrimaryButtonColors(),
+            ) {
                 Text("Continue")
             }
         }
         // Reconnect: re-run the discover→`.ready`-dial reconnect. Offered only when offline.
         if (offline) {
-            Button(onClick = vm::onReconnect, modifier = Modifier.heightIn(min = 48.dp)) {
+            Button(
+                onClick = vm::onReconnect,
+                modifier = Modifier.heightIn(min = 48.dp),
+                colors = compotePrimaryButtonColors(),
+            ) {
                 Text("Reconnect")
             }
         }
@@ -1099,6 +1128,7 @@ fun PermissionHubScreen(vm: PairingViewModel) {
         Button(
             onClick = vm::onDonePermissionHub,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            colors = compotePrimaryButtonColors(),
         ) { Text("Done for now") }
     }
 }
