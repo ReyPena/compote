@@ -1,6 +1,8 @@
 package app.compote.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -56,11 +58,34 @@ private val DarkStatusColors = CompoteStatusColors(
 
 private val LocalCompoteStatusColors = staticCompositionLocalOf { LightStatusColors }
 
+/** True inside a dark [CompoteTheme] — resolved from the caller's theme choice, not the OS setting. */
+private val LocalCompoteIsDark = staticCompositionLocalOf { false }
+
 /** Access the Compote connection/pairing status colors inside the theme. */
 object CompoteTheme {
     val status: CompoteStatusColors
         @Composable @ReadOnlyComposable
         get() = LocalCompoteStatusColors.current
+
+    /** Whether the active theme is dark (honors the LIGHT/DARK/SYSTEM preference, not `isSystemInDarkTheme`). */
+    val isDark: Boolean
+        @Composable @ReadOnlyComposable
+        get() = LocalCompoteIsDark.current
+}
+
+/**
+ * The Signal Teal CTA fill (feat/ux-p0) for the ONE primary button per screen: teal `#0E7C8C`
+ * (light) / `#127E90` (dark) with WHITE text (AA 4.91:1 / 4.76:1). Decoupled from the M3 `primary`
+ * role — `primary` carries the AA teal text/tint (links, switches, progress, selection, focus),
+ * which must be light in dark mode to stay readable and so cannot double as a white-text fill.
+ */
+@Composable
+fun compotePrimaryButtonColors(): ButtonColors {
+    val dark = CompoteTheme.isDark
+    return ButtonDefaults.buttonColors(
+        containerColor = if (dark) CompoteTealCtaFillDark else CompoteTealCtaFillLight,
+        contentColor = Color.White,
+    )
 }
 
 /**
@@ -76,7 +101,10 @@ fun CompoteTheme(
 ) {
     val colorScheme = if (darkTheme) CompoteDarkColorScheme else CompoteLightColorScheme
     val statusColors = if (darkTheme) DarkStatusColors else LightStatusColors
-    CompositionLocalProvider(LocalCompoteStatusColors provides statusColors) {
+    CompositionLocalProvider(
+        LocalCompoteStatusColors provides statusColors,
+        LocalCompoteIsDark provides darkTheme,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = CompoteTypography,

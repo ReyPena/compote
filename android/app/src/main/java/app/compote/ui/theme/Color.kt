@@ -5,30 +5,51 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
 /**
- * Compote FULLY-NEUTRAL glass palette (see
- * docs/superpowers/designs/compote-glass-direction.md — final "DECISION (FULLY-NEUTRAL…)" section).
+ * Compote NEUTRAL glass palette with the "Signal Teal" brand ACCENT (feat/ux-p0 — see
+ * docs/superpowers/plans/2026-07-30-ux-brand-refresh.md "Locked design decisions" and
+ * docs/superpowers/designs/2026-07-30-ux-branding-proposal.md Part B).
  *
- * The warm-jewel Mulberry brand is dropped entirely: the CTA is a neutral slate/ink, and surfaces
- * are cool-neutral frosted-glass-style tonal fills. Material 3 has no true glass primitive, so glass
- * is evoked with neutral `surfaceContainer*` tonal fills plus subtle elevation and 1px hairline
- * borders drawn at the call site — never a faked blur. Dynamic color stays OFF so every device shows
- * Compote's fixed neutral identity.
+ * Surfaces stay the cool-neutral frosted-glass tonal fills (unchanged — accent only, NEVER a
+ * repaint) and the Fraunces serif display is kept. What changes: the retired slate CTA is replaced
+ * by teal on the M3 `primary` role, so the ONE primary button per screen, switches, progress, links,
+ * selection, focus rings and the "On/Active" chips all read as the brand's single interactive color.
+ * Material 3 has no true glass primitive, so glass is still evoked with neutral `surfaceContainer*`
+ * tonal fills plus subtle elevation and 1px hairline borders drawn at the call site. Dynamic color
+ * stays OFF so every device shows Compote's fixed teal-on-neutral identity.
  *
- * Status (connected/offline/connecting/degraded/error = green/gray/amber/red) has no M3 role and
- * lives on [CompoteStatusColors] instead, so status never collides with the neutral brand or the M3
- * `error` role.
+ * Teal-vs-green rule: **green = connection state ONLY** (Connected pill, success checks — on
+ * [CompoteStatusColors]); **teal = brand + interaction** (this file). Status has no M3 role so it
+ * never collides with the brand or the M3 `error` role.
  *
- * Contrast (WCAG, verified against the composited page surface):
- *  - slate CTA `#2B3440` with white on-color ≈ 12.6:1 (light); light-slate CTA `#C4CDD9` with
- *    ink on-color ≈ 9.6:1 (dark); CTA fill vs page bg ≥ 11:1 (dark) — all ≥ AA.
- *  - onSurface ink on surface ≈ 15.5:1 (light) / 16.9:1 (dark).
+ * Signal Teal tokens (all WCAG-verified against the composited page surface):
+ *  - CTA fill `#0E7C8C` (light) / `#127E90` (dark), WHITE text — 4.91:1 / 4.76:1 ✓ (the primary
+ *    button fill; applied via [app.compote.ui.theme.compotePrimaryButtonColors]).
+ *  - M3 `primary` (text/tint role) `#0B6E7C` (light) / `#3ECEDF` (dark) — 5.2:1 / 10:1 as text ✓
+ *    (text-buttons/links, switch/progress tint, selection, focus); as a filled container with
+ *    `onPrimary` it is ≥ AA too.
+ *  - `primaryContainer` pale/deep teal with `onPrimaryContainer` — 9.2:1 / 8.7:1 ✓ (the "On" /
+ *    "Granted" capability chips, moved off green onto the teal brand).
+ *  - onSurface ink on surface ≈ 15.5:1 (light) / 16.9:1 (dark) — unchanged.
  */
 
-// ---- Light roles (neutral frosted glass) -------------------------------------------------------
-private val LightPrimary = Color(0xFF2B3440) // slate CTA
+// ---- Signal Teal brand tokens (feat/ux-p0) -----------------------------------------------------
+/** Brand "Signal Teal" — brand fills/rings (non-text), selection. */
+internal val CompoteSignalTealLight = Color(0xFF0E9AAE)
+internal val CompoteSignalTealDark = Color(0xFF3ECEDF)
+
+/** CTA fill — the ONE primary button per screen, WHITE text (4.91:1 / 4.76:1). */
+internal val CompoteTealCtaFillLight = Color(0xFF0E7C8C)
+internal val CompoteTealCtaFillDark = Color(0xFF127E90)
+
+/** Teal text / small glyphs — "Active" labels, links, icon glyphs (AA as text: 5.2:1 / 12:1). */
+internal val CompoteTealTextLight = Color(0xFF0B6E7C)
+internal val CompoteTealTextDark = Color(0xFF7FE0EC)
+
+// ---- Light roles (neutral frosted glass + Signal Teal primary accent) --------------------------
+private val LightPrimary = CompoteTealTextLight // teal text/tint role (#0B6E7C) — AA as text 5.2:1
 private val LightOnPrimary = Color(0xFFFFFFFF)
-private val LightPrimaryContainer = Color(0xFFDCE1E8)
-private val LightOnPrimaryContainer = Color(0xFF232C36)
+private val LightPrimaryContainer = Color(0xFFCBE9EE) // pale teal — "On/Active" chip fill
+private val LightOnPrimaryContainer = Color(0xFF063E46) // deep teal ink on pale teal (9.2:1)
 private val LightSecondary = Color(0xFF4A5560) // ink-2 slate
 private val LightOnSecondary = Color(0xFFFFFFFF)
 private val LightSecondaryContainer = Color(0xFFD8DEE6)
@@ -54,14 +75,14 @@ private val LightOutline = Color(0xFF6B7683) // ink-3
 private val LightOutlineVariant = Color(0xFFC4CCD6)
 private val LightInverseSurface = Color(0xFF2A333E)
 private val LightInverseOnSurface = Color(0xFFEEF2F7)
-private val LightInversePrimary = Color(0xFFC4CDD9)
+private val LightInversePrimary = CompoteTealTextDark // light teal on the dark inverse surface
 private val LightScrim = Color(0xFF000000)
 
-// ---- Dark roles (neutral frosted glass) --------------------------------------------------------
-private val DarkPrimary = Color(0xFFC4CDD9) // light-slate CTA
-private val DarkOnPrimary = Color(0xFF1B2530)
-private val DarkPrimaryContainer = Color(0xFF333D49)
-private val DarkOnPrimaryContainer = Color(0xFFDCE1E8)
+// ---- Dark roles (neutral frosted glass + Signal Teal primary accent) ---------------------------
+private val DarkPrimary = CompoteSignalTealDark // light teal (#3ECEDF) — AA as text 10:1
+private val DarkOnPrimary = Color(0xFF04333A) // deep teal ink on the light-teal filled surface
+private val DarkPrimaryContainer = Color(0xFF0F4750) // deep teal — "On/Active" chip fill
+private val DarkOnPrimaryContainer = Color(0xFFBFF0F7) // pale teal ink on deep teal (8.7:1)
 private val DarkSecondary = Color(0xFFB7C0CC) // ink-2
 private val DarkOnSecondary = Color(0xFF20272F)
 private val DarkSecondaryContainer = Color(0xFF333D49)
@@ -87,7 +108,7 @@ private val DarkOutline = Color(0xFF8B95A2) // ink-3
 private val DarkOutlineVariant = Color(0xFF3A434F)
 private val DarkInverseSurface = Color(0xFFEEF2F7)
 private val DarkInverseOnSurface = Color(0xFF1B2530)
-private val DarkInversePrimary = Color(0xFF2B3440)
+private val DarkInversePrimary = CompoteTealCtaFillLight // deep teal on the light inverse surface
 private val DarkScrim = Color(0xFF000000)
 
 internal val CompoteLightColorScheme = lightColorScheme(

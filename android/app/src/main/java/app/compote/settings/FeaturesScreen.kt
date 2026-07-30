@@ -162,19 +162,23 @@ private const val PLAY_NOTE = "Available in the sideloaded build only (Google Pl
 /** Shown on a row your Mac asked to enable (§8.4) — advisory only; you still choose to turn it on. */
 private const val MAC_ASK_NOTE = "Your Mac asked to turn this on."
 
-private data class CapabilityMeta(val title: String, val subtitle: String)
+internal data class CapabilityMeta(val title: String, val subtitle: String)
 
-private fun capabilityMeta(cap: ToggleableCapability): CapabilityMeta = when (cap) {
+/**
+ * Per-capability copy. The subtitle states WHY the permission is needed in one plain line (design
+ * A6 — "so granting feels safe"): what Compote reads and that it only ever goes to your paired Mac.
+ */
+internal fun capabilityMeta(cap: ToggleableCapability): CapabilityMeta = when (cap) {
     ToggleableCapability.NOTIFICATIONS ->
-        CapabilityMeta("Notifications", "Show your phone's notifications on the Mac.")
+        CapabilityMeta("Notifications", "Reads your notifications so they show up on your Mac.")
     ToggleableCapability.MESSAGES ->
-        CapabilityMeta("Messages (SMS)", "Share SMS with your Mac.")
+        CapabilityMeta("Messages (SMS)", "Reads & sends SMS so you can text from your Mac.")
     ToggleableCapability.CONTACTS ->
-        CapabilityMeta("Contacts", "Share your contacts with the Mac.")
+        CapabilityMeta("Contacts", "Reads your contacts so names appear on your Mac.")
     ToggleableCapability.FILES ->
-        CapabilityMeta("Files", "Browse your phone's files from the Mac.")
+        CapabilityMeta("Files", "Lets you browse and transfer your phone's files from your Mac.")
     ToggleableCapability.PHOTOS ->
-        CapabilityMeta("Photos", "Share your photos with the Mac.")
+        CapabilityMeta("Photos", "Reads your photos so you can view and save them on your Mac.")
     ToggleableCapability.CLIPBOARD ->
         CapabilityMeta(
             "Clipboard",
