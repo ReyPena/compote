@@ -26,6 +26,10 @@ struct CompoteApp: App {
         onboarding.appState = appState
         onboarding.pairing.onConnected = { [weak onboarding] peer in onboarding?.enterConnected(peer) }
         onboarding.pairing.onForgotten = { appState.peerForgotten() }
+        // Launch routing: skip onboarding + auto-reconnect if a device was paired in a prior run,
+        // else run the M1→M3 onboarding flow. Done after the AppState wiring so the resume path can
+        // publish the remembered device straight into it.
+        onboarding.routeOnLaunch()
         _model = State(initialValue: appState)
         _onboarding = State(initialValue: onboarding)
 
@@ -36,6 +40,8 @@ struct CompoteApp: App {
         IdentitySelfTest.runIfRequested()
         AppStateSelfTest.runIfRequested()
         ConnectedSelfTest.runIfRequested()
+        LaunchRoutingSelfTest.runIfRequested()
+        StrayInboundSelfTest.runIfRequested()
         #endif
     }
 

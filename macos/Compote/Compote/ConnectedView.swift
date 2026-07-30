@@ -11,8 +11,6 @@ struct ConnectedView: View {
     @Environment(AppState.self) private var model
     @Environment(\.compoteSnapshotMode) private var snapshotMode
 
-    /// Whether the user has (this session) tapped Disconnect — drives the offline copy + Reconnect CTA.
-    var userDisconnected: Bool = false
     var onDisconnect: () -> Void = {}
     var onReconnect: () -> Void = {}
     var onForget: () -> Void = {}
@@ -24,6 +22,9 @@ struct ConnectedView: View {
 
     private var peerName: String { model.device?.name ?? model.pairedDeviceName ?? "your phone" }
     private var isLive: Bool { model.connectionState == .connected }
+    /// Auto-reconnect in flight (launch resume / manual re-check): show "Reconnecting…" rather than an
+    /// idle Reconnect button while the pinned peer's re-dial is still awaited.
+    private var isReconnecting: Bool { model.connectionState == .connecting }
     private var batteryNegotiated: Bool {
         model.device?.capabilities.contains(AppState.batteryCapability) ?? false
     }
@@ -87,7 +88,23 @@ struct ConnectedView: View {
     private var footer: some View {
         VStack(spacing: 12) {
             HStack(spacing: 14) {
-                if userDisconnected && !isLive {
+                if isLive {
+                    Button {
+                        confirmDisconnect = true
+                    } label: {
+                        Text("Disconnect").font(.headline).frame(width: 170, height: 30)
+                    }
+                    .compoteGlassButton()
+                    .accessibilityHint("Ends the live connection but keeps \(peerName) paired.")
+                } else if isReconnecting {
+                    Label("Reconnecting…", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.headline)
+                        .frame(width: 170, height: 30)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Reconnecting to \(peerName)")
+                } else {
+                    // Paired · offline (user Disconnect OR the launch/liveness reconnect window
+                    // elapsed): re-arm inbound so the pinned peer's next dial re-links.
                     Button {
                         onReconnect()
                     } label: {
@@ -95,15 +112,6 @@ struct ConnectedView: View {
                     }
                     .compoteGlassButton()
                     .accessibilityHint("Allows \(peerName) to reconnect when it's nearby.")
-                } else {
-                    Button {
-                        confirmDisconnect = true
-                    } label: {
-                        Text("Disconnect").font(.headline).frame(width: 170, height: 30)
-                    }
-                    .compoteGlassButton()
-                    .disabled(!isLive)
-                    .accessibilityHint("Ends the live connection but keeps \(peerName) paired.")
                 }
 
                 Button {
@@ -144,6 +152,7 @@ private struct StatusPill: View {
         switch state {
         case .connected:     return "Connected"
         case .pairedOffline: return "Paired · offline"
+        case .connecting:    return "Reconnecting…"
         default:             return state.indicatorLabel
         }
     }

@@ -174,6 +174,20 @@ final class ListenerService {
 
     private var listener: NWListener?
     private var pairingInFlight = false
+    /// The in-flight responder session (if any), tracked so the accept watchdog can tear down the
+    /// exact session it armed for — never a later one that legitimately took the slot.
+    @ObservationIgnored private var inFlightSession: RealPairingSession?
+    /// Watchdog that bounds a single inbound accept: if the session hasn't ended within `acceptTimeout`
+    /// it is torn down, so `pairingInFlight` can never park *indefinitely* (a stray/unknown peer that
+    /// stalls the handshake can't block a legitimate pinned reconnect forever). Cancelled the instant
+    /// the session ends normally.
+    @ObservationIgnored private var watchdogTask: Task<Void, Never>?
+
+    /// Upper bound on a single inbound accept before it is force-torn-down (seconds). Generous enough
+    /// for a real user-driven SAS confirm on two devices, yet finite so a parked stray self-clears. A
+    /// pinned re-dial resolves via the `.ready` reconnect path in well under a second, so the watchdog
+    /// never fires for a legitimate reconnect. Overridable (DEBUG self-test injects a short value).
+    @ObservationIgnored var acceptTimeout: TimeInterval = 30
 
     init(device: DeviceIdentity, identity: CompoteIdentity, trustStore: TrustStore,
          friendlyName: String = Host.current().localizedName ?? "Mac") {
@@ -222,8 +236,15 @@ final class ListenerService {
         }
     }
 
-    /// Cancels the listener and stops advertising. Idempotent; no socket leak.
+    /// Cancels the listener and stops advertising. Idempotent; no socket leak. Also tears down any
+    /// in-flight accept so a quit/Forget leaves no parked pairing session or watchdog behind.
     func stop() {
+        watchdogTask?.cancel()
+        watchdogTask = nil
+        let session = inFlightSession
+        inFlightSession = nil
+        pairingInFlight = false
+        session?.teardown()
         listener?.cancel()
         listener = nil
         status = .idle
@@ -300,9 +321,35 @@ final class ListenerService {
                 peerNameHint: "your phone",
                 fileVaultOff: false,
                 onEnd: { [weak self] in
-                    Task { @MainActor in self?.pairingInFlight = false }
+                    Task { @MainActor in self?.finishInFlight() }
                 })
+            self.inFlightSession = session
+            self.armAcceptWatchdog(for: session)
             self.onInboundSession?(session)
+        }
+    }
+
+    /// A session ended (success, reject, teardown, or watchdog): free the "one pairing at a time" slot
+    /// and cancel the watchdog so the next inbound — crucially, a pinned re-dial — is accepted at once.
+    private func finishInFlight() {
+        pairingInFlight = false
+        inFlightSession = nil
+        watchdogTask?.cancel()
+        watchdogTask = nil
+    }
+
+    /// Arms the accept watchdog for `session`: after `acceptTimeout`, if that exact session is still
+    /// in flight (never reached a trusted/resolved state), tear it down. Its `onEnd` then frees the
+    /// slot, so a stray/unknown peer that stalls the handshake cannot block a legitimate reconnect
+    /// indefinitely. A pinned re-dial resolves far faster than the timeout, so this never fires for it.
+    private func armAcceptWatchdog(for session: RealPairingSession) {
+        watchdogTask?.cancel()
+        let timeout = acceptTimeout
+        watchdogTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(timeout))
+            guard let self, !Task.isCancelled else { return }
+            guard self.pairingInFlight, self.inFlightSession === session else { return }
+            session.teardown()   // cancels the socket + fires onEnd → finishInFlight frees the slot.
         }
     }
 

@@ -56,6 +56,10 @@ final class OnboardingModel {
     /// Persistent TOFU pin store for real pairings (never the loopback's in-memory store).
     private let trustStore: TrustStore
 
+    /// Persisted display-only record of the last paired device, so relaunch can skip onboarding and
+    /// show it before the reconnect completes. Written on a real pair, cleared on Forget.
+    private let rememberedStore: RememberedDeviceStoring
+
     /// The real inbound network path: advertises `_compote._tcp`, accepts inbound peers,
     /// and feeds each into the responder pairing flow. Production, not DEBUG.
     let listener: ListenerService
@@ -100,6 +104,17 @@ final class OnboardingModel {
     /// phone reappearing reconnects automatically.
     private(set) var userDisconnected = false
 
+    /// Bounds the auto-reconnect wait: if the remembered peer hasn't re-dialled within
+    /// `reconnectWindow`, flip the Connected screen from "Reconnecting…" to "<name> · offline" (with a
+    /// Reconnect affordance). Cancelled the instant a live session is adopted. `@ObservationIgnored` —
+    /// imperative plumbing, not observable UI state.
+    @ObservationIgnored private var reconnectTimeoutTask: Task<Void, Never>?
+
+    /// How long to show "Reconnecting…" on launch / after a manual Reconnect before falling back to
+    /// paired-offline. The Mac is the responder, so this only bounds the *display*: the listener keeps
+    /// running and a later re-dial still re-links automatically.
+    static let reconnectWindow: TimeInterval = 8
+
     #if DEBUG
     /// In-process loopback initiator (the Swift analogue of Android's LoopbackPairing) — the debug
     /// scaffolding that lets the responder screens run against a real handshake with no phone.
@@ -113,17 +128,48 @@ final class OnboardingModel {
     }
     #endif
 
-    init() {
+    init(rememberedStore: RememberedDeviceStoring? = nil) {
         self.deviceName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         self.host = ProcessInfo.processInfo.hostName
         let device = IdentityStore.loadOrCreate()   // stable across launches (Keychain / container)
         self.identity = device
         self.compoteIdentity = OnboardingModel.makeCompoteIdentity(deviceID: device.deviceID)
         self.trustStore = OnboardingModel.makeTrustStore()
+        self.rememberedStore = rememberedStore ?? FileRememberedDeviceStore.makeDefault()
         self.listener = ListenerService(device: device, identity: compoteIdentity,
                                         trustStore: trustStore, friendlyName: deviceName)
         regenerate()
         wireListener()
+    }
+
+    /// Launch routing (call once after `appState` is wired). If a device was paired in a prior run
+    /// (`LaunchRoute.resume`), SKIP onboarding: publish the remembered device immediately (indicator
+    /// "Reconnecting…"), keep the listener up so the pinned peer's re-dial takes the `.ready` reconnect
+    /// path, and bound the wait so it falls back to "<name> · offline" + Reconnect. First run
+    /// (`.onboarding`) leaves the flow on `.welcome`. Returns the route it took (for the self-test).
+    @discardableResult
+    func routeOnLaunch() -> LaunchRoute {
+        let route = LaunchRoute.decide(remembered: rememberedStore.load())
+        guard case .resume(let remembered) = route else { return route }
+        connectedDeviceID = remembered.deviceID
+        let device = ConnectedDevice(name: remembered.name, manufacturer: remembered.manufacturer,
+                                     model: remembered.model, capabilities: Set(remembered.capabilities))
+        appState?.peerReconnecting(device)
+        step = .connected
+        listener.start()          // responder: keep listening; the pinned re-dial re-links invisibly.
+        armReconnectWindow()
+        return route
+    }
+
+    /// Arms (or re-arms) the bounded reconnect display window: after `reconnectWindow` with no live
+    /// session, flip to paired-offline. Cancelled by `enterConnected`.
+    private func armReconnectWindow() {
+        reconnectTimeoutTask?.cancel()
+        reconnectTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.reconnectWindow))
+            guard let self, !Task.isCancelled else { return }
+            if self.liveSession == nil { self.appState?.peerWentOffline() }
+        }
     }
 
     /// Wires the real listener's outcomes into the flow: a bound endpoint updates the QR + shown
@@ -160,12 +206,18 @@ final class OnboardingModel {
     /// A trusted, live peer arrived (initial pair or reconnect): publish its info to `AppState`, show
     /// the Connected home screen, and adopt the persistent control channel as a `LiveSession`.
     func enterConnected(_ peer: PairedPeer) {
+        reconnectTimeoutTask?.cancel()   // the peer arrived — stop the offline fallback.
+        reconnectTimeoutTask = nil
         let device = ConnectedDevice(name: peer.name, manufacturer: peer.manufacturer,
                                      model: peer.model, capabilities: peer.capabilities)
         appState?.peerConnected(device)
         connectedDeviceID = peer.deviceID
         userDisconnected = false
         step = .connected
+        // Remember this device (display-only) so the next launch shows it before reconnect completes.
+        rememberedStore.save(RememberedDevice(
+            deviceID: peer.deviceID, name: peer.name, manufacturer: peer.manufacturer,
+            model: peer.model, capabilities: Array(peer.capabilities)))
         startLiveSession(peer.channel)
     }
 
@@ -199,23 +251,30 @@ final class OnboardingModel {
         appState?.peerWentOffline()
     }
 
-    /// **Reconnect**: re-enable inbound so the pinned phone's next dial re-links (the Mac is a
-    /// responder, so it waits for the phone rather than dialing out).
+    /// **Reconnect** (re-check / re-arm): re-enable inbound so the pinned phone's next dial re-links
+    /// (the Mac is a responder, so it waits for the phone rather than dialing out). Shows
+    /// "Reconnecting…" again and re-arms the bounded window; the listener is (re)started idempotently.
     func reconnect() {
         userDisconnected = false
+        listener.start()   // idempotent — ensures we're listening after a manual re-check.
+        if let device = appState?.device { appState?.peerReconnecting(device) }
+        armReconnectWindow()
     }
 
     /// **Forget this device** (unpair): tear down the session, remove the pin, and return to the
     /// resting state ready to pair again. The only path that removes a pin outside MR2.
     func forgetPeer() {
+        reconnectTimeoutTask?.cancel()
+        reconnectTimeoutTask = nil
         liveSession?.end()
         liveSession = nil
         pairing.cancel()
         if !connectedDeviceID.isEmpty { trustStore.unpin(deviceID: connectedDeviceID) }
         connectedDeviceID = ""
         userDisconnected = false
+        rememberedStore.clear()   // no longer remembered — next launch runs onboarding.
         appState?.peerForgotten()
-        advance(to: .showCode)
+        advance(to: .showCode)    // stay listening, ready to pair a fresh device.
     }
 
     /// Builds the app's `CompoteIdentity` (capabilities + device_id) for the wire handshake.

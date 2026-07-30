@@ -27,6 +27,13 @@ enum DebugSnapshot {
             }
             return
         }
+        if CommandLine.arguments.contains("--reconnecting-snapshot") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                performReconnecting()
+            }
+            return
+        }
         guard CommandLine.arguments.contains("--snapshot") else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
@@ -102,6 +109,23 @@ enum DebugSnapshot {
         renderPolish(confirm, 760, 900, .light,
                      to: out.appendingPathComponent("connected-macos-disconnect-confirm.png"))
 
+        NSApp.terminate(nil)
+    }
+
+    /// Steady-state deliverable render (this sub-project): the Connected screen for a *remembered*
+    /// device that hasn't re-linked yet — "<name> · offline" with the **Reconnect** affordance — in
+    /// light + dark. Driven by an `AppState` in the paired-offline state (device known, session not
+    /// live), exactly the state a relaunch settles into if the pinned peer isn't nearby.
+    @MainActor private static func performReconnecting() {
+        let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        NSLog("COMPOTE_RECONNECTING_DIR=%@", out.path)
+        for scheme in [ColorScheme.light, .dark] {
+            let tag = scheme == .light ? "light" : "dark"
+            let app = AppState(); app.setConnectedDemo(live: false)   // remembered, offline → Reconnect
+            let view = PairingBackdrop { ConnectedView().environment(app) }
+            renderPolish(view, 760, 900, scheme,
+                         to: out.appendingPathComponent("reconnecting-macos-\(tag).png"))
+        }
         NSApp.terminate(nil)
     }
 
