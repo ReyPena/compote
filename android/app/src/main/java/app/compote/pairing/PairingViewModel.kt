@@ -49,6 +49,7 @@ import app.compote.transport.Pairing
 import app.compote.transport.PairingResult
 import app.compote.transport.PendingPairing
 import app.compote.transport.QrToken
+import app.compote.transport.Session
 import app.compote.transport.TrustStore
 import javax.net.ssl.SSLSocket
 import java.io.File
@@ -280,6 +281,14 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     /** Real LAN discovery; lifecycle-scoped (started per attempt, stopped on tap/cancel/clear). */
     private var nsd: NsdDiscovery? = null
 
+    /**
+     * Inbound mutual-TLS listener for the USB-tethering transport. Over USB the phone is the network
+     * gateway and the Mac dials IN, so this accepts that dial (PINNED-ONLY — never re-pairs). Armed
+     * only while a USB tether is up AND a device is remembered/pinned; torn down otherwise / on Forget.
+     * Wi-Fi is unaffected (the phone still dials the Mac there via [PeerDial]).
+     */
+    @Volatile private var tetherListener: TetherListener? = null
+
     /** The in-flight REAL dial (SAS or QR); [PeerDial.cancel] tears its socket down. Written on the io
      *  thread, read on main — @Volatile for safe publication (the generation fence covers logic). */
     @Volatile private var dial: PeerDial? = null
@@ -433,6 +442,8 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
             lastPeerDeviceId = remembered.deviceId
             connectionState = ConnectionState.PAIRED_OFFLINE
             startKnownDeviceReconnect()
+            // Arm the USB-tether inbound listener if the phone is already tethered at launch.
+            refreshUsbListener()
         }
     }
 
@@ -1141,6 +1152,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         val remembered = rememberedDevice ?: return
         userDisconnected = false
         currentAttemptReal = true
+        refreshUsbListener() // arm the USB inbound path too, in case the Mac dials us over the tether
         coordinator.connecting() // → CONNECTING ("Reconnecting")
         val gen = generation
         io.execute {
@@ -1161,6 +1173,62 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
             val negotiated = dialer.negotiated ?: emptySet()
             dial = null
             buildSession(socket, negotiated, remembered.deviceId, gen)
+        }
+    }
+
+    // ---- USB-tethering transport (docs/superpowers/plans/2026-07-30-usb-tethering.md) ----------
+
+    /**
+     * Re-evaluates the USB-tethering state and arms/disarms the inbound [TetherListener] accordingly.
+     * Called on launch (when a device is remembered), on manual Reconnect, and from the "Connect over
+     * USB" affordance's ON_RESUME (so toggling tethering in Settings and returning takes effect). The
+     * listener is armed ONLY when a USB tether is up AND a device is pinned/remembered AND the user
+     * hasn't Disconnected — confining the inbound surface. Runs off-main (interface scan + Keystore).
+     */
+    fun refreshUsbListener() {
+        runCatching {
+            io.execute {
+                val active = runCatching { detectUsbTether(scanInterfaces()) is UsbTetherState.Active }
+                    .getOrDefault(false)
+                if (active && rememberedDevice != null && !userDisconnected) {
+                    runCatching { startTetherListener() }
+                } else if (!active) {
+                    stopTetherListener()
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    private fun startTetherListener() {
+        if (tetherListener?.isRunning == true) return
+        val listener = TetherListener(identity(), productionStore, localIdentityProto()) { socket, session ->
+            adoptTetherSocket(socket, session)
+        }
+        tetherListener = listener
+        listener.start()
+    }
+
+    @Synchronized
+    private fun stopTetherListener() {
+        tetherListener?.let { runCatching { it.close() } }
+        tetherListener = null
+    }
+
+    /**
+     * A pinned Mac dialed IN over the USB link and resolved [Established.Ready]. Adopt it as the live
+     * session — REUSING the exact same [buildSession] path as a Wi-Fi reconnect (identical channel,
+     * plugins, capability announce), so USB is transport-only. Skipped (socket closed) if the user has
+     * Disconnected or a session is already live, so a redundant inbound dial never double-adopts.
+     */
+    private fun adoptTetherSocket(socket: SSLSocket, session: Session) {
+        onMain {
+            if (userDisconnected || coordinator.state == ConnectionState.CONNECTED) {
+                runCatching { socket.close() }
+                return@onMain
+            }
+            currentAttemptReal = true
+            buildSession(socket, session.negotiated, session.peer.deviceId, generation)
         }
     }
 
@@ -1193,6 +1261,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         smsSupport.setSession(null)
         coordinator.disconnect()
         stopNsd()
+        stopTetherListener() // no pinned peer left → stop accepting inbound USB dials
         rememberedDevice = null
         val inflight = dial
         dial = null
@@ -1399,6 +1468,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         cancelPairingWatchdog()
         cancelDiscoveryWatchdog()
         stopNsd()
+        stopTetherListener() // close the inbound USB listener + join its accept thread
         FileTransferBridge.setListener(null) // stop mirroring transfer snapshots into this (dying) VM
         teardownSession() // close the live control channel + unregister the battery receiver
         val h = loopback
