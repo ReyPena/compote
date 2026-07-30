@@ -94,6 +94,34 @@ class ClipboardControllerTest {
         assertNull(clip.stored)
     }
 
+    @Test
+    fun inboundOversizeNotApplied() {
+        val clip = FakeClipboard()
+        val c = controller(clip).apply { onForeground() }
+        c.onInbound(inbound("x".repeat(CLIPBOARD_MAX_BYTES + 1)))
+        assertNull("an oversize inbound value must not land on the clip", clip.stored)
+    }
+
+    @Test
+    fun stashedInboundDroppedIfCapabilityDisabledBeforeForeground() {
+        val clip = FakeClipboard()
+        val c = controller(clip) // backgrounded, enabled
+        c.onInbound(inbound("deferred"))
+        c.setEnabled(false) // user turns clipboard off while backgrounded
+        c.onForeground()
+        assertNull("a deferred value must not apply after the capability is turned off", clip.stored)
+    }
+
+    @Test
+    fun disconnectClearsStashedInbound() {
+        val clip = FakeClipboard()
+        val c = controller(clip) // backgrounded, enabled
+        c.onInbound(inbound("deferred"))
+        c.setSession(null) // session dropped
+        c.onForeground()
+        assertNull("a value from a dropped session must not silently apply later", clip.stored)
+    }
+
     // ---- outbound listener (one send; no echo of a just-applied value) ------------------------
 
     @Test

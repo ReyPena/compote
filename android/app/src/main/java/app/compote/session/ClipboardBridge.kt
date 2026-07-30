@@ -19,8 +19,11 @@ import app.compote.protocol.gen.Envelope
  *
  * The listener is registered ONLY while foreground AND `clipboard`-enabled AND connected, and
  * unregistered on any of those dropping (and on background) — so it leaks nothing and never fires when
- * it shouldn't. The listener callback + all lifecycle hops are on the main thread (where the OS
- * delivers clip changes), so the controller needs no locking.
+ * it shouldn't. The listener callback + all lifecycle/VM hops are on the main thread (where the OS
+ * delivers clip changes). The ONE exception is [applyInbound], invoked on the session-reader thread
+ * by the [ClipboardPlugin]; it is MARSHALED to the main looper via [mainPost] so the controller's
+ * (non-volatile) loop-guard state is only ever touched on main — no race with the listener, and
+ * `setPrimaryClip` runs on main as the OS expects. The controller therefore needs no locking.
  *
  * PRIVACY: holds NO clipboard content — only the transient controller (whose anti-echo memory is
  * in-memory) and a live `ClipboardManager`. Nothing here is logged (the only debug log is a
@@ -36,6 +39,12 @@ public object ClipboardBridge {
     private var capabilityEnabled = false
     private var connected = false
     private var foreground = false
+
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    /** Posts a block onto the main looper. Overridable in tests (see [initForTest]) so the reader-thread
+     *  marshaling of [applyInbound] is verifiable on the JVM without a real Looper. */
+    @Volatile private var mainPost: (() -> Unit) -> Unit = { block -> mainHandler.post(block) }
 
     /**
      * Android-backed [ClipboardAccess]. [currentText] coerces only real TEXT (text-only MVP — a
@@ -91,9 +100,14 @@ public object ClipboardBridge {
         syncListener()
     }
 
-    /** Plugin: an inbound Mac `Clipboard` → apply it best-effort (or stash for the next foreground). */
+    /**
+     * Plugin: an inbound Mac `Clipboard` → apply it best-effort (or stash for the next foreground).
+     * Invoked on the SESSION-READER thread, so it is marshaled to the main looper: the controller's
+     * loop-guard state + `setPrimaryClip` must be touched only on main (same thread as the listener),
+     * else a just-applied value's suppression might not be visible → a spurious echo.
+     */
     public fun applyInbound(envelope: Envelope) {
-        controller?.onInbound(envelope)
+        mainPost { controller?.onInbound(envelope) }
     }
 
     /**
@@ -129,6 +143,20 @@ public object ClipboardBridge {
         }
     }
 
+    /**
+     * Test hook: stand the bridge up over a fake [ClipboardAccess] with a controllable [post] (so the
+     * reader-thread → main marshaling of [applyInbound] is verifiable on the JVM). Leaves
+     * [clipboardManager] null so [syncListener] is a no-op (the OS listener isn't exercised here).
+     */
+    internal fun initForTest(access: ClipboardAccess, post: (() -> Unit) -> Unit) {
+        reset()
+        mainPost = post
+        controller = ClipboardController(access)
+    }
+
+    /** Test hook: the live controller (to drive a listener fire after an inbound apply). */
+    internal fun controllerForTest(): ClipboardController? = controller
+
     /** Test/reset hook. */
     internal fun reset() {
         listener?.let { l -> clipboardManager?.let { runCatching { it.removePrimaryClipChangedListener(l) } } }
@@ -139,5 +167,6 @@ public object ClipboardBridge {
         capabilityEnabled = false
         connected = false
         foreground = false
+        mainPost = { block -> mainHandler.post(block) }
     }
 }
