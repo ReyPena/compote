@@ -20,6 +20,20 @@ struct MenuBarContent: View {
 
         Button("Open Compote") { activateAndOpenOnboarding() }
 
+        // Active plugins listed directly (A5 discoverability): while connected, the shared
+        // capabilities appear as their own entries — not buried behind "Open Compote" — each of which
+        // brings the Connected window (their host) forward. Only shown for capabilities the phone is
+        // actively sharing over the live session.
+        if model.connectionState == .connected {
+            ForEach(Self.pluginMenuItems.filter { $0.isActive(model) }, id: \.title) { item in
+                Button {
+                    activateAndOpenOnboarding()
+                } label: {
+                    Label(item.title, systemImage: item.icon)
+                }
+            }
+        }
+
         // Files ride the Connected screen's drop zone / picker; the menu just brings that window
         // forward. Enabled only while the phone shares `files` over a live session.
         Button("Send File…") { activateAndOpenOnboarding() }
@@ -51,6 +65,18 @@ struct MenuBarContent: View {
         Button("Quit Compote") { NSApplication.shared.terminate(nil) }
             .keyboardShortcut("q", modifiers: .command)
     }
+
+    /// The plugin entries the menu lists directly while connected, in hub order.
+    private struct PluginMenuItem {
+        let title: String
+        let icon: String
+        let isActive: (AppState) -> Bool
+    }
+    private static let pluginMenuItems: [PluginMenuItem] = [
+        PluginMenuItem(title: "Messages", icon: "message", isActive: { $0.messagesEnabled }),
+        PluginMenuItem(title: "Photos", icon: "photo", isActive: { $0.photosEnabled }),
+        PluginMenuItem(title: "Contacts", icon: "person.crop.circle", isActive: { $0.contactsEnabled }),
+    ]
 
     private func activateAndOpenOnboarding() {
         NSApplication.shared.activate(ignoringOtherApps: true)

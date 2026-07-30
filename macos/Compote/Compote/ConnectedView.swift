@@ -143,19 +143,28 @@ struct ConnectedView: View {
         VStack(spacing: 12) {
             HStack(spacing: 14) {
                 if isLive {
-                    Button {
-                        confirmDisconnect = true
-                    } label: {
-                        Text("Disconnect").font(.headline).frame(width: 170, height: 30)
+                    // Disconnect is a SECONDARY action (outline/tinted) — a reversible action must not
+                    // match the primary's weight (A4). `.glass` (non-prominent) is the real secondary
+                    // style; the snapshot draws the equivalent outline label.
+                    if snapshotMode {
+                        secondaryButtonLabel("Disconnect")
+                    } else {
+                        Button {
+                            confirmDisconnect = true
+                        } label: {
+                            Text("Disconnect").font(.headline).frame(width: 170, height: 30)
+                        }
+                        .compoteGlassButton()
+                        .accessibilityHint("Ends the live connection but keeps \(peerName) paired.")
                     }
-                    .compoteGlassButton()
-                    .accessibilityHint("Ends the live connection but keeps \(peerName) paired.")
                 } else if isReconnecting {
                     Label("Reconnecting…", systemImage: "arrow.triangle.2.circlepath")
                         .font(.headline)
                         .frame(width: 170, height: 30)
                         .foregroundStyle(.secondary)
                         .accessibilityLabel("Reconnecting to \(peerName)")
+                } else if snapshotMode {
+                    secondaryButtonLabel("Reconnect")
                 } else {
                     // Paired · offline (user Disconnect OR the launch/liveness reconnect window
                     // elapsed): re-arm inbound so the pinned peer's next dial re-links.
@@ -168,14 +177,19 @@ struct ConnectedView: View {
                     .accessibilityHint("Allows \(peerName) to reconnect when it's nearby.")
                 }
 
-                Button {
-                    onDone()
-                } label: {
-                    Text("Done").font(.headline).frame(width: 170, height: 30)
+                // Done is the ONE primary action — teal CTA fill, white text.
+                if snapshotMode {
+                    primaryButtonLabel("Done")
+                } else {
+                    Button {
+                        onDone()
+                    } label: {
+                        Text("Done").font(.headline).frame(width: 170, height: 30)
+                    }
+                    .compoteGlassButton(prominent: true)
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityHint("Puts Compote back in the menu bar.")
                 }
-                .compoteGlassButton(prominent: true)
-                .keyboardShortcut(.defaultAction)
-                .accessibilityHint("Puts Compote back in the menu bar.")
             }
 
             // `.buttonStyle(.link)` renders as a stray bar without a hosting window, so the offscreen
@@ -193,6 +207,26 @@ struct ConnectedView: View {
                 .accessibilityHint("Removes the pairing entirely.")
             }
         }
+    }
+
+    // Static button labels for the offscreen snapshot path (real `.buttonStyle`s need a hosting
+    // window). The primary reads as a filled teal CTA; the secondary as a low-weight outline — so the
+    // deliverable stills show the primary/secondary hierarchy the live glass buttons render.
+    private func primaryButtonLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.headline)
+            .foregroundStyle(.white)
+            .frame(width: 170, height: 34)
+            .background(Compote.Palette.ctaTeal, in: .rect(cornerRadius: 9))
+    }
+
+    private func secondaryButtonLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.headline)
+            .foregroundStyle(.primary)
+            .frame(width: 170, height: 34)
+            .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.20), lineWidth: 1))
     }
 }
 
@@ -432,9 +466,11 @@ private struct SharesPanel: View {
     @ViewBuilder private func trailing(_ feature: Feature, _ rowState: RowState) -> some View {
         switch rowState {
         case .active:
+            // Teal (brand/interaction), NOT green — green is reserved for the literal connection
+            // state (the Connected pill / battery charging / success checks).
             Text("Active")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(Compote.Palette.statusConnected)
+                .foregroundStyle(Compote.Palette.tealText)
         case .asked:
             Label("Asked", systemImage: "hourglass")
                 .font(.caption.weight(.medium))
@@ -640,7 +676,7 @@ private struct FileTransferPanel: View {
                     .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
                     .foregroundStyle(isTargeted ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
             )
-            .background(isTargeted ? Compote.Palette.cta.opacity(0.08) : Color.clear,
+            .background(isTargeted ? Compote.Palette.brand.opacity(0.10) : Color.clear,
                         in: .rect(cornerRadius: 12))
         }
         // `.onDrop` isn't composited by the offscreen snapshot renderer (draws a spurious drop-target

@@ -18,8 +18,24 @@ enum Compote {
     /// effective appearance automatically. No Mulberry, no Seam — the CTA is a
     /// neutral slate and surfaces are untinted frosted glass.
     enum Palette {
-        /// Neutral slate CTA / app `.tint` — dark slate on light, light slate on dark.
+        /// Neutral slate ink / secondary-outline button color — dark slate on light,
+        /// light slate on dark. No longer the app `.tint` (see `brand`/`ctaTeal`).
         static let cta = Color("BrandSlate")
+
+        // MARK: Signal Teal — the brand accent ON the neutral glass (never a surface repaint).
+        // Rule (see docs/superpowers/plans/2026-07-30-ux-brand-refresh.md): teal = brand +
+        // interaction; green (`statusConnected`) = connection state only. All three hit AA on
+        // their intended pairing (see the locked token table).
+
+        /// Brand primary — brand fills/rings (non-text), selection, focus, progress, toggles-on,
+        /// interactive glyph accents. `#0E9AAE` light / `#3ECEDF` dark. The app `.tint`.
+        static let brand = Color("BrandTeal")
+        /// Primary-action CTA fill — the ONE primary button per screen (Get started / Done /
+        /// Send), WHITE text. `#0E7C8C` light (4.9:1 ✓) / `#127E90` dark.
+        static let ctaTeal = Color("BrandTealCTA")
+        /// Teal text / small glyphs — "Active" capability labels, links, plugin-entry glyphs.
+        /// `#0B6E7C` light (5.4:1 ✓) / `#7FE0EC` dark (~8:1 ✓).
+        static let tealText = Color("BrandTealText")
         /// Window base behind the frosted glass (soft cool neutral / near-black).
         static let pageBackground = Color("PageBackground")
         /// 1px translucent-white glass hairline border.

@@ -17,25 +17,18 @@ struct MessagesPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Messages").font(.headline)
-            HStack(spacing: 12) {
-                Image(systemName: "message.fill")
-                    .font(.system(size: 22))
-                    .foregroundStyle(Compote.Palette.statusConnected)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Read and reply to \(peerName)'s texts")
-                        .font(.body.weight(.medium))
-                    Text(canOpen ? "SMS conversations · send from your Mac"
-                                 : "Reconnect to open messages")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                openButton
+            PluginEntryCard(
+                icon: "message.fill",
+                title: "Read and reply to \(peerName)'s texts",
+                subtitle: canOpen ? "SMS conversations · send from your Mac"
+                                  : "Reconnect to open messages",
+                enabled: canOpen,
+                snapshotMode: snapshotMode,
+                accessibilityAction: "Open \(peerName)'s messages"
+            ) {
+                messages.requestConversations()
+                showingMessages = true
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 16))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .sheet(isPresented: $showingMessages) {
@@ -43,30 +36,6 @@ struct MessagesPanel: View {
                 .environment(messages)
                 .frame(minWidth: 720, minHeight: 560)
         }
-    }
-
-    @ViewBuilder private var openButton: some View {
-        // `.buttonStyle` needs a hosting window; the offscreen snapshot path draws a styled label.
-        if snapshotMode {
-            openLabel
-        } else {
-            Button {
-                messages.requestConversations()
-                showingMessages = true
-            } label: { openLabel }
-                .buttonStyle(.plain)
-                .disabled(!canOpen)
-                .accessibilityLabel("Open \(peerName)'s messages")
-        }
-    }
-
-    private var openLabel: some View {
-        Text("Open Messages…")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(canOpen ? AnyShapeStyle(Compote.Palette.statusConnected) : AnyShapeStyle(.tertiary))
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background((canOpen ? Compote.Palette.statusConnected : .gray).opacity(0.12), in: .capsule)
-            .overlay(Capsule().strokeBorder((canOpen ? Compote.Palette.statusConnected : .gray).opacity(0.30)))
     }
 }
 
@@ -82,16 +51,29 @@ struct MessagesView: View {
     @Environment(MessagesModel.self) private var model
     @Environment(\.compoteSnapshotMode) private var snapshotMode
 
+    /// The window is still fetching its first page and has nothing to show yet.
+    private var isInitialLoading: Bool { model.conversations.isEmpty && model.isLoadingConversations }
+    /// The fetch settled with no conversations — show a friendly empty state, not a blank window.
+    private var isEmpty: Bool { model.conversations.isEmpty && !model.isLoadingConversations }
+
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
-            HStack(spacing: 0) {
-                conversationColumn
-                    .frame(width: 260)
-                Divider()
-                threadColumn
-                    .frame(maxWidth: .infinity)
+            if isInitialLoading {
+                PluginLoadingState(label: "Loading messages…")
+            } else if isEmpty {
+                PluginEmptyState(icon: "message",
+                                 title: "No messages yet",
+                                 message: "Texts from \(peerName) will show up here.")
+            } else {
+                HStack(spacing: 0) {
+                    conversationColumn
+                        .frame(width: 260)
+                    Divider()
+                    threadColumn
+                        .frame(maxWidth: .infinity)
+                }
             }
         }
         .background(Compote.Palette.pageBackground)
@@ -174,7 +156,7 @@ struct MessagesView: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(selected ? Compote.Palette.statusConnected.opacity(0.12) : .clear)
+        .background(selected ? Compote.Palette.brand.opacity(0.12) : .clear)   // teal = selection
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(rowAccessibility(conversation))
@@ -329,8 +311,8 @@ private struct BubbleRow: View {
 
 // MARK: - Compose bar
 
-/// The compose box + Send control. Sends the trimmed text and clears the field. Green Send button to
-/// stay consistent with the SMS (non-iMessage) styling.
+/// The compose box + Send control. Sends the trimmed text and clears the field. The Send control is a
+/// teal CTA (primary interaction); the SMS bubbles stay green (SMS convention).
 private struct ComposeBar: View {
     let canSend: Bool
     let snapshotMode: Bool
@@ -376,9 +358,11 @@ private struct ComposeBar: View {
 
     @ViewBuilder private var sendButton: some View {
         let enabled = !trimmed.isEmpty && canSend
+        // Send is a primary action → teal CTA (interaction), not green. The SMS bubbles themselves
+        // stay green (SMS convention, isolated context).
         let label = Image(systemName: "arrow.up.circle.fill")
             .font(.system(size: 26))
-            .foregroundStyle(enabled ? AnyShapeStyle(Compote.Palette.statusConnected) : AnyShapeStyle(.tertiary))
+            .foregroundStyle(enabled ? AnyShapeStyle(Compote.Palette.ctaTeal) : AnyShapeStyle(.tertiary))
         if snapshotMode {
             label
         } else {

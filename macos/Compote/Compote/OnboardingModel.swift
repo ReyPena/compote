@@ -718,4 +718,8 @@ final class OnboardingModel {
 
     /// The stubbed address a phone would use for the add-by-IP rung (§6-F).
     var addressString: String { "\(host):\(port)" }
+
+    /// True once the real listener has bound a port (so `addressString` is a real, dialable
+    /// endpoint — never the `:0` ephemeral-port artifact that reads as broken to a layperson).
+    var hasResolvedAddress: Bool { port > 0 }
 }

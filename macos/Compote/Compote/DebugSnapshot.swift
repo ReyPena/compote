@@ -83,6 +83,13 @@ enum DebugSnapshot {
             }
             return
         }
+        if CommandLine.arguments.contains("--empty-plugin-snapshot") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                performEmptyPlugin()
+            }
+            return
+        }
         if CommandLine.arguments.contains("--updater-snapshot") {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1))
@@ -346,6 +353,22 @@ enum DebugSnapshot {
         NSApp.terminate(nil)
     }
 
+    /// Empty-state deliverable render (`feat/ux-p0`): a plugin window with nothing to show yet — the
+    /// friendly "No messages yet" empty state (never a blank window). Light + dark. Proves §empty-states.
+    @MainActor private static func performEmptyPlugin() {
+        let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        NSLog("COMPOTE_EMPTY_PLUGIN_DIR=%@", out.path)
+        for scheme in [ColorScheme.light, .dark] {
+            let tag = scheme == .light ? "light" : "dark"
+            let messages = MessagesModel()   // pristine: no conversations, not loading → empty state
+            let view = MessagesView(peerName: "Rey's Pixel 8")
+                .environment(messages)
+            renderPolish(view, 760, 520, scheme,
+                         to: out.appendingPathComponent("plugin-empty-messages-macos-\(tag).png"))
+        }
+        NSApp.terminate(nil)
+    }
+
     @MainActor private static func renderPolishPairing(
         _ phase: PairingPhase, _ w: CGFloat, _ h: CGFloat, _ scheme: ColorScheme, to url: URL
     ) {
@@ -363,7 +386,7 @@ enum DebugSnapshot {
             .environment(\.compoteForceMaterialGlass, true)
             .environment(\.compoteSnapshotMode, true)
             .environment(\.colorScheme, scheme)
-            .tint(Compote.Palette.cta)
+            .tint(Compote.Palette.ctaTeal)
         render(composed, to: url)
     }
 
@@ -534,6 +557,12 @@ private struct MenuPreviewView: View {
             })
             Divider().padding(.vertical, 4)
             row(Label("Open Compote", systemImage: "macwindow"))
+            // Active plugins listed directly (A5) while connected.
+            if state == .connected {
+                row(Label("Messages", systemImage: "message"))
+                row(Label("Photos", systemImage: "photo"))
+                row(Label("Contacts", systemImage: "person.crop.circle"))
+            }
             row(Label("Send File…", systemImage: "doc.badge.arrow.up").foregroundStyle(.tertiary))
             Divider().padding(.vertical, 4)
             row(Label("Settings…", systemImage: "gearshape"))

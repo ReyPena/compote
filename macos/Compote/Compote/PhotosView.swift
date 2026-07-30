@@ -16,25 +16,18 @@ struct PhotosPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Photos").font(.headline)
-            HStack(spacing: 12) {
-                Image(systemName: "photo.on.rectangle.angled")
-                    .font(.system(size: 22))
-                    .foregroundStyle(.tint)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Browse \(peerName)'s photos and videos")
-                        .font(.body.weight(.medium))
-                    Text(canBrowse ? "Thumbnails load as you scroll · tap to download"
-                                   : "Reconnect to browse photos")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                browseButton
+            PluginEntryCard(
+                icon: "photo.on.rectangle.angled",
+                title: "Browse \(peerName)'s photos and videos",
+                subtitle: canBrowse ? "Thumbnails load as you scroll · tap to download"
+                                    : "Reconnect to browse photos",
+                enabled: canBrowse,
+                snapshotMode: snapshotMode,
+                accessibilityAction: "Browse \(peerName)'s photos"
+            ) {
+                gallery.requestFirstPage()   // open → request the first page (newest-first)
+                showingGallery = true
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 16))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .sheet(isPresented: $showingGallery, onDismiss: {}) {
@@ -42,30 +35,6 @@ struct PhotosPanel: View {
                 .environment(gallery)
                 .frame(minWidth: 640, minHeight: 560)
         }
-    }
-
-    @ViewBuilder private var browseButton: some View {
-        // `.buttonStyle` needs a hosting window; the offscreen snapshot path draws a styled label.
-        if snapshotMode {
-            browseLabel
-        } else {
-            Button {
-                gallery.requestFirstPage()   // open → request the first page (newest-first)
-                showingGallery = true
-            } label: { browseLabel }
-                .buttonStyle(.plain)
-                .disabled(!canBrowse)
-                .accessibilityLabel("Browse \(peerName)'s photos")
-        }
-    }
-
-    private var browseLabel: some View {
-        Text("Browse photos…")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(canBrowse ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background((canBrowse ? Color.accentColor : .gray).opacity(0.12), in: .capsule)
-            .overlay(Capsule().strokeBorder((canBrowse ? Color.accentColor : .gray).opacity(0.30)))
     }
 }
 
@@ -83,13 +52,24 @@ struct PhotoGalleryView: View {
 
     private let columns = [GridItem(.adaptive(minimum: 108, maximum: 150), spacing: 10)]
 
+    /// Still fetching the first page with nothing to show yet.
+    private var isInitialLoading: Bool { gallery.items.isEmpty && gallery.isLoadingPage }
+    /// The fetch settled with no photos — a friendly empty state, not a blank grid.
+    private var isEmpty: Bool { gallery.items.isEmpty && !gallery.isLoadingPage }
+
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
-            // `ScrollView` + `LazyVGrid` don't composite through the offscreen `ImageRenderer` (no
-            // viewport), so the snapshot path draws the grid directly; the live app scrolls lazily.
-            if snapshotMode {
+            if isInitialLoading {
+                PluginLoadingState(label: "Loading photos…")
+            } else if isEmpty {
+                PluginEmptyState(icon: "photo.on.rectangle",
+                                 title: "No photos to show",
+                                 message: "Photos and videos from \(peerName) will appear here.")
+            } else if snapshotMode {
+                // `ScrollView` + `LazyVGrid` don't composite through the offscreen `ImageRenderer` (no
+                // viewport), so the snapshot path draws the grid directly; the live app scrolls lazily.
                 grid.padding(16)
                 loadingFooter
                 Spacer(minLength: 0)
