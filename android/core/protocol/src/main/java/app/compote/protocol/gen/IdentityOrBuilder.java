@@ -32,7 +32,7 @@ public interface IdentityOrBuilder extends
 
   /**
    * <pre>
-   * human name (sent only post-TLS)
+   * human name to show (e.g. "Rey's Pixel 8"); sent only post-TLS
    * </pre>
    *
    * <code>string display_name = 2;</code>
@@ -41,7 +41,7 @@ public interface IdentityOrBuilder extends
   java.lang.String getDisplayName();
   /**
    * <pre>
-   * human name (sent only post-TLS)
+   * human name to show (e.g. "Rey's Pixel 8"); sent only post-TLS
    * </pre>
    *
    * <code>string display_name = 2;</code>
@@ -138,4 +138,46 @@ public interface IdentityOrBuilder extends
    */
   com.google.protobuf.ByteString
       getAppVersionBytes();
+
+  /**
+   * <pre>
+   * Static device metadata, display-only (see PROTOCOL.md §4). NEVER a trust input:
+   * identity remains the pinned leaf cert + device_id. Optional (proto3 empty default).
+   * </pre>
+   *
+   * <code>string manufacturer = 9;</code>
+   * @return The manufacturer.
+   */
+  java.lang.String getManufacturer();
+  /**
+   * <pre>
+   * Static device metadata, display-only (see PROTOCOL.md §4). NEVER a trust input:
+   * identity remains the pinned leaf cert + device_id. Optional (proto3 empty default).
+   * </pre>
+   *
+   * <code>string manufacturer = 9;</code>
+   * @return The bytes for manufacturer.
+   */
+  com.google.protobuf.ByteString
+      getManufacturerBytes();
+
+  /**
+   * <pre>
+   * hardware model, e.g. "Pixel 8" / "SM-S918B" (Build.MODEL)
+   * </pre>
+   *
+   * <code>string model = 10;</code>
+   * @return The model.
+   */
+  java.lang.String getModel();
+  /**
+   * <pre>
+   * hardware model, e.g. "Pixel 8" / "SM-S918B" (Build.MODEL)
+   * </pre>
+   *
+   * <code>string model = 10;</code>
+   * @return The bytes for model.
+   */
+  com.google.protobuf.ByteString
+      getModelBytes();
 }

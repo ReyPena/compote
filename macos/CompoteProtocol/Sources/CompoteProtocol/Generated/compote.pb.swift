@@ -253,7 +253,7 @@ public nonisolated struct CompoteIdentity: Sendable {
   /// opaque, stable per install
   public var deviceID: String = String()
 
-  /// human name (sent only post-TLS)
+  /// human name to show (e.g. "Rey's Pixel 8"); sent only post-TLS
   public var displayName: String = String()
 
   public var deviceType: CompoteDeviceType = .unspecified
@@ -268,6 +268,13 @@ public nonisolated struct CompoteIdentity: Sendable {
   public var tcpPort: UInt32 = 0
 
   public var appVersion: String = String()
+
+  /// Static device metadata, display-only (see PROTOCOL.md §4). NEVER a trust input:
+  /// identity remains the pinned leaf cert + device_id. Optional (proto3 empty default).
+  public var manufacturer: String = String()
+
+  /// hardware model, e.g. "Pixel 8" / "SM-S918B" (Build.MODEL)
+  public var model: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -345,15 +352,22 @@ public nonisolated struct CompotePing: Sendable {
   public init() {}
 }
 
+/// Live battery report, sent over the ESTABLISHED (paired) session by a peer that
+/// advertised the "battery" capability in Identity.outgoing_capabilities. Emitted on
+/// initial connect and on-change, throttled (see PROTOCOL.md §8).
 public nonisolated struct CompoteBattery: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// 0..100
+  /// 0..100 (battery percentage)
   public var level: UInt32 = 0
 
+  /// true iff currently charging / plugged in
   public var charging: Bool = false
+
+  /// OS-reported low-power/low-battery state; a display hint, NOT derived from level
+  public var low: Bool = false
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -523,7 +537,7 @@ nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
 nonisolated extension CompoteIdentity: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Identity"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}device_id\0\u{3}display_name\0\u{3}device_type\0\u{3}protocol_version\0\u{3}incoming_capabilities\0\u{3}outgoing_capabilities\0\u{3}tcp_port\0\u{3}app_version\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}device_id\0\u{3}display_name\0\u{3}device_type\0\u{3}protocol_version\0\u{3}incoming_capabilities\0\u{3}outgoing_capabilities\0\u{3}tcp_port\0\u{3}app_version\0\u{1}manufacturer\0\u{1}model\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -539,6 +553,8 @@ nonisolated extension CompoteIdentity: SwiftProtobuf.Message, SwiftProtobuf._Mes
       case 6: try { try decoder.decodeRepeatedStringField(value: &self.outgoingCapabilities) }()
       case 7: try { try decoder.decodeSingularUInt32Field(value: &self.tcpPort) }()
       case 8: try { try decoder.decodeSingularStringField(value: &self.appVersion) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.manufacturer) }()
+      case 10: try { try decoder.decodeSingularStringField(value: &self.model) }()
       default: break
       }
     }
@@ -569,6 +585,12 @@ nonisolated extension CompoteIdentity: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if !self.appVersion.isEmpty {
       try visitor.visitSingularStringField(value: self.appVersion, fieldNumber: 8)
     }
+    if !self.manufacturer.isEmpty {
+      try visitor.visitSingularStringField(value: self.manufacturer, fieldNumber: 9)
+    }
+    if !self.model.isEmpty {
+      try visitor.visitSingularStringField(value: self.model, fieldNumber: 10)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -581,6 +603,8 @@ nonisolated extension CompoteIdentity: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if lhs.outgoingCapabilities != rhs.outgoingCapabilities {return false}
     if lhs.tcpPort != rhs.tcpPort {return false}
     if lhs.appVersion != rhs.appVersion {return false}
+    if lhs.manufacturer != rhs.manufacturer {return false}
+    if lhs.model != rhs.model {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -733,7 +757,7 @@ nonisolated extension CompotePing: SwiftProtobuf.Message, SwiftProtobuf._Message
 
 nonisolated extension CompoteBattery: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Battery"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}level\0\u{1}charging\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}level\0\u{1}charging\0\u{1}low\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -743,6 +767,7 @@ nonisolated extension CompoteBattery: SwiftProtobuf.Message, SwiftProtobuf._Mess
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularUInt32Field(value: &self.level) }()
       case 2: try { try decoder.decodeSingularBoolField(value: &self.charging) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.low) }()
       default: break
       }
     }
@@ -755,12 +780,16 @@ nonisolated extension CompoteBattery: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if self.charging != false {
       try visitor.visitSingularBoolField(value: self.charging, fieldNumber: 2)
     }
+    if self.low != false {
+      try visitor.visitSingularBoolField(value: self.low, fieldNumber: 3)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: CompoteBattery, rhs: CompoteBattery) -> Bool {
     if lhs.level != rhs.level {return false}
     if lhs.charging != rhs.charging {return false}
+    if lhs.low != rhs.low {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

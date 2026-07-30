@@ -12,7 +12,7 @@ public interface BatteryOrBuilder extends
 
   /**
    * <pre>
-   * 0..100
+   * 0..100 (battery percentage)
    * </pre>
    *
    * <code>uint32 level = 1;</code>
@@ -21,8 +21,22 @@ public interface BatteryOrBuilder extends
   int getLevel();
 
   /**
+   * <pre>
+   * true iff currently charging / plugged in
+   * </pre>
+   *
    * <code>bool charging = 2;</code>
    * @return The charging.
    */
   boolean getCharging();
+
+  /**
+   * <pre>
+   * OS-reported low-power/low-battery state; a display hint, NOT derived from level
+   * </pre>
+   *
+   * <code>bool low = 3;</code>
+   * @return The low.
+   */
+  boolean getLow();
 }

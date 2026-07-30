@@ -24,6 +24,8 @@ public  final class Identity extends
     incomingCapabilities_ = emptyProtobufList();
     outgoingCapabilities_ = emptyProtobufList();
     appVersion_ = "";
+    manufacturer_ = "";
+    model_ = "";
   }
   public static final int DEVICE_ID_FIELD_NUMBER = 1;
   private java.lang.String deviceId_;
@@ -97,7 +99,7 @@ public  final class Identity extends
   private java.lang.String displayName_;
   /**
    * <pre>
-   * human name (sent only post-TLS)
+   * human name to show (e.g. "Rey's Pixel 8"); sent only post-TLS
    * </pre>
    *
    * <code>string display_name = 2;</code>
@@ -109,7 +111,7 @@ public  final class Identity extends
   }
   /**
    * <pre>
-   * human name (sent only post-TLS)
+   * human name to show (e.g. "Rey's Pixel 8"); sent only post-TLS
    * </pre>
    *
    * <code>string display_name = 2;</code>
@@ -122,7 +124,7 @@ public  final class Identity extends
   }
   /**
    * <pre>
-   * human name (sent only post-TLS)
+   * human name to show (e.g. "Rey's Pixel 8"); sent only post-TLS
    * </pre>
    *
    * <code>string display_name = 2;</code>
@@ -137,7 +139,7 @@ public  final class Identity extends
   }
   /**
    * <pre>
-   * human name (sent only post-TLS)
+   * human name to show (e.g. "Rey's Pixel 8"); sent only post-TLS
    * </pre>
    *
    * <code>string display_name = 2;</code>
@@ -148,7 +150,7 @@ public  final class Identity extends
   }
   /**
    * <pre>
-   * human name (sent only post-TLS)
+   * human name to show (e.g. "Rey's Pixel 8"); sent only post-TLS
    * </pre>
    *
    * <code>string display_name = 2;</code>
@@ -506,6 +508,147 @@ public  final class Identity extends
 
   }
 
+  public static final int MANUFACTURER_FIELD_NUMBER = 9;
+  private java.lang.String manufacturer_;
+  /**
+   * <pre>
+   * Static device metadata, display-only (see PROTOCOL.md §4). NEVER a trust input:
+   * identity remains the pinned leaf cert + device_id. Optional (proto3 empty default).
+   * </pre>
+   *
+   * <code>string manufacturer = 9;</code>
+   * @return The manufacturer.
+   */
+  @java.lang.Override
+  public java.lang.String getManufacturer() {
+    return manufacturer_;
+  }
+  /**
+   * <pre>
+   * Static device metadata, display-only (see PROTOCOL.md §4). NEVER a trust input:
+   * identity remains the pinned leaf cert + device_id. Optional (proto3 empty default).
+   * </pre>
+   *
+   * <code>string manufacturer = 9;</code>
+   * @return The bytes for manufacturer.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getManufacturerBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(manufacturer_);
+  }
+  /**
+   * <pre>
+   * Static device metadata, display-only (see PROTOCOL.md §4). NEVER a trust input:
+   * identity remains the pinned leaf cert + device_id. Optional (proto3 empty default).
+   * </pre>
+   *
+   * <code>string manufacturer = 9;</code>
+   * @param value The manufacturer to set.
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setManufacturer(
+      java.lang.String value) {
+    value.getClass();  // minimal bytecode null check
+
+    manufacturer_ = value;
+  }
+  /**
+   * <pre>
+   * Static device metadata, display-only (see PROTOCOL.md §4). NEVER a trust input:
+   * identity remains the pinned leaf cert + device_id. Optional (proto3 empty default).
+   * </pre>
+   *
+   * <code>string manufacturer = 9;</code>
+   */
+  private void clearManufacturer() {
+
+    manufacturer_ = getDefaultInstance().getManufacturer();
+  }
+  /**
+   * <pre>
+   * Static device metadata, display-only (see PROTOCOL.md §4). NEVER a trust input:
+   * identity remains the pinned leaf cert + device_id. Optional (proto3 empty default).
+   * </pre>
+   *
+   * <code>string manufacturer = 9;</code>
+   * @param value The bytes for manufacturer to set.
+   */
+  private void setManufacturerBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    manufacturer_ = value.toStringUtf8();
+
+  }
+
+  public static final int MODEL_FIELD_NUMBER = 10;
+  private java.lang.String model_;
+  /**
+   * <pre>
+   * hardware model, e.g. "Pixel 8" / "SM-S918B" (Build.MODEL)
+   * </pre>
+   *
+   * <code>string model = 10;</code>
+   * @return The model.
+   */
+  @java.lang.Override
+  public java.lang.String getModel() {
+    return model_;
+  }
+  /**
+   * <pre>
+   * hardware model, e.g. "Pixel 8" / "SM-S918B" (Build.MODEL)
+   * </pre>
+   *
+   * <code>string model = 10;</code>
+   * @return The bytes for model.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getModelBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(model_);
+  }
+  /**
+   * <pre>
+   * hardware model, e.g. "Pixel 8" / "SM-S918B" (Build.MODEL)
+   * </pre>
+   *
+   * <code>string model = 10;</code>
+   * @param value The model to set.
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setModel(
+      java.lang.String value) {
+    value.getClass();  // minimal bytecode null check
+
+    model_ = value;
+  }
+  /**
+   * <pre>
+   * hardware model, e.g. "Pixel 8" / "SM-S918B" (Build.MODEL)
+   * </pre>
+   *
+   * <code>string model = 10;</code>
+   */
+  private void clearModel() {
+
+    model_ = getDefaultInstance().getModel();
+  }
+  /**
+   * <pre>
+   * hardware model, e.g. "Pixel 8" / "SM-S918B" (Build.MODEL)
+   * </pre>
+   *
+   * <code>string model = 10;</code>
+   * @param value The bytes for model to set.
+   */
+  private void setModelBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    model_ = value.toStringUtf8();
+
+  }
+
   public static app.compote.protocol.gen.Identity parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -678,7 +821,7 @@ public  final class Identity extends
 
     /**
      * <pre>
-     * human name (sent only post-TLS)
+     * human name to show (e.g. "Rey's Pixel 8"); sent only post-TLS
      * </pre>
      *
      * <code>string display_name = 2;</code>
@@ -690,7 +833,7 @@ public  final class Identity extends
     }
     /**
      * <pre>
-     * human name (sent only post-TLS)
+     * human name to show (e.g. "Rey's Pixel 8"); sent only post-TLS
      * </pre>
      *
      * <code>string display_name = 2;</code>
@@ -703,7 +846,7 @@ public  final class Identity extends
     }
     /**
      * <pre>
-     * human name (sent only post-TLS)
+     * human name to show (e.g. "Rey's Pixel 8"); sent only post-TLS
      * </pre>
      *
      * <code>string display_name = 2;</code>
@@ -718,7 +861,7 @@ public  final class Identity extends
     }
     /**
      * <pre>
-     * human name (sent only post-TLS)
+     * human name to show (e.g. "Rey's Pixel 8"); sent only post-TLS
      * </pre>
      *
      * <code>string display_name = 2;</code>
@@ -731,7 +874,7 @@ public  final class Identity extends
     }
     /**
      * <pre>
-     * human name (sent only post-TLS)
+     * human name to show (e.g. "Rey's Pixel 8"); sent only post-TLS
      * </pre>
      *
      * <code>string display_name = 2;</code>
@@ -1093,6 +1236,149 @@ public  final class Identity extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Static device metadata, display-only (see PROTOCOL.md §4). NEVER a trust input:
+     * identity remains the pinned leaf cert + device_id. Optional (proto3 empty default).
+     * </pre>
+     *
+     * <code>string manufacturer = 9;</code>
+     * @return The manufacturer.
+     */
+    @java.lang.Override
+    public java.lang.String getManufacturer() {
+      return instance.getManufacturer();
+    }
+    /**
+     * <pre>
+     * Static device metadata, display-only (see PROTOCOL.md §4). NEVER a trust input:
+     * identity remains the pinned leaf cert + device_id. Optional (proto3 empty default).
+     * </pre>
+     *
+     * <code>string manufacturer = 9;</code>
+     * @return The bytes for manufacturer.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getManufacturerBytes() {
+      return instance.getManufacturerBytes();
+    }
+    /**
+     * <pre>
+     * Static device metadata, display-only (see PROTOCOL.md §4). NEVER a trust input:
+     * identity remains the pinned leaf cert + device_id. Optional (proto3 empty default).
+     * </pre>
+     *
+     * <code>string manufacturer = 9;</code>
+     * @param value The manufacturer to set.
+     * @return This builder for chaining.
+     */
+    public Builder setManufacturer(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setManufacturer(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Static device metadata, display-only (see PROTOCOL.md §4). NEVER a trust input:
+     * identity remains the pinned leaf cert + device_id. Optional (proto3 empty default).
+     * </pre>
+     *
+     * <code>string manufacturer = 9;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearManufacturer() {
+      copyOnWrite();
+      instance.clearManufacturer();
+      return this;
+    }
+    /**
+     * <pre>
+     * Static device metadata, display-only (see PROTOCOL.md §4). NEVER a trust input:
+     * identity remains the pinned leaf cert + device_id. Optional (proto3 empty default).
+     * </pre>
+     *
+     * <code>string manufacturer = 9;</code>
+     * @param value The bytes for manufacturer to set.
+     * @return This builder for chaining.
+     */
+    public Builder setManufacturerBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setManufacturerBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * hardware model, e.g. "Pixel 8" / "SM-S918B" (Build.MODEL)
+     * </pre>
+     *
+     * <code>string model = 10;</code>
+     * @return The model.
+     */
+    @java.lang.Override
+    public java.lang.String getModel() {
+      return instance.getModel();
+    }
+    /**
+     * <pre>
+     * hardware model, e.g. "Pixel 8" / "SM-S918B" (Build.MODEL)
+     * </pre>
+     *
+     * <code>string model = 10;</code>
+     * @return The bytes for model.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getModelBytes() {
+      return instance.getModelBytes();
+    }
+    /**
+     * <pre>
+     * hardware model, e.g. "Pixel 8" / "SM-S918B" (Build.MODEL)
+     * </pre>
+     *
+     * <code>string model = 10;</code>
+     * @param value The model to set.
+     * @return This builder for chaining.
+     */
+    public Builder setModel(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setModel(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * hardware model, e.g. "Pixel 8" / "SM-S918B" (Build.MODEL)
+     * </pre>
+     *
+     * <code>string model = 10;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearModel() {
+      copyOnWrite();
+      instance.clearModel();
+      return this;
+    }
+    /**
+     * <pre>
+     * hardware model, e.g. "Pixel 8" / "SM-S918B" (Build.MODEL)
+     * </pre>
+     *
+     * <code>string model = 10;</code>
+     * @param value The bytes for model to set.
+     * @return This builder for chaining.
+     */
+    public Builder setModelBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setModelBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:compote.v1.Identity)
   }
   @java.lang.Override
@@ -1117,10 +1403,12 @@ public  final class Identity extends
             "outgoingCapabilities_",
             "tcpPort_",
             "appVersion_",
+            "manufacturer_",
+            "model_",
           };
           java.lang.String info =
-              "\u0000\b\u0000\u0000\u0001\b\b\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\f" +
-              "\u0004\u000b\u0005\u021a\u0006\u021a\u0007\u000b\b\u0208";
+              "\u0000\n\u0000\u0000\u0001\n\n\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\f" +
+              "\u0004\u000b\u0005\u021a\u0006\u021a\u0007\u000b\b\u0208\t\u0208\n\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

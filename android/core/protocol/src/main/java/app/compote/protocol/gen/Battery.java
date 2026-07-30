@@ -6,6 +6,12 @@
 package app.compote.protocol.gen;
 
 /**
+ * <pre>
+ * Live battery report, sent over the ESTABLISHED (paired) session by a peer that
+ * advertised the "battery" capability in Identity.outgoing_capabilities. Emitted on
+ * initial connect and on-change, throttled (see PROTOCOL.md §8).
+ * </pre>
+ *
  * Protobuf type {@code compote.v1.Battery}
  */
 @com.google.protobuf.Generated
@@ -20,7 +26,7 @@ public  final class Battery extends
   private int level_;
   /**
    * <pre>
-   * 0..100
+   * 0..100 (battery percentage)
    * </pre>
    *
    * <code>uint32 level = 1;</code>
@@ -32,7 +38,7 @@ public  final class Battery extends
   }
   /**
    * <pre>
-   * 0..100
+   * 0..100 (battery percentage)
    * </pre>
    *
    * <code>uint32 level = 1;</code>
@@ -44,7 +50,7 @@ public  final class Battery extends
   }
   /**
    * <pre>
-   * 0..100
+   * 0..100 (battery percentage)
    * </pre>
    *
    * <code>uint32 level = 1;</code>
@@ -57,6 +63,10 @@ public  final class Battery extends
   public static final int CHARGING_FIELD_NUMBER = 2;
   private boolean charging_;
   /**
+   * <pre>
+   * true iff currently charging / plugged in
+   * </pre>
+   *
    * <code>bool charging = 2;</code>
    * @return The charging.
    */
@@ -65,6 +75,10 @@ public  final class Battery extends
     return charging_;
   }
   /**
+   * <pre>
+   * true iff currently charging / plugged in
+   * </pre>
+   *
    * <code>bool charging = 2;</code>
    * @param value The charging to set.
    */
@@ -73,11 +87,53 @@ public  final class Battery extends
     charging_ = value;
   }
   /**
+   * <pre>
+   * true iff currently charging / plugged in
+   * </pre>
+   *
    * <code>bool charging = 2;</code>
    */
   private void clearCharging() {
 
     charging_ = false;
+  }
+
+  public static final int LOW_FIELD_NUMBER = 3;
+  private boolean low_;
+  /**
+   * <pre>
+   * OS-reported low-power/low-battery state; a display hint, NOT derived from level
+   * </pre>
+   *
+   * <code>bool low = 3;</code>
+   * @return The low.
+   */
+  @java.lang.Override
+  public boolean getLow() {
+    return low_;
+  }
+  /**
+   * <pre>
+   * OS-reported low-power/low-battery state; a display hint, NOT derived from level
+   * </pre>
+   *
+   * <code>bool low = 3;</code>
+   * @param value The low to set.
+   */
+  private void setLow(boolean value) {
+    
+    low_ = value;
+  }
+  /**
+   * <pre>
+   * OS-reported low-power/low-battery state; a display hint, NOT derived from level
+   * </pre>
+   *
+   * <code>bool low = 3;</code>
+   */
+  private void clearLow() {
+
+    low_ = false;
   }
 
   public static app.compote.protocol.gen.Battery parseFrom(
@@ -164,6 +220,12 @@ public  final class Battery extends
   }
 
   /**
+   * <pre>
+   * Live battery report, sent over the ESTABLISHED (paired) session by a peer that
+   * advertised the "battery" capability in Identity.outgoing_capabilities. Emitted on
+   * initial connect and on-change, throttled (see PROTOCOL.md §8).
+   * </pre>
+   *
    * Protobuf type {@code compote.v1.Battery}
    */
   public static final class Builder extends
@@ -179,7 +241,7 @@ public  final class Battery extends
 
     /**
      * <pre>
-     * 0..100
+     * 0..100 (battery percentage)
      * </pre>
      *
      * <code>uint32 level = 1;</code>
@@ -191,7 +253,7 @@ public  final class Battery extends
     }
     /**
      * <pre>
-     * 0..100
+     * 0..100 (battery percentage)
      * </pre>
      *
      * <code>uint32 level = 1;</code>
@@ -205,7 +267,7 @@ public  final class Battery extends
     }
     /**
      * <pre>
-     * 0..100
+     * 0..100 (battery percentage)
      * </pre>
      *
      * <code>uint32 level = 1;</code>
@@ -218,6 +280,10 @@ public  final class Battery extends
     }
 
     /**
+     * <pre>
+     * true iff currently charging / plugged in
+     * </pre>
+     *
      * <code>bool charging = 2;</code>
      * @return The charging.
      */
@@ -226,6 +292,10 @@ public  final class Battery extends
       return instance.getCharging();
     }
     /**
+     * <pre>
+     * true iff currently charging / plugged in
+     * </pre>
+     *
      * <code>bool charging = 2;</code>
      * @param value The charging to set.
      * @return This builder for chaining.
@@ -236,12 +306,56 @@ public  final class Battery extends
       return this;
     }
     /**
+     * <pre>
+     * true iff currently charging / plugged in
+     * </pre>
+     *
      * <code>bool charging = 2;</code>
      * @return This builder for chaining.
      */
     public Builder clearCharging() {
       copyOnWrite();
       instance.clearCharging();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * OS-reported low-power/low-battery state; a display hint, NOT derived from level
+     * </pre>
+     *
+     * <code>bool low = 3;</code>
+     * @return The low.
+     */
+    @java.lang.Override
+    public boolean getLow() {
+      return instance.getLow();
+    }
+    /**
+     * <pre>
+     * OS-reported low-power/low-battery state; a display hint, NOT derived from level
+     * </pre>
+     *
+     * <code>bool low = 3;</code>
+     * @param value The low to set.
+     * @return This builder for chaining.
+     */
+    public Builder setLow(boolean value) {
+      copyOnWrite();
+      instance.setLow(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * OS-reported low-power/low-battery state; a display hint, NOT derived from level
+     * </pre>
+     *
+     * <code>bool low = 3;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearLow() {
+      copyOnWrite();
+      instance.clearLow();
       return this;
     }
 
@@ -263,10 +377,11 @@ public  final class Battery extends
           java.lang.Object[] objects = new java.lang.Object[] {
             "level_",
             "charging_",
+            "low_",
           };
           java.lang.String info =
-              "\u0000\u0002\u0000\u0000\u0001\u0002\u0002\u0000\u0000\u0000\u0001\u000b\u0002\u0007" +
-              "";
+              "\u0000\u0003\u0000\u0000\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u000b\u0002\u0007" +
+              "\u0003\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {
