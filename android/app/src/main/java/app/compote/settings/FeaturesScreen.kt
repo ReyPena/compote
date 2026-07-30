@@ -5,6 +5,8 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +25,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -90,18 +91,16 @@ fun FeaturesScreen(vm: PairingViewModel, onBack: () -> Unit) {
     }
 
     // Toggle handler: ON persists intent + requests the permission (if not already granted); OFF drops.
+    // This is the ONLY path that enables a capability — always a deliberate user action.
     fun onToggle(cap: ToggleableCapability, on: Boolean) {
+        if (cap == vm.pendingCapabilityPrompt) vm.clearPendingCapabilityPrompt()
         vm.setCapabilityIntent(cap, on)
         if (on && cap.requiresPermission && cap !in vm.capabilityGranted) requestGrant(cap)
     }
 
-    // Mac-triggered ask: turn the intent on + launch its grant flow exactly once.
-    LaunchedEffect(vm.pendingCapabilityPrompt) {
-        val cap = vm.pendingCapabilityPrompt ?: return@LaunchedEffect
-        vm.setCapabilityIntent(cap, true)
-        if (cap.requiresPermission && cap !in vm.capabilityGranted) requestGrant(cap)
-        vm.clearPendingCapabilityPrompt()
-    }
+    // A Mac `CapabilityRequest` (§8.4) is advisory: it ONLY brings us here and highlights the row
+    // below — it NEVER sets intent or launches a grant (that would enable gate-less caps like
+    // clipboard with no consent). The user must toggle it themselves.
 
     // Re-check granted state on ON_RESUME so a system-settings revoke/grant flips rows live.
     DisposableEffect(lifecycleOwner) {
@@ -137,11 +136,17 @@ fun FeaturesScreen(vm: PairingViewModel, onBack: () -> Unit) {
                 permissionGranted = cap in vm.capabilityGranted,
                 wasEverGranted = cap in vm.capabilityEverGranted,
             )
+            val requested = cap == vm.pendingCapabilityPrompt
+            val subtitle = buildString {
+                append(if (available) meta.subtitle else meta.subtitle + " " + PLAY_NOTE)
+                if (requested && status != CapabilityStatus.ON) append(" ").append(MAC_ASK_NOTE)
+            }
             CapabilityRow(
                 title = meta.title,
-                subtitle = if (available) meta.subtitle else meta.subtitle + " " + PLAY_NOTE,
+                subtitle = subtitle,
                 checked = intentOn,
                 enabled = available,
+                requested = requested,
                 status = status,
                 onToggle = { on -> onToggle(cap, on) },
             )
@@ -153,6 +158,9 @@ fun FeaturesScreen(vm: PairingViewModel, onBack: () -> Unit) {
 
 /** Google Play SMS/Call-Log policy note surfaced on the Messages row (full/sideload builds only). */
 private const val PLAY_NOTE = "Available in the sideloaded build only (Google Play SMS policy)."
+
+/** Shown on a row your Mac asked to enable (§8.4) — advisory only; you still choose to turn it on. */
+private const val MAC_ASK_NOTE = "Your Mac asked to turn this on."
 
 private data class CapabilityMeta(val title: String, val subtitle: String)
 
@@ -208,12 +216,23 @@ private fun CapabilityRow(
     subtitle: String,
     checked: Boolean,
     enabled: Boolean,
+    requested: Boolean,
     status: CapabilityStatus,
     onToggle: (Boolean) -> Unit,
 ) {
+    // A Mac-requested row gets an emphasized outline so the user can see which one to enable.
+    val highlight = if (requested) {
+        Modifier.border(
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
+            RoundedCornerShape(12.dp),
+        )
+    } else {
+        Modifier
+    }
     Card(
         Modifier
             .fillMaxWidth()
+            .then(highlight)
             .toggleable(
                 value = checked,
                 enabled = enabled,

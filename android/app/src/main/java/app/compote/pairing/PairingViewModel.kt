@@ -306,8 +306,8 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Plugins hosted over the live control channel: battery is a producer (advertises OUTGOING); the
-     * capability-request plugin surfaces an inbound Mac `CapabilityRequest` as an OS prompt (§8.4) —
-     * it NEVER auto-enables. The router callback hops to main before touching Compose/nav state.
+     * capability-request plugin surfaces an inbound Mac `CapabilityRequest` by highlighting the row on
+     * the Features screen (§8.4) — it NEVER auto-enables. The router callback hops to main first.
      */
     private val registry = PluginRegistry().apply {
         register(BatteryPlugin)
@@ -1159,9 +1159,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     fun clearPendingCapabilityPrompt() { pendingCapabilityPrompt = null }
 
     /**
-     * Inbound Mac `CapabilityRequest` (§8.4): bring the app forward and open the Features screen with
-     * THIS capability queued to prompt. Never auto-enables (the user must grant); an unknown or
-     * non-promptable id (battery/ping) is a no-op. Runs on the main thread (router hops here).
+     * Inbound Mac `CapabilityRequest` (§8.4) — advisory only: bring the app forward and open the
+     * Features screen with THIS capability HIGHLIGHTED. It sets NO intent and launches NO grant (that
+     * would auto-enable gate-less caps like clipboard with zero consent); the user must toggle it
+     * themselves. An unknown / non-promptable id (battery/ping) is a no-op. Runs on the main thread.
      */
     private fun handleCapabilityRequest(id: String) {
         val cap = capabilityForRequest(id) ?: return

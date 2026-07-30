@@ -48,7 +48,16 @@ class CapabilityToggleTest {
         )
         val granted = setOf(ToggleableCapability.CONTACTS)
         val enabled = enabledCapabilityIds(intents, granted)
-        assertEquals(setOf(Capabilities.BATTERY, "contacts", "clipboard"), enabled)
+        // battery + ping are always-on producers; contacts (granted) + clipboard (toggle-only) enabled.
+        assertEquals(setOf(Capabilities.BATTERY, Capabilities.PING, "contacts", "clipboard"), enabled)
+    }
+
+    @Test
+    fun pingIsAdvertisedAsBareIdAndAlwaysOn() {
+        assertEquals("ping", Capabilities.PING)
+        // With every toggle off + nothing granted, the phone still advertises battery + ping.
+        val enabled = enabledCapabilityIds(emptyMap(), granted = emptySet())
+        assertEquals(setOf(Capabilities.BATTERY, Capabilities.PING), enabled)
     }
 
     @Test
@@ -107,6 +116,22 @@ class CapabilityToggleTest {
         // Unknown / non-promptable ids (battery/ping) are a no-op, never auto-enable.
         assertNull(capabilityForRequest("battery"))
         assertNull(capabilityForRequest("bogus"))
+    }
+
+    @Test
+    fun inboundClipboardRequestSurfacesPromptButNeverAutoAdvertises() {
+        // §8.4: an inbound request is advisory — it may only surface the UI, never enable a capability.
+        val ui = capabilityRequestUi("clipboard")
+        assertTrue("must surface the Features screen", ui.show)
+        assertEquals(ToggleableCapability.CLIPBOARD, ui.highlight)
+        // Clipboard is gate-less (requiresPermission=false), so if a request set intent it would be
+        // advertised with zero consent. The request changes NO intent → clipboard stays un-advertised.
+        val intentsUnchanged = ToggleableCapability.entries.associateWith { false }
+        assertFalse("clipboard must NOT be advertised from a bare request",
+            "clipboard" in enabledCapabilityIds(intentsUnchanged, granted = emptySet()))
+        // Only an explicit user toggle-on enables it.
+        val afterUserEnable = intentsUnchanged + (ToggleableCapability.CLIPBOARD to true)
+        assertTrue("clipboard" in enabledCapabilityIds(afterUserEnable, granted = emptySet()))
     }
 
     @Test

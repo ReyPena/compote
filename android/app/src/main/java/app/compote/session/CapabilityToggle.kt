@@ -77,13 +77,13 @@ public fun isCapabilityEnabled(cap: ToggleableCapability, intentOn: Boolean, gra
 /**
  * The FULL set of capability ids the phone currently has ENABLED+GRANTED — feeds
  * [Identity.outgoing_capabilities] on the next connect AND every live [CapabilityUpdate]. [alwaysOn]
- * are the non-toggleable producers (battery) that are always advertised. A toggleable capability
- * appears ONLY when [isCapabilityEnabled] holds, so a revoke recomputed on resume drops it here.
+ * are the non-toggleable producers (battery + ping liveness) that are always advertised. A toggleable
+ * capability appears ONLY when [isCapabilityEnabled] holds, so a revoke recomputed on resume drops it.
  */
 public fun enabledCapabilityIds(
     intents: Map<ToggleableCapability, Boolean>,
     granted: Set<ToggleableCapability>,
-    alwaysOn: Set<String> = setOf(Capabilities.BATTERY),
+    alwaysOn: Set<String> = setOf(Capabilities.BATTERY, Capabilities.PING),
 ): Set<String> {
     val toggled = ToggleableCapability.entries
         .filter { isCapabilityEnabled(it, intents[it] == true, it in granted) }
@@ -123,9 +123,24 @@ public fun capabilityUpdateEnvelope(enabled: Set<String>): Envelope =
         .build()
 
 /**
- * Pure routing for an inbound [CapabilityRequest] (Mac→phone, §8.4): maps the requested id to the
+ * Pure routing for an inbound `CapabilityRequest` (Mac→phone, §8.4): maps the requested id to the
  * toggleable capability whose OS prompt the phone should surface. Returns null for an unrecognized id
  * or one with no user-grantable prompt (battery/ping) — a no-op, NEVER an auto-enable.
  */
 public fun capabilityForRequest(capabilityId: String): ToggleableCapability? =
     ToggleableCapability.fromId(capabilityId)
+
+/**
+ * The ONLY effects an inbound advisory `CapabilityRequest` (§8.4) may have on the phone: [show] the
+ * Features screen and [highlight] the requested capability so the USER can choose to enable it. It
+ * carries NO enable/toggle — the request must never set any capability's intent, not even a gate-less
+ * one like clipboard (that would advertise the capability to the Mac with zero phone-side consent).
+ * The authoritative result is whatever the user does next, reported in the next `CapabilityUpdate`.
+ */
+public data class CapabilityRequestUi(val show: Boolean, val highlight: ToggleableCapability?)
+
+/** Decides the (consent-preserving) UI response to an inbound request: surface + highlight only. */
+public fun capabilityRequestUi(capabilityId: String): CapabilityRequestUi {
+    val cap = capabilityForRequest(capabilityId)
+    return CapabilityRequestUi(show = cap != null, highlight = cap)
+}
