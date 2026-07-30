@@ -239,9 +239,22 @@ final class OnboardingModel {
             onBattery: { [weak self] reading in
                 Task { @MainActor in self?.appState?.updateBattery(reading) }
             },
+            onCapabilities: { [weak self] caps in
+                Task { @MainActor in self?.appState?.updateEnabledCapabilities(caps) }
+            },
             onDrop: { [weak self] in
                 Task { @MainActor in self?.sessionDropped() }
             })
+    }
+
+    /// **Ask to enable** (from the Connected screen's shares panel): send an advisory
+    /// `CapabilityRequest` over the live session and mark the capability "Asked…" in `AppState`. The
+    /// phone still prompts its user; the row only flips to Active when the phone confirms the
+    /// capability in a subsequent `CapabilityUpdate` (never optimistically). A no-op with no live
+    /// session (the panel only shows the control while connected).
+    func requestCapability(_ capability: String) {
+        appState?.markCapabilityRequested(capability)
+        liveSession?.requestCapability(capability)
     }
 
     /// A liveness drop (transport failed / idle timeout / EOF): flip to paired-offline but keep the

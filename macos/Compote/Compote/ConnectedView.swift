@@ -15,6 +15,8 @@ struct ConnectedView: View {
     var onReconnect: () -> Void = {}
     var onForget: () -> Void = {}
     var onDone: () -> Void = {}
+    /// The shares panel's "Ask to enable" control: send an advisory `CapabilityRequest` for this id.
+    var onAskCapability: (String) -> Void = { _ in }
 
     /// `.confirmationDialog` presentation (Disconnect / Forget).
     @State private var confirmDisconnect = false
@@ -33,7 +35,11 @@ struct ConnectedView: View {
         VStack(spacing: 24) {
             header
             if batteryNegotiated { BatteryRingView(reading: model.battery, live: isLive) }
-            SharesPanel(peerName: peerName, capabilities: model.device?.capabilities ?? [])
+            SharesPanel(peerName: peerName,
+                        confirmed: model.confirmedCapabilities,
+                        requested: model.requestedCapabilities,
+                        canAsk: isLive,
+                        onAsk: onAskCapability)
             footer
         }
         .padding(36)
@@ -243,35 +249,58 @@ private struct BatteryRingView: View {
 
 // MARK: - "What <phone> shares" panel
 
-/// The permissions / capabilities summary. Negotiated capabilities show as active rows; the not-yet
-/// features show as "Coming soon" so the user sees what's allowed now and what's on the way.
+/// The interactive permissions / capabilities summary. Each known capability reflects the phone's
+/// LIVE state: **Active** (in the phone's confirmed set — a real `CapabilityUpdate`, or the negotiated
+/// handshake for the infra caps), **Asked…** (a `CapabilityRequest` was sent, pending the phone's
+/// grant — NOT yet Active), or **Off** with an **Ask to enable** control for the permission caps the
+/// phone could offer. Active is only ever shown from a confirmation — never from a pending ask (§7.3).
 private struct SharesPanel: View {
     let peerName: String
-    let capabilities: Set<String>
+    /// Capabilities the phone has CONFIRMED (the only Active source).
+    let confirmed: Set<String>
+    /// Capabilities asked-but-not-yet-confirmed (transient "Asked…" state).
+    let requested: Set<String>
+    /// Whether the live session can carry an ask (only show the control while connected).
+    let canAsk: Bool
+    let onAsk: (String) -> Void
 
+    /// One known capability the panel can show. `askable` infra caps (battery/ping) never expose an
+    /// "Ask to enable" control — they're transport-negotiated, not user-permission-gated.
     private struct Feature: Identifiable {
-        let id: String
+        let id: String            // the wire capability id
         let icon: String
         let title: String
-        let active: String        // subtitle when negotiated/active
-        let soon: String          // subtitle when not-yet
-        let capability: String?   // negotiated id that activates it, or nil for always "coming soon"
+        let activeBlurb: String   // subtitle when Active
+        let offBlurb: String      // subtitle when Off / askable
+        let askable: Bool         // false for infra (battery/ping): no ask control, no "Off" ask
     }
 
     private var features: [Feature] {
         [
-            Feature(id: "battery", icon: "battery.100", title: "Battery",
-                    active: "Live level and charging status", soon: "",
-                    capability: Capability.battery),
-            Feature(id: "ping", icon: "wave.3.right", title: "Connection health",
-                    active: "Heartbeat keeps the link alive", soon: "",
-                    capability: Capability.ping),
-            Feature(id: "notifications", icon: "bell.badge", title: "Notifications",
-                    active: "", soon: "Coming soon", capability: nil),
-            Feature(id: "messages", icon: "message", title: "Messages",
-                    active: "", soon: "Coming soon", capability: nil),
-            Feature(id: "files", icon: "folder", title: "Files & photos",
-                    active: "", soon: "Coming soon", capability: nil),
+            Feature(id: Capability.battery, icon: "battery.100", title: "Battery",
+                    activeBlurb: "Live level and charging status",
+                    offBlurb: "Not shared", askable: false),
+            Feature(id: Capability.ping, icon: "wave.3.right", title: "Connection health",
+                    activeBlurb: "Heartbeat keeps the link alive",
+                    offBlurb: "Not shared", askable: false),
+            Feature(id: Capability.notifications, icon: "bell.badge", title: "Notifications",
+                    activeBlurb: "Phone notifications mirror here",
+                    offBlurb: "Ask to mirror phone notifications", askable: true),
+            Feature(id: Capability.messages, icon: "message", title: "Messages",
+                    activeBlurb: "SMS and messaging shared",
+                    offBlurb: "Ask to share messages", askable: true),
+            Feature(id: Capability.contacts, icon: "person.crop.circle", title: "Contacts",
+                    activeBlurb: "Contacts shared",
+                    offBlurb: "Ask to share contacts", askable: true),
+            Feature(id: Capability.files, icon: "folder", title: "Files",
+                    activeBlurb: "File browsing shared",
+                    offBlurb: "Ask to share files", askable: true),
+            Feature(id: Capability.photos, icon: "photo", title: "Photos",
+                    activeBlurb: "Photos and videos shared",
+                    offBlurb: "Ask to share photos", askable: true),
+            Feature(id: Capability.clipboard, icon: "doc.on.clipboard", title: "Clipboard",
+                    activeBlurb: "Clipboard shared",
+                    offBlurb: "Ask to share clipboard", askable: true),
         ]
     }
 
@@ -291,8 +320,17 @@ private struct SharesPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private enum RowState { case active, asked, off }
+
+    private func state(for feature: Feature) -> RowState {
+        if confirmed.contains(feature.id) { return .active }   // Active ONLY from a real confirmation.
+        if requested.contains(feature.id) { return .asked }
+        return .off
+    }
+
     @ViewBuilder private func row(_ feature: Feature) -> some View {
-        let isActive = feature.capability.map { capabilities.contains($0) } ?? false
+        let rowState = state(for: feature)
+        let isActive = rowState == .active
         HStack(spacing: 12) {
             Image(systemName: feature.icon)
                 .font(.system(size: 18))
@@ -300,23 +338,74 @@ private struct SharesPanel: View {
                 .foregroundStyle(isActive ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
             VStack(alignment: .leading, spacing: 1) {
                 Text(feature.title).font(.body.weight(.medium))
-                Text(isActive ? feature.active : feature.soon)
+                Text(subtitle(feature, rowState))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            if isActive {
-                Text("Active")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Compote.Palette.statusConnected)
-            } else {
-                Image(systemName: "hourglass")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
+            trailing(feature, rowState)
         }
         .padding(.horizontal, 10).padding(.vertical, 9)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(feature.title): \(isActive ? feature.active : feature.soon)")
+        .accessibilityLabel("\(feature.title): \(accessibility(feature, rowState))")
+    }
+
+    private func subtitle(_ feature: Feature, _ rowState: RowState) -> String {
+        switch rowState {
+        case .active: return feature.activeBlurb
+        case .asked:  return "Grant it on \(peerName) to turn this on"
+        case .off:    return feature.offBlurb
+        }
+    }
+
+    @ViewBuilder private func trailing(_ feature: Feature, _ rowState: RowState) -> some View {
+        switch rowState {
+        case .active:
+            Text("Active")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Compote.Palette.statusConnected)
+        case .asked:
+            Label("Asked", systemImage: "hourglass")
+                .font(.caption.weight(.medium))
+                .labelStyle(.titleAndIcon)
+                .foregroundStyle(Compote.Palette.statusAmber)
+        case .off:
+            if feature.askable && canAsk {
+                // Live control: send a CapabilityRequest for this id. Snapshot mode draws the styled
+                // pill without a hosting window (the live app always uses the real button).
+                if snapshotMode {
+                    askPill(feature.title)
+                } else {
+                    Button { onAsk(feature.id) } label: { askPillLabel }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Ask \(peerName) to enable \(feature.title)")
+                }
+            } else {
+                Text("Off")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    @Environment(\.compoteSnapshotMode) private var snapshotMode
+
+    private var askPillLabel: some View {
+        Text("Ask to enable")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.tint)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(.tint.opacity(0.12), in: .capsule)
+            .overlay(Capsule().strokeBorder(.tint.opacity(0.30)))
+    }
+
+    private func askPill(_ title: String) -> some View { askPillLabel }
+
+    private func accessibility(_ feature: Feature, _ rowState: RowState) -> String {
+        switch rowState {
+        case .active: return "Active. \(feature.activeBlurb)"
+        case .asked:  return "Asked. Grant it on \(peerName) to turn this on"
+        case .off:    return feature.askable && canAsk ? "Off. \(feature.offBlurb)" : "Off"
+        }
     }
 }

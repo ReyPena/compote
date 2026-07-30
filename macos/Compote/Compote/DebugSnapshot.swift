@@ -34,6 +34,13 @@ enum DebugSnapshot {
             }
             return
         }
+        if CommandLine.arguments.contains("--shares-snapshot") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                performShares()
+            }
+            return
+        }
         guard CommandLine.arguments.contains("--snapshot") else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
@@ -125,6 +132,22 @@ enum DebugSnapshot {
             let view = PairingBackdrop { ConnectedView().environment(app) }
             renderPolish(view, 760, 900, scheme,
                          to: out.appendingPathComponent("reconnecting-macos-\(tag).png"))
+        }
+        NSApp.terminate(nil)
+    }
+
+    /// Task-3 deliverable render: the interactive "What your phone shares" panel driven by a live
+    /// `CapabilityUpdate` demo — Battery/Connection health/Notifications/Clipboard Active, Messages
+    /// freshly "Asked", the rest Off with an "Ask to enable" control — in light + dark.
+    @MainActor private static func performShares() {
+        let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        NSLog("COMPOTE_SHARES_DIR=%@", out.path)
+        for scheme in [ColorScheme.light, .dark] {
+            let tag = scheme == .light ? "light" : "dark"
+            let app = AppState(); app.setSharesDemo(live: true)
+            let view = PairingBackdrop { ConnectedView().environment(app) }
+            renderPolish(view, 760, 980, scheme,
+                         to: out.appendingPathComponent("shares-panel-macos-\(tag).png"))
         }
         NSApp.terminate(nil)
     }
