@@ -3,6 +3,8 @@ package app.compote.session
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import app.compote.BuildConfig
 import app.compote.protocol.gen.Envelope

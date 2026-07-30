@@ -66,6 +66,10 @@ enum ClipboardSelfTest {
         sync.poll()
         check("inbound.no-echo", sender.sent.isEmpty)
 
+        // An oversize inbound payload is NOT written to the pasteboard (same cap as outbound).
+        sync.apply(text: String(repeating: "y", count: ClipboardSync.maxBytes + 1))
+        check("skip.inbound-oversize", pb.string() == "from-phone")   // unchanged
+
         // And a genuine local change AFTER an apply still sends normally.
         pb.simulateCopy("local-after")
         sync.poll()

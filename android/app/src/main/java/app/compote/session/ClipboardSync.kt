@@ -69,14 +69,23 @@ public class ClipboardController(
     private var lastSent: String? = null
     private var pending: String? = null
 
-    /** Adopt the live session sender on connect, or clear it (null) on disconnect/drop. */
+    /**
+     * Adopt the live session sender on connect, or clear it (null) on disconnect/drop. A disconnect
+     * also drops any stashed inbound value: the session that delivered it is gone, so it must not
+     * silently land on a future foreground under a different (or no) connection.
+     */
     public fun setSession(send: ((Envelope) -> Unit)?) {
         sender = send
+        if (send == null) pending = null
     }
 
-    /** The `clipboard` capability is enabled (toggle on — no OS permission gates it). */
+    /**
+     * The `clipboard` capability is enabled (toggle on — no OS permission gates it). Turning it OFF
+     * drops any stashed inbound value so a deferred apply can't run after the user revoked clipboard.
+     */
     public fun setEnabled(on: Boolean) {
         enabled = on
+        if (!on) pending = null
     }
 
     private fun canSend(): Boolean = enabled && sender != null
@@ -90,6 +99,8 @@ public class ClipboardController(
         if (!envelope.hasClipboard()) return
         if (!enabled) return
         val text = envelope.clipboard.text
+        // Cap inbound too (defense against a buggy/foreign peer) — apply nothing over the soft limit.
+        if (text.isEmpty() || text.toByteArray(Charsets.UTF_8).size > CLIPBOARD_MAX_BYTES) return
         lastApplied = text
         if (foreground) {
             pending = null
@@ -99,11 +110,16 @@ public class ClipboardController(
         }
     }
 
-    /** App came to the foreground: flush any stashed inbound value (best-effort apply now succeeds). */
+    /**
+     * App came to the foreground: flush any stashed inbound value (best-effort apply now succeeds).
+     * Re-checks [enabled]: a value stashed while enabled, then the capability turned off while
+     * backgrounded, is dropped rather than applied.
+     */
     public fun onForeground() {
         foreground = true
         val p = pending ?: return
         pending = null
+        if (!enabled) return // capability was turned off while backgrounded — drop the deferred value
         lastApplied = p
         access.setText(p)
     }

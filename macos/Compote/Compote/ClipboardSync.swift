@@ -82,6 +82,11 @@ final class ClipboardSync {
         self.pasteboard = pasteboard
     }
 
+    /// Belt-and-suspenders teardown: guarantee the run-loop timer + app-active observer are torn down
+    /// even if the (app-lifetime) owner never calls `stop()`. `isolated deinit` runs on the main actor
+    /// so it can safely touch the isolated timer/observer.
+    isolated deinit { stop() }
+
     /// Begins syncing over `sender`. Adopts the CURRENT `changeCount` as the baseline so pre-existing
     /// clipboard content is not blasted out on connect — only genuinely new changes are shared.
     /// Idempotent-ish: re-starting rebinds the sender and re-baselines.
@@ -122,9 +127,11 @@ final class ClipboardSync {
 
     /// Inbound `Clipboard` from the phone: write it to the pasteboard, record it as `lastValue`, and
     /// advance the baseline to the resulting `changeCount`. Result: the next `poll()` observes no
-    /// change and never echoes it back. Empty text is ignored (nothing to apply).
+    /// change and never echoes it back. Empty text is ignored (nothing to apply); oversize text is
+    /// skipped with the SAME cap as outbound — defense against a buggy/foreign peer flooding the
+    /// pasteboard.
     func apply(text: String) {
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, text.utf8.count <= Self.maxBytes else { return }
         let newCount = pasteboard.setString(text)
         lastValue = text
         baselineChangeCount = newCount
