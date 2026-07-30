@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  `full` (sideload) flavor ONLY. READ_SMS/RECEIVE_SMS/SEND_SMS are Google Play RESTRICTED
+  permissions (an app must be the default SMS handler or pass a Permissions Declaration). Compote is
+  a companion, not a default SMS app, so these permissions — and every SMS manifest entry (the
+  SmsReceiver below) — live in THIS flavor manifest only, NEVER in src/main. The Play flavor
+  therefore has a merged manifest with ZERO SMS permissions and NO SMS receiver. This is a hard
+  release-gate (PROTOCOL.md §8.9). Each is still requested in-context at runtime when the user turns
+  the Messages capability on (no over-claim); the manifest declaration is a prerequisite, not a grant.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+
+    <application>
+        <!--
+          Live inbound-SMS observer. Declared DISABLED (android:enabled="false") and flipped ON only
+          while the Messages capability is enabled (SmsBridge.setComponentEnabledSetting), so
+          SMS_RECEIVED is not even delivered when Messages is off. It requires BROADCAST_SMS so only
+          the system can invoke it, and its SmsController push is further gated on `messages` enabled +
+          a live session. The receiver NEVER logs a body / address and caches nothing at rest.
+        -->
+        <receiver
+            android:name="app.compote.session.SmsReceiver"
+            android:enabled="false"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>

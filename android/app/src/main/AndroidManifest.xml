@@ -15,10 +15,10 @@
 
     <!-- Per-capability toggles (Features & Permissions control center). Each is requested in-context
          ONLY when the user turns that capability ON; a capability is advertised to the Mac only once
-         its permission is actually granted (no over-claim). Messages/SMS are Google Play policy-
-         restricted (SMS/Call-Log policy) → full/sideload builds only; see MESSAGES_SUPPORTED_IN_BUILD. -->
-    <uses-permission android:name="android.permission.READ_SMS" />
-    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+         its permission is actually granted (no over-claim). NOTE: the SMS permissions
+         (READ_SMS/RECEIVE_SMS/SEND_SMS) are Google Play policy-restricted (SMS/Call-Log policy) and
+         therefore live ONLY in the sideload `full` flavor (src/full/AndroidManifest.xml) — the Play
+         flavor's merged manifest has ZERO SMS permissions. See PROTOCOL.md §8.9 / MESSAGES_SUPPORTED_IN_BUILD. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />

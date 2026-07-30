@@ -20,6 +20,20 @@ android {
         buildConfig = true // BuildConfig.DEBUG gates the loopback + dev scenarios out of release
     }
 
+    // Distribution flavors gate Google-Play-restricted features (PROTOCOL.md §8.9):
+    //  - `play`: for the Play Store. Declares NO SMS permissions; the Messages capability is
+    //            unavailable (src/play provides the unavailable SmsSupport stub).
+    //  - `full`: sideload/GitHub build. Carries READ_SMS/RECEIVE_SMS/SEND_SMS
+    //            (src/full/AndroidManifest.xml) and the SMS code (src/full) so Messages works.
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("play") {
+            dimension = "distribution"
+        }
+        create("full") {
+            dimension = "distribution"
+        }
+    }
 }
 
 dependencies {

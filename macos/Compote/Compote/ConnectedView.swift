@@ -61,6 +61,12 @@ struct ConnectedView: View {
                                   onDropFiles: onDropFiles,
                                   onCancel: onCancelTransfer)
             }
+            // Messages: read + reply to the phone's SMS. Shown only while the phone shares `messages`
+            // (gated on the capability — never rendered otherwise; a Play-flavor phone never confirms
+            // it, so a Play-paired phone simply never shows Messages).
+            if model.messagesEnabled {
+                MessagesPanel(peerName: peerName, canOpen: isLive)
+            }
             // Photos: browse the phone's gallery (thumbnails + download). Shown only while the phone
             // shares `photos` (gated on the capability — never enumerated/rendered otherwise).
             if model.photosEnabled {

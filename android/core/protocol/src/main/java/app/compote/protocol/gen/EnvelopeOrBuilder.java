@@ -282,5 +282,82 @@ public interface EnvelopeOrBuilder extends
    */
   app.compote.protocol.gen.PhotoDownloadRequest getPhotoDownloadRequest();
 
+  /**
+   * <code>.compote.v1.SmsConversationsRequest sms_conversations_request = 38;</code>
+   * @return Whether the smsConversationsRequest field is set.
+   */
+  boolean hasSmsConversationsRequest();
+  /**
+   * <code>.compote.v1.SmsConversationsRequest sms_conversations_request = 38;</code>
+   * @return The smsConversationsRequest.
+   */
+  app.compote.protocol.gen.SmsConversationsRequest getSmsConversationsRequest();
+
+  /**
+   * <code>.compote.v1.SmsConversationList sms_conversation_list = 39;</code>
+   * @return Whether the smsConversationList field is set.
+   */
+  boolean hasSmsConversationList();
+  /**
+   * <code>.compote.v1.SmsConversationList sms_conversation_list = 39;</code>
+   * @return The smsConversationList.
+   */
+  app.compote.protocol.gen.SmsConversationList getSmsConversationList();
+
+  /**
+   * <code>.compote.v1.SmsThreadRequest sms_thread_request = 40;</code>
+   * @return Whether the smsThreadRequest field is set.
+   */
+  boolean hasSmsThreadRequest();
+  /**
+   * <code>.compote.v1.SmsThreadRequest sms_thread_request = 40;</code>
+   * @return The smsThreadRequest.
+   */
+  app.compote.protocol.gen.SmsThreadRequest getSmsThreadRequest();
+
+  /**
+   * <code>.compote.v1.SmsThread sms_thread = 41;</code>
+   * @return Whether the smsThread field is set.
+   */
+  boolean hasSmsThread();
+  /**
+   * <code>.compote.v1.SmsThread sms_thread = 41;</code>
+   * @return The smsThread.
+   */
+  app.compote.protocol.gen.SmsThread getSmsThread();
+
+  /**
+   * <code>.compote.v1.SmsSendRequest sms_send_request = 42;</code>
+   * @return Whether the smsSendRequest field is set.
+   */
+  boolean hasSmsSendRequest();
+  /**
+   * <code>.compote.v1.SmsSendRequest sms_send_request = 42;</code>
+   * @return The smsSendRequest.
+   */
+  app.compote.protocol.gen.SmsSendRequest getSmsSendRequest();
+
+  /**
+   * <code>.compote.v1.SmsSendResult sms_send_result = 43;</code>
+   * @return Whether the smsSendResult field is set.
+   */
+  boolean hasSmsSendResult();
+  /**
+   * <code>.compote.v1.SmsSendResult sms_send_result = 43;</code>
+   * @return The smsSendResult.
+   */
+  app.compote.protocol.gen.SmsSendResult getSmsSendResult();
+
+  /**
+   * <code>.compote.v1.SmsIncoming sms_incoming = 44;</code>
+   * @return Whether the smsIncoming field is set.
+   */
+  boolean hasSmsIncoming();
+  /**
+   * <code>.compote.v1.SmsIncoming sms_incoming = 44;</code>
+   * @return The smsIncoming.
+   */
+  app.compote.protocol.gen.SmsIncoming getSmsIncoming();
+
   public app.compote.protocol.gen.Envelope.BodyCase getBodyCase();
 }

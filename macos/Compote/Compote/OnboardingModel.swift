@@ -125,6 +125,12 @@ final class OnboardingModel {
     /// screen can inject it into the environment. `@ObservationIgnored` — session plumbing.
     @ObservationIgnored let photoGallery = PhotoGalleryModel()
 
+    /// The Messages/SMS screen (§8.9): lists the phone's conversations, opens threads, and sends texts
+    /// over the live session. Owned here so it binds to the session AND the `messages` capability; the
+    /// conversations, threads, and bodies live in memory only. Exposed so the Connected screen can
+    /// inject it into the environment. `@ObservationIgnored` — session plumbing.
+    @ObservationIgnored let messages = MessagesModel()
+
     /// Bounds how long a TERMINAL transfer card lingers before it self-clears. `@ObservationIgnored` —
     /// imperative plumbing, not observable UI state.
     @ObservationIgnored private var transferClearTask: Task<Void, Never>?
@@ -309,6 +315,7 @@ final class OnboardingModel {
         clipboardSync.stop()   // no clipboard sync until a fresh CapabilityUpdate re-enables it.
         fileTransfers.detach()   // and no file transfers until a session + the files capability.
         photoGallery.detach()    // and no gallery browsing until a session + the photos capability.
+        messages.detach()        // and no messaging until a session + the messages capability.
         guard let channel else { return }   // loopback / channel-less reconnect: connected, no live loop.
         let session = LiveSession(
             channel: channel,
@@ -338,12 +345,27 @@ final class OnboardingModel {
             onPhotoThumbnail: { [weak self] thumb in
                 Task { @MainActor in self?.photoGallery.applyThumbnail(thumb) }
             },
+            // Messages frames (§8.9) feed the messages model on the main actor. Bodies/addresses are
+            // never logged; held in memory only.
+            onSmsConversationList: { [weak self] list in
+                Task { @MainActor in self?.messages.applyConversationList(list) }
+            },
+            onSmsThread: { [weak self] thread in
+                Task { @MainActor in self?.messages.applyThread(thread) }
+            },
+            onSmsSendResult: { [weak self] result in
+                Task { @MainActor in self?.messages.applySendResult(result) }
+            },
+            onSmsIncoming: { [weak self] incoming in
+                Task { @MainActor in self?.messages.applyIncoming(incoming) }
+            },
             onDrop: { [weak self] in
                 Task { @MainActor in self?.sessionDropped() }
             })
         liveSession = session
         fileTransfers.attach(sender: session)   // bind the outbound seam; `files` gate applied on update.
         photoGallery.attach(requester: session)   // bind the photos seam; `photos` gate applied on update.
+        messages.attach(sender: session)   // bind the messages seam; `messages` gate applied on update.
     }
 
     /// Applies the phone's authoritative live capability set. When `notifications` FIRST becomes
@@ -375,6 +397,11 @@ final class OnboardingModel {
         // + download; disabling clears the in-memory listing/thumbnails at once (privacy). Requires a
         // live session (the outbound seam) — a channel-less loopback reconnect stays gallery-inert.
         photoGallery.setEnabled(appState?.photosEnabled == true && liveSession != nil)
+        // Follow the phone's live `messages` capability: enabling lets the Messages screen list
+        // conversations, open threads, and send; disabling clears every conversation/thread/body at
+        // once (privacy). Requires a live session (the outbound seam) — a channel-less loopback
+        // reconnect stays messaging-inert. A Play-flavor phone never confirms `messages`, so it stays off.
+        messages.setEnabled(appState?.messagesEnabled == true && liveSession != nil)
     }
 
     /// Inbound `Clipboard` from the phone: apply it to the pasteboard via `ClipboardSync` (which also
@@ -455,6 +482,7 @@ final class OnboardingModel {
         clipboardSync.stop()
         fileTransfers.detach()   // any in-flight transfer unwinds as interrupted (part retained for resume).
         photoGallery.detach()    // drop the in-memory listing/thumbnails (privacy).
+        messages.detach()        // drop the in-memory conversations/threads/bodies (privacy).
         appState?.peerWentOffline()
     }
 
@@ -467,6 +495,7 @@ final class OnboardingModel {
         clipboardSync.stop()
         fileTransfers.detach()
         photoGallery.detach()
+        messages.detach()
         appState?.peerWentOffline()
     }
 
@@ -490,6 +519,7 @@ final class OnboardingModel {
         clipboardSync.stop()
         fileTransfers.detach()
         photoGallery.detach()
+        messages.detach()
         transferClearTask?.cancel()
         transferClearTask = nil
         pairing.cancel()

@@ -329,6 +329,74 @@ phase_e
 echo
 
 # =================================================================================================
+# Phase F — SMS: conversations + thread + send (client_ref echo, incl empty id) + incoming push.
+# =================================================================================================
+F_DIR="$(mktemp -d "${TMPDIR:-/tmp}/compote-interop-sms.XXXXXX")"
+F_JVM_LOG="$F_DIR/jvm.log"; F_SWIFT_LOG="$F_DIR/swift.log"
+echo "[Phase F] sms — conversations + thread + send + incoming over encrypted TLS ..."
+echo "  workdir: $F_DIR"
+run_scenario "$F_DIR" \
+    "app.compote.transport.InteropSmsServerTest" \
+    "InteropSmsClientTests" \
+    "$F_JVM_LOG" "$F_SWIFT_LOG"
+
+phase_f() {
+    [ "$SCENARIO_SWIFT_RC" -eq 0 ] || { fail_phase F "Swift sms test exited non-zero ($SCENARIO_SWIFT_RC)" "$F_JVM_LOG" "$F_SWIFT_LOG"; return; }
+    [ "$SCENARIO_JVM_RC"   -eq 0 ] || { fail_phase F "JVM sms test exited non-zero ($SCENARIO_JVM_RC)" "$F_JVM_LOG" "$F_SWIFT_LOG"; return; }
+    local f
+    for f in jvm-sms-result.txt swift-sms-result.txt; do
+        [ -s "$F_DIR/$f" ] || { fail_phase F "missing/empty coordination file: $f" "$F_JVM_LOG" "$F_SWIFT_LOG"; return; }
+    done
+
+    # F1 conversations: the thread ids the JVM served must equal the ids Swift received, most-recent-
+    # first, with a matching next_cursor.
+    local jvm_conv swift_conv jvm_cursor swift_cursor
+    jvm_conv="$(grep '^conv-ids=' "$F_DIR/jvm-sms-result.txt" | head -1 | cut -d= -f2)"
+    swift_conv="$(grep '^conv-ids=' "$F_DIR/swift-sms-result.txt" | head -1 | cut -d= -f2)"
+    if [ -z "$jvm_conv" ] || [ "$jvm_conv" != "$swift_conv" ]; then
+        fail_phase F "conversation id mismatch: jvm='$jvm_conv' swift='$swift_conv'" "$F_JVM_LOG" "$F_SWIFT_LOG"; return
+    fi
+    [ "$jvm_conv" = "t-100,t-200" ] || { fail_phase F "conversations not most-recent-first (got '$jvm_conv')" "$F_JVM_LOG" "$F_SWIFT_LOG"; return; }
+    grep -q "^conv-order-ok=true" "$F_DIR/swift-sms-result.txt" || { fail_phase F "Swift did not assert most-recent-first order" "$F_JVM_LOG" "$F_SWIFT_LOG"; return; }
+    jvm_cursor="$(grep '^conv-next-cursor=' "$F_DIR/jvm-sms-result.txt" | head -1 | cut -d= -f2)"
+    swift_cursor="$(grep '^conv-next-cursor=' "$F_DIR/swift-sms-result.txt" | head -1 | cut -d= -f2)"
+    if [ -z "$jvm_cursor" ] || [ "$jvm_cursor" != "$swift_cursor" ]; then
+        fail_phase F "conv next_cursor mismatch: jvm='$jvm_cursor' swift='$swift_cursor'" "$F_JVM_LOG" "$F_SWIFT_LOG"; return
+    fi
+    echo "  F1 conversations — 2 most-recent-first + next_cursor, fields byte-exact . PASS  (cursor=$jvm_cursor)"
+
+    # F2 thread: the thread_id + message ids the JVM served must equal what Swift received, in order.
+    local jvm_tid swift_tid jvm_mids swift_mids
+    jvm_tid="$(grep '^thread-id=' "$F_DIR/jvm-sms-result.txt" | head -1 | cut -d= -f2)"
+    swift_tid="$(grep '^thread-id=' "$F_DIR/swift-sms-result.txt" | head -1 | cut -d= -f2)"
+    [ -n "$jvm_tid" ] && [ "$jvm_tid" = "$swift_tid" ] && [ "$jvm_tid" = "t-100" ] \
+        || { fail_phase F "thread_id mismatch: jvm='$jvm_tid' swift='$swift_tid'" "$F_JVM_LOG" "$F_SWIFT_LOG"; return; }
+    jvm_mids="$(grep '^thread-msg-ids=' "$F_DIR/jvm-sms-result.txt" | head -1 | cut -d= -f2)"
+    swift_mids="$(grep '^thread-msg-ids=' "$F_DIR/swift-sms-result.txt" | head -1 | cut -d= -f2)"
+    if [ -z "$jvm_mids" ] || [ "$jvm_mids" != "$swift_mids" ]; then
+        fail_phase F "thread message id mismatch: jvm='$jvm_mids' swift='$swift_mids'" "$F_JVM_LOG" "$F_SWIFT_LOG"; return
+    fi
+    grep -q "^thread-order-ok=true" "$F_DIR/swift-sms-result.txt" || { fail_phase F "Swift did not assert thread most-recent-first + inbound/outbound mix" "$F_JVM_LOG" "$F_SWIFT_LOG"; return; }
+    echo "  F2 thread — thread_id echo + 3 msgs (inbound/outbound mix), ordered ..... PASS"
+
+    # F3 send: both client_refs the Mac minted must be echoed ok=true; cref-A1 with a real id, cref-A2
+    # with an EMPTY id (the Mac correlates purely by client_ref).
+    grep -q "^send-A1=cref-A1/m-sent-9001/true" "$F_DIR/swift-sms-result.txt" || { fail_phase F "Swift did not correlate cref-A1 -> SmsSendResult{id,ok}" "$F_JVM_LOG" "$F_SWIFT_LOG"; return; }
+    grep -q "^send-A2-empty-id=cref-A2//true" "$F_DIR/swift-sms-result.txt" || { fail_phase F "Swift did not accept the empty-id SmsSendResult for cref-A2" "$F_JVM_LOG" "$F_SWIFT_LOG"; return; }
+    grep -q "^send-results=cref-A1:m-sent-9001:true,cref-A2::true" "$F_DIR/jvm-sms-result.txt" || { fail_phase F "JVM did not echo both client_refs (incl empty id)" "$F_JVM_LOG" "$F_SWIFT_LOG"; return; }
+    echo "  F3 send — client_ref echoed ok (cref-A1 real id, cref-A2 EMPTY id) ...... PASS"
+
+    # F4 incoming: the pushed SmsIncoming message id + fields Swift decoded must match what JVM sent.
+    local jvm_inc
+    jvm_inc="$(grep '^incoming-id=' "$F_DIR/jvm-sms-result.txt" | head -1 | cut -d= -f2)"
+    [ -n "$jvm_inc" ] || { fail_phase F "JVM did not record the pushed incoming id" "$F_JVM_LOG" "$F_SWIFT_LOG"; return; }
+    grep -q "^incoming=$jvm_inc/On my way 🚗/true/0" "$F_DIR/swift-sms-result.txt" || { fail_phase F "Swift did not decode the SmsIncoming push byte-exact" "$F_JVM_LOG" "$F_SWIFT_LOG"; return; }
+    echo "  F4 incoming — SmsIncoming{message} push decoded byte-exact ............... PASS  (id=$jvm_inc)"
+}
+phase_f
+echo
+
+# =================================================================================================
 # Summary
 # =================================================================================================
 echo "== summary =="
@@ -339,6 +407,7 @@ if [ "$FAILED" -eq 0 ]; then
     echo "Phase C (QR-token pairing) ............................ PASS"
     echo "Phase D (file transfer: round-trip + resume, §8.7) ... PASS"
     echo "Phase E (photos: listing + thumbnails + download, §8.8) PASS"
+    echo "Phase F (sms: conversations + thread + send + incoming) . PASS"
     echo
     echo "RESULT: PASS — JVM <-> Swift complete the full M1 sequence over localhost"
     exit 0

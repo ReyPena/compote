@@ -29,6 +29,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.compote.session.ClipboardBridge
 import app.compote.session.FileTransferBridge
 import app.compote.session.PhotoBridge
+import app.compote.session.smsSupport
 import app.compote.settings.AppearanceScreen
 import app.compote.settings.FeaturesScreen
 import app.compote.settings.SettingsMenuScreen
@@ -66,6 +67,9 @@ class MainActivity : ComponentActivity() {
         // Build the photos controller (MediaStore source; originals reuse the file engine) before the
         // VM is created so it can route inbound library/thumbnail/download requests.
         PhotoBridge.init(this)
+        // Build the SMS controller/bridge (content://sms + SmsManager) via the flavor seam before the VM
+        // is created so it can register the plugin + route inbound Sms* requests. A no-op in `play`.
+        smsSupport.init(this)
         setContent {
             val context = LocalContext.current
             val store = remember { ThemePreferenceStore(context) }

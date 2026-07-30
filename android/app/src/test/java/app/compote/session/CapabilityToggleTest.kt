@@ -97,7 +97,12 @@ class CapabilityToggleTest {
     @Test
     fun runtimePermissionMappingIsSdkAware() {
         assertEquals(listOf(PERM_READ_CONTACTS), runtimePermissionsFor(ToggleableCapability.CONTACTS, sdkInt = 34))
-        assertEquals(listOf(PERM_READ_SMS, PERM_RECEIVE_SMS), runtimePermissionsFor(ToggleableCapability.MESSAGES, sdkInt = 34))
+        // MESSAGES requests all THREE SMS perms together (read + receive + SEND) so send actually works
+        // on API 30+ — SEND_SMS is a runtime grant, not implied by READ/RECEIVE (§8.9).
+        assertEquals(
+            listOf(PERM_READ_SMS, PERM_RECEIVE_SMS, PERM_SEND_SMS),
+            runtimePermissionsFor(ToggleableCapability.MESSAGES, sdkInt = 34),
+        )
         // Photos need BOTH image + video reads on 33+ (the feature enumerates and offers video too);
         // Files use READ_MEDIA_VIDEO; storage below 33.
         assertEquals(

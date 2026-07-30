@@ -62,6 +62,13 @@ enum DebugSnapshot {
             }
             return
         }
+        if CommandLine.arguments.contains("--messages-snapshot") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                performMessages()
+            }
+            return
+        }
         guard CommandLine.arguments.contains("--snapshot") else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
@@ -226,6 +233,26 @@ enum DebugSnapshot {
                 .environment(gallery)
             renderPolish(view, 760, 720, scheme,
                          to: out.appendingPathComponent("photos-macos-\(tag).png"))
+        }
+        NSApp.terminate(nil)
+    }
+
+    /// Messages deliverable render (Task 3): the two-column Messages screen — the conversation list
+    /// (name/snippet/time/unread, newest-first) alongside an open thread of SMS chat bubbles (inbound
+    /// left / outbound right, one mid-send) with the compose bar — driven by a demo `MessagesModel`, in
+    /// light + dark. The full screen is rendered directly (the live app reaches it via the Connected
+    /// screen's Messages panel → a sheet, which needs a hosting window to composite). Clearly SMS
+    /// (green/neutral bubbles, never the blue "iMessage" style).
+    @MainActor private static func performMessages() {
+        let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        NSLog("COMPOTE_MESSAGES_DIR=%@", out.path)
+        for scheme in [ColorScheme.light, .dark] {
+            let tag = scheme == .light ? "light" : "dark"
+            let messages = MessagesModel(); messages.setDemo()
+            let view = MessagesView(peerName: "Rey's Pixel 8")
+                .environment(messages)
+            renderPolish(view, 840, 620, scheme,
+                         to: out.appendingPathComponent("sms-macos-\(tag).png"))
         }
         NSApp.terminate(nil)
     }

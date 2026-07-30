@@ -47,6 +47,13 @@ public  final class Envelope extends
     PHOTO_THUMBNAIL_REQUEST(35),
     PHOTO_THUMBNAIL(36),
     PHOTO_DOWNLOAD_REQUEST(37),
+    SMS_CONVERSATIONS_REQUEST(38),
+    SMS_CONVERSATION_LIST(39),
+    SMS_THREAD_REQUEST(40),
+    SMS_THREAD(41),
+    SMS_SEND_REQUEST(42),
+    SMS_SEND_RESULT(43),
+    SMS_INCOMING(44),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -84,6 +91,13 @@ public  final class Envelope extends
         case 35: return PHOTO_THUMBNAIL_REQUEST;
         case 36: return PHOTO_THUMBNAIL;
         case 37: return PHOTO_DOWNLOAD_REQUEST;
+        case 38: return SMS_CONVERSATIONS_REQUEST;
+        case 39: return SMS_CONVERSATION_LIST;
+        case 40: return SMS_THREAD_REQUEST;
+        case 41: return SMS_THREAD;
+        case 42: return SMS_SEND_REQUEST;
+        case 43: return SMS_SEND_RESULT;
+        case 44: return SMS_INCOMING;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -1350,6 +1364,370 @@ public  final class Envelope extends
    */
   private void clearPhotoDownloadRequest() {
     if (bodyCase_ == 37) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SMS_CONVERSATIONS_REQUEST_FIELD_NUMBER = 38;
+  /**
+   * <code>.compote.v1.SmsConversationsRequest sms_conversations_request = 38;</code>
+   */
+  @java.lang.Override
+  public boolean hasSmsConversationsRequest() {
+    return bodyCase_ == 38;
+  }
+  /**
+   * <code>.compote.v1.SmsConversationsRequest sms_conversations_request = 38;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.SmsConversationsRequest getSmsConversationsRequest() {
+    if (bodyCase_ == 38) {
+       return (app.compote.protocol.gen.SmsConversationsRequest) body_;
+    }
+    return app.compote.protocol.gen.SmsConversationsRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.SmsConversationsRequest sms_conversations_request = 38;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setSmsConversationsRequest(app.compote.protocol.gen.SmsConversationsRequest value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 38;
+  }
+  /**
+   * <code>.compote.v1.SmsConversationsRequest sms_conversations_request = 38;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeSmsConversationsRequest(app.compote.protocol.gen.SmsConversationsRequest value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 38 &&
+        body_ != app.compote.protocol.gen.SmsConversationsRequest.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.SmsConversationsRequest.newBuilder((app.compote.protocol.gen.SmsConversationsRequest) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 38;
+  }
+  /**
+   * <code>.compote.v1.SmsConversationsRequest sms_conversations_request = 38;</code>
+   */
+  private void clearSmsConversationsRequest() {
+    if (bodyCase_ == 38) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SMS_CONVERSATION_LIST_FIELD_NUMBER = 39;
+  /**
+   * <code>.compote.v1.SmsConversationList sms_conversation_list = 39;</code>
+   */
+  @java.lang.Override
+  public boolean hasSmsConversationList() {
+    return bodyCase_ == 39;
+  }
+  /**
+   * <code>.compote.v1.SmsConversationList sms_conversation_list = 39;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.SmsConversationList getSmsConversationList() {
+    if (bodyCase_ == 39) {
+       return (app.compote.protocol.gen.SmsConversationList) body_;
+    }
+    return app.compote.protocol.gen.SmsConversationList.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.SmsConversationList sms_conversation_list = 39;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setSmsConversationList(app.compote.protocol.gen.SmsConversationList value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 39;
+  }
+  /**
+   * <code>.compote.v1.SmsConversationList sms_conversation_list = 39;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeSmsConversationList(app.compote.protocol.gen.SmsConversationList value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 39 &&
+        body_ != app.compote.protocol.gen.SmsConversationList.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.SmsConversationList.newBuilder((app.compote.protocol.gen.SmsConversationList) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 39;
+  }
+  /**
+   * <code>.compote.v1.SmsConversationList sms_conversation_list = 39;</code>
+   */
+  private void clearSmsConversationList() {
+    if (bodyCase_ == 39) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SMS_THREAD_REQUEST_FIELD_NUMBER = 40;
+  /**
+   * <code>.compote.v1.SmsThreadRequest sms_thread_request = 40;</code>
+   */
+  @java.lang.Override
+  public boolean hasSmsThreadRequest() {
+    return bodyCase_ == 40;
+  }
+  /**
+   * <code>.compote.v1.SmsThreadRequest sms_thread_request = 40;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.SmsThreadRequest getSmsThreadRequest() {
+    if (bodyCase_ == 40) {
+       return (app.compote.protocol.gen.SmsThreadRequest) body_;
+    }
+    return app.compote.protocol.gen.SmsThreadRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.SmsThreadRequest sms_thread_request = 40;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setSmsThreadRequest(app.compote.protocol.gen.SmsThreadRequest value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 40;
+  }
+  /**
+   * <code>.compote.v1.SmsThreadRequest sms_thread_request = 40;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeSmsThreadRequest(app.compote.protocol.gen.SmsThreadRequest value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 40 &&
+        body_ != app.compote.protocol.gen.SmsThreadRequest.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.SmsThreadRequest.newBuilder((app.compote.protocol.gen.SmsThreadRequest) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 40;
+  }
+  /**
+   * <code>.compote.v1.SmsThreadRequest sms_thread_request = 40;</code>
+   */
+  private void clearSmsThreadRequest() {
+    if (bodyCase_ == 40) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SMS_THREAD_FIELD_NUMBER = 41;
+  /**
+   * <code>.compote.v1.SmsThread sms_thread = 41;</code>
+   */
+  @java.lang.Override
+  public boolean hasSmsThread() {
+    return bodyCase_ == 41;
+  }
+  /**
+   * <code>.compote.v1.SmsThread sms_thread = 41;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.SmsThread getSmsThread() {
+    if (bodyCase_ == 41) {
+       return (app.compote.protocol.gen.SmsThread) body_;
+    }
+    return app.compote.protocol.gen.SmsThread.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.SmsThread sms_thread = 41;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setSmsThread(app.compote.protocol.gen.SmsThread value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 41;
+  }
+  /**
+   * <code>.compote.v1.SmsThread sms_thread = 41;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeSmsThread(app.compote.protocol.gen.SmsThread value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 41 &&
+        body_ != app.compote.protocol.gen.SmsThread.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.SmsThread.newBuilder((app.compote.protocol.gen.SmsThread) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 41;
+  }
+  /**
+   * <code>.compote.v1.SmsThread sms_thread = 41;</code>
+   */
+  private void clearSmsThread() {
+    if (bodyCase_ == 41) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SMS_SEND_REQUEST_FIELD_NUMBER = 42;
+  /**
+   * <code>.compote.v1.SmsSendRequest sms_send_request = 42;</code>
+   */
+  @java.lang.Override
+  public boolean hasSmsSendRequest() {
+    return bodyCase_ == 42;
+  }
+  /**
+   * <code>.compote.v1.SmsSendRequest sms_send_request = 42;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.SmsSendRequest getSmsSendRequest() {
+    if (bodyCase_ == 42) {
+       return (app.compote.protocol.gen.SmsSendRequest) body_;
+    }
+    return app.compote.protocol.gen.SmsSendRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.SmsSendRequest sms_send_request = 42;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setSmsSendRequest(app.compote.protocol.gen.SmsSendRequest value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 42;
+  }
+  /**
+   * <code>.compote.v1.SmsSendRequest sms_send_request = 42;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeSmsSendRequest(app.compote.protocol.gen.SmsSendRequest value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 42 &&
+        body_ != app.compote.protocol.gen.SmsSendRequest.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.SmsSendRequest.newBuilder((app.compote.protocol.gen.SmsSendRequest) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 42;
+  }
+  /**
+   * <code>.compote.v1.SmsSendRequest sms_send_request = 42;</code>
+   */
+  private void clearSmsSendRequest() {
+    if (bodyCase_ == 42) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SMS_SEND_RESULT_FIELD_NUMBER = 43;
+  /**
+   * <code>.compote.v1.SmsSendResult sms_send_result = 43;</code>
+   */
+  @java.lang.Override
+  public boolean hasSmsSendResult() {
+    return bodyCase_ == 43;
+  }
+  /**
+   * <code>.compote.v1.SmsSendResult sms_send_result = 43;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.SmsSendResult getSmsSendResult() {
+    if (bodyCase_ == 43) {
+       return (app.compote.protocol.gen.SmsSendResult) body_;
+    }
+    return app.compote.protocol.gen.SmsSendResult.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.SmsSendResult sms_send_result = 43;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setSmsSendResult(app.compote.protocol.gen.SmsSendResult value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 43;
+  }
+  /**
+   * <code>.compote.v1.SmsSendResult sms_send_result = 43;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeSmsSendResult(app.compote.protocol.gen.SmsSendResult value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 43 &&
+        body_ != app.compote.protocol.gen.SmsSendResult.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.SmsSendResult.newBuilder((app.compote.protocol.gen.SmsSendResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 43;
+  }
+  /**
+   * <code>.compote.v1.SmsSendResult sms_send_result = 43;</code>
+   */
+  private void clearSmsSendResult() {
+    if (bodyCase_ == 43) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SMS_INCOMING_FIELD_NUMBER = 44;
+  /**
+   * <code>.compote.v1.SmsIncoming sms_incoming = 44;</code>
+   */
+  @java.lang.Override
+  public boolean hasSmsIncoming() {
+    return bodyCase_ == 44;
+  }
+  /**
+   * <code>.compote.v1.SmsIncoming sms_incoming = 44;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.SmsIncoming getSmsIncoming() {
+    if (bodyCase_ == 44) {
+       return (app.compote.protocol.gen.SmsIncoming) body_;
+    }
+    return app.compote.protocol.gen.SmsIncoming.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.SmsIncoming sms_incoming = 44;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setSmsIncoming(app.compote.protocol.gen.SmsIncoming value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 44;
+  }
+  /**
+   * <code>.compote.v1.SmsIncoming sms_incoming = 44;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeSmsIncoming(app.compote.protocol.gen.SmsIncoming value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 44 &&
+        body_ != app.compote.protocol.gen.SmsIncoming.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.SmsIncoming.newBuilder((app.compote.protocol.gen.SmsIncoming) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 44;
+  }
+  /**
+   * <code>.compote.v1.SmsIncoming sms_incoming = 44;</code>
+   */
+  private void clearSmsIncoming() {
+    if (bodyCase_ == 44) {
       bodyCase_ = 0;
       body_ = null;
     }
@@ -2633,6 +3011,342 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <code>.compote.v1.SmsConversationsRequest sms_conversations_request = 38;</code>
+     */
+    @java.lang.Override
+    public boolean hasSmsConversationsRequest() {
+      return instance.hasSmsConversationsRequest();
+    }
+    /**
+     * <code>.compote.v1.SmsConversationsRequest sms_conversations_request = 38;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.SmsConversationsRequest getSmsConversationsRequest() {
+      return instance.getSmsConversationsRequest();
+    }
+    /**
+     * <code>.compote.v1.SmsConversationsRequest sms_conversations_request = 38;</code>
+     */
+    public Builder setSmsConversationsRequest(app.compote.protocol.gen.SmsConversationsRequest value) {
+      copyOnWrite();
+      instance.setSmsConversationsRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsConversationsRequest sms_conversations_request = 38;</code>
+     */
+    public Builder setSmsConversationsRequest(
+        app.compote.protocol.gen.SmsConversationsRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSmsConversationsRequest(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsConversationsRequest sms_conversations_request = 38;</code>
+     */
+    public Builder mergeSmsConversationsRequest(app.compote.protocol.gen.SmsConversationsRequest value) {
+      copyOnWrite();
+      instance.mergeSmsConversationsRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsConversationsRequest sms_conversations_request = 38;</code>
+     */
+    public Builder clearSmsConversationsRequest() {
+      copyOnWrite();
+      instance.clearSmsConversationsRequest();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.SmsConversationList sms_conversation_list = 39;</code>
+     */
+    @java.lang.Override
+    public boolean hasSmsConversationList() {
+      return instance.hasSmsConversationList();
+    }
+    /**
+     * <code>.compote.v1.SmsConversationList sms_conversation_list = 39;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.SmsConversationList getSmsConversationList() {
+      return instance.getSmsConversationList();
+    }
+    /**
+     * <code>.compote.v1.SmsConversationList sms_conversation_list = 39;</code>
+     */
+    public Builder setSmsConversationList(app.compote.protocol.gen.SmsConversationList value) {
+      copyOnWrite();
+      instance.setSmsConversationList(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsConversationList sms_conversation_list = 39;</code>
+     */
+    public Builder setSmsConversationList(
+        app.compote.protocol.gen.SmsConversationList.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSmsConversationList(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsConversationList sms_conversation_list = 39;</code>
+     */
+    public Builder mergeSmsConversationList(app.compote.protocol.gen.SmsConversationList value) {
+      copyOnWrite();
+      instance.mergeSmsConversationList(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsConversationList sms_conversation_list = 39;</code>
+     */
+    public Builder clearSmsConversationList() {
+      copyOnWrite();
+      instance.clearSmsConversationList();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.SmsThreadRequest sms_thread_request = 40;</code>
+     */
+    @java.lang.Override
+    public boolean hasSmsThreadRequest() {
+      return instance.hasSmsThreadRequest();
+    }
+    /**
+     * <code>.compote.v1.SmsThreadRequest sms_thread_request = 40;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.SmsThreadRequest getSmsThreadRequest() {
+      return instance.getSmsThreadRequest();
+    }
+    /**
+     * <code>.compote.v1.SmsThreadRequest sms_thread_request = 40;</code>
+     */
+    public Builder setSmsThreadRequest(app.compote.protocol.gen.SmsThreadRequest value) {
+      copyOnWrite();
+      instance.setSmsThreadRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsThreadRequest sms_thread_request = 40;</code>
+     */
+    public Builder setSmsThreadRequest(
+        app.compote.protocol.gen.SmsThreadRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSmsThreadRequest(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsThreadRequest sms_thread_request = 40;</code>
+     */
+    public Builder mergeSmsThreadRequest(app.compote.protocol.gen.SmsThreadRequest value) {
+      copyOnWrite();
+      instance.mergeSmsThreadRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsThreadRequest sms_thread_request = 40;</code>
+     */
+    public Builder clearSmsThreadRequest() {
+      copyOnWrite();
+      instance.clearSmsThreadRequest();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.SmsThread sms_thread = 41;</code>
+     */
+    @java.lang.Override
+    public boolean hasSmsThread() {
+      return instance.hasSmsThread();
+    }
+    /**
+     * <code>.compote.v1.SmsThread sms_thread = 41;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.SmsThread getSmsThread() {
+      return instance.getSmsThread();
+    }
+    /**
+     * <code>.compote.v1.SmsThread sms_thread = 41;</code>
+     */
+    public Builder setSmsThread(app.compote.protocol.gen.SmsThread value) {
+      copyOnWrite();
+      instance.setSmsThread(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsThread sms_thread = 41;</code>
+     */
+    public Builder setSmsThread(
+        app.compote.protocol.gen.SmsThread.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSmsThread(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsThread sms_thread = 41;</code>
+     */
+    public Builder mergeSmsThread(app.compote.protocol.gen.SmsThread value) {
+      copyOnWrite();
+      instance.mergeSmsThread(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsThread sms_thread = 41;</code>
+     */
+    public Builder clearSmsThread() {
+      copyOnWrite();
+      instance.clearSmsThread();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.SmsSendRequest sms_send_request = 42;</code>
+     */
+    @java.lang.Override
+    public boolean hasSmsSendRequest() {
+      return instance.hasSmsSendRequest();
+    }
+    /**
+     * <code>.compote.v1.SmsSendRequest sms_send_request = 42;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.SmsSendRequest getSmsSendRequest() {
+      return instance.getSmsSendRequest();
+    }
+    /**
+     * <code>.compote.v1.SmsSendRequest sms_send_request = 42;</code>
+     */
+    public Builder setSmsSendRequest(app.compote.protocol.gen.SmsSendRequest value) {
+      copyOnWrite();
+      instance.setSmsSendRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsSendRequest sms_send_request = 42;</code>
+     */
+    public Builder setSmsSendRequest(
+        app.compote.protocol.gen.SmsSendRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSmsSendRequest(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsSendRequest sms_send_request = 42;</code>
+     */
+    public Builder mergeSmsSendRequest(app.compote.protocol.gen.SmsSendRequest value) {
+      copyOnWrite();
+      instance.mergeSmsSendRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsSendRequest sms_send_request = 42;</code>
+     */
+    public Builder clearSmsSendRequest() {
+      copyOnWrite();
+      instance.clearSmsSendRequest();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.SmsSendResult sms_send_result = 43;</code>
+     */
+    @java.lang.Override
+    public boolean hasSmsSendResult() {
+      return instance.hasSmsSendResult();
+    }
+    /**
+     * <code>.compote.v1.SmsSendResult sms_send_result = 43;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.SmsSendResult getSmsSendResult() {
+      return instance.getSmsSendResult();
+    }
+    /**
+     * <code>.compote.v1.SmsSendResult sms_send_result = 43;</code>
+     */
+    public Builder setSmsSendResult(app.compote.protocol.gen.SmsSendResult value) {
+      copyOnWrite();
+      instance.setSmsSendResult(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsSendResult sms_send_result = 43;</code>
+     */
+    public Builder setSmsSendResult(
+        app.compote.protocol.gen.SmsSendResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSmsSendResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsSendResult sms_send_result = 43;</code>
+     */
+    public Builder mergeSmsSendResult(app.compote.protocol.gen.SmsSendResult value) {
+      copyOnWrite();
+      instance.mergeSmsSendResult(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsSendResult sms_send_result = 43;</code>
+     */
+    public Builder clearSmsSendResult() {
+      copyOnWrite();
+      instance.clearSmsSendResult();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.SmsIncoming sms_incoming = 44;</code>
+     */
+    @java.lang.Override
+    public boolean hasSmsIncoming() {
+      return instance.hasSmsIncoming();
+    }
+    /**
+     * <code>.compote.v1.SmsIncoming sms_incoming = 44;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.SmsIncoming getSmsIncoming() {
+      return instance.getSmsIncoming();
+    }
+    /**
+     * <code>.compote.v1.SmsIncoming sms_incoming = 44;</code>
+     */
+    public Builder setSmsIncoming(app.compote.protocol.gen.SmsIncoming value) {
+      copyOnWrite();
+      instance.setSmsIncoming(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsIncoming sms_incoming = 44;</code>
+     */
+    public Builder setSmsIncoming(
+        app.compote.protocol.gen.SmsIncoming.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSmsIncoming(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsIncoming sms_incoming = 44;</code>
+     */
+    public Builder mergeSmsIncoming(app.compote.protocol.gen.SmsIncoming value) {
+      copyOnWrite();
+      instance.mergeSmsIncoming(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.SmsIncoming sms_incoming = 44;</code>
+     */
+    public Builder clearSmsIncoming() {
+      copyOnWrite();
+      instance.clearSmsIncoming();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:compote.v1.Envelope)
   }
   @java.lang.Override
@@ -2675,13 +3389,20 @@ public  final class Envelope extends
             app.compote.protocol.gen.PhotoThumbnailRequest.class,
             app.compote.protocol.gen.PhotoThumbnail.class,
             app.compote.protocol.gen.PhotoDownloadRequest.class,
+            app.compote.protocol.gen.SmsConversationsRequest.class,
+            app.compote.protocol.gen.SmsConversationList.class,
+            app.compote.protocol.gen.SmsThreadRequest.class,
+            app.compote.protocol.gen.SmsThread.class,
+            app.compote.protocol.gen.SmsSendRequest.class,
+            app.compote.protocol.gen.SmsSendResult.class,
+            app.compote.protocol.gen.SmsIncoming.class,
           };
           java.lang.String info =
-              "\u0000\u0018\u0001\u0000\u0001%\u0018\u0000\u0000\u0000\u0001\u000b\u0002\u0208\u0010" +
+              "\u0000\u001f\u0001\u0000\u0001,\u001f\u0000\u0000\u0000\u0001\u000b\u0002\u0208\u0010" +
               "<\u0000\u0011<\u0000\u0012<\u0000\u0013<\u0000\u0014<\u0000\u0015<\u0000\u0016<\u0000" +
               "\u0017<\u0000\u0018<\u0000\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001d" +
               "<\u0000\u001e<\u0000\u001f<\u0000 <\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000" +
-              "";
+              "&<\u0000\'<\u0000(<\u0000)<\u0000*<\u0000+<\u0000,<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

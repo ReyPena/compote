@@ -32,6 +32,7 @@ import app.compote.session.DeviceMetadata
 import app.compote.session.PluginRegistry
 import app.compote.session.SessionChannel
 import app.compote.session.ToggleableCapability
+import app.compote.session.smsSupport
 import app.compote.session.buildLocalIdentity
 import app.compote.session.capabilityForRequest
 import app.compote.session.capabilityUpdateEnvelope
@@ -338,6 +339,11 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         // routes to the photo controller (via the bridge), which answers library/thumbnail requests and
         // serves originals by REUSING the file engine. Gated on `photos` + a live session. Reader thread.
         register(PhotoPlugin { env -> PhotoBridge.onInboundFrame(env) })
+        // Messages / SMS (phone → Mac mirror + send): registered via the FLAVOR seam so `src/main` never
+        // references an SMS class. In the `full` flavor this registers the SmsPlugin (owns the Sms* body
+        // cases; inbound requests route to the gated SmsController via the bridge). In the `play` flavor
+        // it is a no-op — no SMS plugin, no SMS body cases, capability permanently unavailable (§8.9).
+        smsSupport.registerInto(this)
     }
 
     /** Drives [connectionState] + owns the live [SessionChannel]; never touches the trust store. */
@@ -394,6 +400,9 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         // controller is stood up in MainActivity.onCreate before this VM is created; originals reuse
         // the file engine, so nothing else to wire here.
         PhotoBridge.setCapabilityEnabled(photosCapabilityEnabled())
+        // Seed the SMS flavor seam's capability gate (messages toggle on AND SMS permissions granted).
+        // A no-op in the `play` flavor. The bridge's controller is stood up in MainActivity.onCreate.
+        smsSupport.setCapabilityEnabled(messagesCapabilityEnabled())
 
         // Warm the identity + populated Identity proto so the first real dial is fast (off-main;
         // Keystore + BC key work + Settings/Build metadata read).
@@ -999,6 +1008,9 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                     FileTransferBridge.setSession { env -> channel.send(env) }
                     // Photos share the same session: library/thumbnail replies + served originals ride it.
                     PhotoBridge.setSession { env -> channel.send(env) }
+                    // Messages / SMS share the same session (flavor seam; no-op in `play`): conversation/
+                    // thread replies, send results, and live SmsIncoming pushes ride it — gated on `messages`.
+                    smsSupport.setSession { env -> channel.send(env) }
                     // Announce the live enabled set once on connect (§8.3), then again on every change.
                     lastSentCapabilities = null
                     sendCapabilityUpdate(channel)
@@ -1034,6 +1046,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         ClipboardBridge.setSession(null)
         FileTransferBridge.setSession(null)
         PhotoBridge.setSession(null)
+        smsSupport.setSession(null)
         coordinator.disconnect()
         connectionState = ConnectionState.PAIRED_OFFLINE // also covers the DEBUG cosmetic-Connected case
         // Unblock a reconnect currently parked in dialer.reconnect(...) — close its socket from a
@@ -1051,6 +1064,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         ClipboardBridge.setSession(null)
         FileTransferBridge.setSession(null)
         PhotoBridge.setSession(null)
+        smsSupport.setSession(null)
         coordinator.onDrop()
         attemptReconnect()
     }
@@ -1088,6 +1102,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         ClipboardBridge.setSession(null)
         FileTransferBridge.setSession(null)
         PhotoBridge.setSession(null)
+        smsSupport.setSession(null)
         coordinator.disconnect()
     }
 
@@ -1160,6 +1175,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         ClipboardBridge.setSession(null)
         FileTransferBridge.setSession(null)
         PhotoBridge.setSession(null)
+        smsSupport.setSession(null)
         coordinator.disconnect()
         stopNsd()
         rememberedDevice = null
@@ -1208,6 +1224,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         ClipboardBridge.setCapabilityEnabled(clipboardCapabilityEnabled())
         FileTransferBridge.setCapabilityEnabled(filesCapabilityEnabled())
         PhotoBridge.setCapabilityEnabled(photosCapabilityEnabled())
+        smsSupport.setCapabilityEnabled(messagesCapabilityEnabled())
         sendCapabilityUpdate(coordinator.channel)
     }
 
@@ -1226,6 +1243,11 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     /** True iff the `photos` capability is currently enabled (toggle on AND READ_MEDIA_* granted). */
     private fun photosCapabilityEnabled(): Boolean =
         ToggleableCapability.PHOTOS.id in enabledCapabilityIds(capabilityIntents, capabilityGranted)
+
+    /** True iff the `messages` capability is currently enabled (toggle on AND READ_SMS/RECEIVE_SMS
+     *  granted). Always false in the `play` flavor (the toggle is never granted there / hidden). */
+    private fun messagesCapabilityEnabled(): Boolean =
+        ToggleableCapability.MESSAGES.id in enabledCapabilityIds(capabilityIntents, capabilityGranted)
 
     /**
      * Drives the "Send clipboard to Mac" action's visibility (Task 3): the manual path is offered only
