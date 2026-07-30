@@ -17,8 +17,12 @@ import app.compote.transport.PendingPairing
 import app.compote.transport.QrToken
 import app.compote.transport.TrustStore
 import java.io.File
+import java.io.IOException
+import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 /** The screens of the pairing flow (plus the debug routes). */
@@ -51,6 +55,8 @@ data class FoundDevice(
     val subtitle: String,
     val host: String? = null,
     val port: Int = 0,
+    /** Stable GUID pin key (TXT `did` / service name); INTERNAL — never shown, [name] is displayed. */
+    val deviceId: String? = null,
 )
 
 /**
@@ -124,6 +130,12 @@ internal fun parseManualEndpoint(input: String): FoundDevice? {
 
 /** Default discovery-empty delay before surfacing the troubleshooter entry (design D1: ~10–15s). */
 private const val DISCOVERY_TIMEOUT_MS_DEFAULT = 12_000L
+
+/** Bounded window to mDNS-resolve a QR `.local` endpoint to a numeric IP before falling back to DNS. */
+private const val QR_NSD_RESOLVE_MS = 6_000L
+
+/** Bounded blocking `getByName` fallback for a QR `.local`/hostname endpoint (fail clean, never hang). */
+private const val QR_DNS_RESOLVE_MS = 5_000L
 
 /**
  * Drives the pairing flow. The PRODUCTION path is the REAL network: [NsdDiscovery] populates D1 with
@@ -290,21 +302,80 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         qrError = null
         val store = activeStore
         currentPeerName = "your Mac"
+        lastPeerDeviceId = parsed.deviceId // pin key for F3 "forget & pair again" on the QR path
         screen = PairingScreen.QR_PAIRING
         armPairingWatchdog(generation)
         val gen = generation
         io.execute {
             try {
+                // The QR `ep` host may be a `.local` mDNS name; resolve to a numeric IP FIRST so the
+                // raw TLS socket never dials `.local` (unreliable on Android → hang → "code expired").
+                val target = resolveQrTarget(parsed.host, parsed.deviceId)
+                val name = target.name ?: "your Mac"
+                onMainIfCurrent(gen) { currentPeerName = name }
                 val dialer = PeerDial(identity(), store)
                 dial = dialer
-                val result = dialer.qr(parsed)
-                onMainIfCurrent(gen) { resolveResult(result, currentPeerName) }
+                val toDial = if (target.ip == parsed.host) parsed else parsed.copy(host = target.ip)
+                val result = dialer.qr(toDial)
+                onMainIfCurrent(gen) { resolveResult(result, name) }
             } catch (t: Throwable) {
                 onMainIfCurrent(gen) {
                     cancelPairingWatchdog()
                     screen = PairingScreen.FAILED
                 }
             }
+        }
+    }
+
+    /** A dial endpoint: a numeric [ip] to connect to, plus the peer's friendly [name] if we learned it. */
+    private data class DialTarget(val ip: String, val name: String?)
+
+    /**
+     * Resolves a QR `ep` host to a numeric IP, best-effort, on the current (io) thread:
+     *  1. already a numeric literal → use as-is (no lookup);
+     *  2. else browse `_compote._tcp` briefly for the peer whose TXT `did` matches [deviceId] and use
+     *     its NsdManager-resolved IP (this ALSO yields the Mac's friendly name for A7);
+     *  3. else a bounded blocking `InetAddress.getByName` (so a `.local` name that never resolves
+     *     FAILS cleanly instead of hanging the dial).
+     * Throws [IOException] if none succeed — the caller lands on a clean failure, never a hang.
+     */
+    private fun resolveQrTarget(host: String, deviceId: String?): DialTarget {
+        if (isNumericIp(host)) return DialTarget(host, null)
+        resolveViaNsd(deviceId, QR_NSD_RESOLVE_MS)?.let { return DialTarget(it.host, it.name) }
+        resolveViaDns(host, QR_DNS_RESOLVE_MS)?.let { return DialTarget(it, null) }
+        throw IOException("could not resolve \"$host\" to an IP address")
+    }
+
+    /** Browse for the advertised peer with a matching [deviceId]; returns its resolved IP peer, bounded. */
+    private fun resolveViaNsd(deviceId: String?, timeoutMs: Long): ResolvedPeer? {
+        val d = NsdDiscovery(appCtx)
+        val latch = CountDownLatch(1)
+        val hit = AtomicReference<ResolvedPeer?>(null)
+        d.start { peers ->
+            val match = peers.firstOrNull { deviceId != null && it.deviceId == deviceId }
+                ?: peers.firstOrNull().takeIf { deviceId == null }
+            if (match != null && hit.compareAndSet(null, match)) latch.countDown()
+        }
+        return try {
+            latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+            hit.get()
+        } finally {
+            d.stop()
+        }
+    }
+
+    /** Bounded blocking name→IP resolve on a throwaway thread; null on timeout/failure (never hangs). */
+    private fun resolveViaDns(host: String, timeoutMs: Long): String? {
+        val ex = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "qr-dns-resolve").apply { isDaemon = true }
+        }
+        return try {
+            val f = ex.submit<String?> {
+                runCatching { InetAddress.getByName(host).hostAddress }.getOrNull()
+            }
+            runCatching { f.get(timeoutMs, TimeUnit.MILLISECONDS) }.getOrNull()
+        } finally {
+            ex.shutdownNow()
         }
     }
 
@@ -374,7 +445,9 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         nsd = d
         d.start { peers ->
             onMainIfCurrent(gen) {
-                foundDevices = peers.map { FoundDevice(it.name, "on this network", it.host, it.port) }
+                foundDevices = peers.map {
+                    FoundDevice(it.name, "on this network", it.host, it.port, it.deviceId)
+                }
             }
         }
     }
@@ -415,6 +488,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         }
         val host = device?.host ?: return
         currentPeerName = device.name
+        lastPeerDeviceId = device.deviceId // stable pin key for F3 "forget & pair again"
         dialSasReal(host, device.port, device.name)
     }
 
