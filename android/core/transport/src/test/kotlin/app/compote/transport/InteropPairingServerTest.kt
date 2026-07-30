@@ -4,6 +4,9 @@ import app.compote.protocol.gen.Battery
 import app.compote.protocol.gen.DeviceType
 import app.compote.protocol.gen.Envelope
 import app.compote.protocol.gen.Identity
+import app.compote.protocol.gen.Notification
+import app.compote.protocol.gen.NotificationAction
+import app.compote.protocol.gen.NotificationRemoved
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -118,6 +121,8 @@ class InteropPairingServerTest {
             var peerDisplay: String
             var peerManufacturer: String
             var peerModel: String
+            var notifDismissKey: String
+            var notifDismissAction: String
             (ss.accept() as SSLSocket).use { socket ->
                 socket.soTimeout = 120_000
                 val est = Connection.establishOrPair(socket, identity, local, store)
@@ -153,6 +158,43 @@ class InteropPairingServerTest {
                 )
                 assertEquals("compote-interop-ping", pingMsg)
                 log("session: recv Ping='$pingMsg', sent Battery=77/charging/low")
+
+                // --- Stage 4c: notification mirroring (§8.5) ------------------------------------
+                // JVM (phone role) mirrors a Notification + a NotificationRemoved to Swift; both
+                // carry known field values the Swift side asserts byte-exact. Then Swift acts on
+                // the mirror by sending a NotificationAction{key, ACTION_DISMISS} back, which the
+                // JVM asserts here (matching key + DISMISS action).
+                FrameStream.write(
+                    socket.outputStream,
+                    Envelope.newBuilder().setProtocolVersion(1)
+                        .setNotification(
+                            Notification.newBuilder()
+                                .setKey("notif-key-42")
+                                .setAppName("Messages")
+                                .setPackageName("com.google.android.apps.messaging")
+                                .setTitle("Mom")
+                                .setText("Dinner at 7pm")
+                                .setPostedAtMs(1722355200000L)
+                                .setDismissible(true)
+                                .setCategory("msg"),
+                        )
+                        .build(),
+                )
+                FrameStream.write(
+                    socket.outputStream,
+                    Envelope.newBuilder().setProtocolVersion(1)
+                        .setNotificationRemoved(NotificationRemoved.newBuilder().setKey("notif-key-7"))
+                        .build(),
+                )
+                val actEnv = FrameStream.read(socket.inputStream)
+                    ?: error("peer closed before sending NotificationAction")
+                require(actEnv.hasNotificationAction()) { "expected NotificationAction, got ${actEnv.bodyCase}" }
+                notifDismissKey = actEnv.notificationAction.key
+                notifDismissAction = actEnv.notificationAction.action.name
+                assertEquals("notif-key-42", notifDismissKey, "NotificationAction key must match the mirrored notification")
+                assertEquals(NotificationAction.Action.ACTION_DISMISS, actEnv.notificationAction.action,
+                    "NotificationAction must be ACTION_DISMISS")
+                log("notif: sent Notification(key=notif-key-42)+Removed(key=notif-key-7), recv Action=$notifDismissAction key=$notifDismissKey")
             }
 
             writeAtomic(
@@ -165,7 +207,9 @@ class InteropPairingServerTest {
                     "peer-manufacturer=$peerManufacturer\n" +
                     "peer-model=$peerModel\n" +
                     "ping-recv=$pingMsg\n" +
-                    "battery-sent=77/true/true\n").toByteArray(),
+                    "battery-sent=77/true/true\n" +
+                    "notif-sent=notif-key-42/notif-key-7\n" +
+                    "notif-dismiss=$notifDismissKey/$notifDismissAction\n").toByteArray(),
             )
             assertTrue(store.pinned(clientId) != null, "client must remain pinned")
         }

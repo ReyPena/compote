@@ -113,6 +113,36 @@ final class InteropPairingClientTests: XCTestCase {
         XCTAssertTrue(battery.charging)
         XCTAssertTrue(battery.low, "Battery.low must round-trip as the sent non-default true")
 
+        // Stage 4c: notification mirroring (§8.5). The JVM (phone role) mirrors a Notification and
+        // a NotificationRemoved; assert every field byte-exact, then act on the mirror by sending a
+        // NotificationAction{key, ACTION_DISMISS} back to the JVM.
+        let notifEnv = try XCTUnwrap(try transport2.readFrame(), "no Notification frame from JVM")
+        guard case .notification(let notif)? = notifEnv.body else {
+            return XCTFail("expected a Notification envelope, got \(String(describing: notifEnv.body))")
+        }
+        XCTAssertEqual(notif.key, "notif-key-42")
+        XCTAssertEqual(notif.appName, "Messages")
+        XCTAssertEqual(notif.packageName, "com.google.android.apps.messaging")
+        XCTAssertEqual(notif.title, "Mom")
+        XCTAssertEqual(notif.text, "Dinner at 7pm")
+        XCTAssertEqual(notif.postedAtMs, 1722355200000)
+        XCTAssertTrue(notif.dismissible, "Notification.dismissible must round-trip as sent true")
+        XCTAssertEqual(notif.category, "msg")
+
+        let removedEnv = try XCTUnwrap(try transport2.readFrame(), "no NotificationRemoved frame from JVM")
+        guard case .notificationRemoved(let removed)? = removedEnv.body else {
+            return XCTFail("expected a NotificationRemoved envelope, got \(String(describing: removedEnv.body))")
+        }
+        XCTAssertEqual(removed.key, "notif-key-7")
+
+        var actEnv = CompoteEnvelope()
+        actEnv.protocolVersion = 1
+        var action = CompoteNotificationAction()
+        action.key = "notif-key-42"
+        action.action = .dismiss
+        actEnv.notificationAction = action
+        try transport2.writeFrame(actEnv)
+
         let resultText = """
         sas-pair=pinned
         sas=\(sas)
@@ -123,6 +153,9 @@ final class InteropPairingClientTests: XCTestCase {
         peer-model=\(session.peer.model)
         ping-sent=\(ping.message)
         battery-recv=\(battery.level)/\(battery.charging)/\(battery.low)
+        notif-recv=\(notif.key)/\(notif.appName)/\(notif.packageName)/\(notif.title)/\(notif.text)/\(notif.postedAtMs)/\(notif.dismissible)/\(notif.category)
+        notif-removed=\(removed.key)
+        notif-dismiss-sent=\(action.key)/ACTION_DISMISS
 
         """
         try InteropIO.writeAtomic(dir.appendingPathComponent("swift-result.txt"), resultText)
