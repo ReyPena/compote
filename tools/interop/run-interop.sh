@@ -177,6 +177,18 @@ phase_b() {
     grep -q "^notif-dismiss=notif-key-42/ACTION_DISMISS" "$B_DIR/jvm-result.txt" \
         || { fail_phase B "JVM did not receive NotificationAction DISMISS for notif-key-42" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
     echo "  B6 notification mirror round-trip (Notification/Removed + DISMISS) PASS"
+
+    # Clipboard round-trip (§8.6): JVM (phone role) sent a Clipboard{text, at_ms} with known values
+    # which the Swift receiver recorded byte-exact into swift-result.txt; Swift then sent its own
+    # Clipboard back which the JVM recorded byte-exact into jvm-result.txt. Grepping the literals on
+    # the OPPOSITE result file proves the cross-language round-trip in each direction.
+    grep -q "^clip-recv=copy from phone ✂️/1722355260000" "$B_DIR/swift-result.txt" \
+        || { fail_phase B "Swift did not receive JVM Clipboard{text,at_ms} byte-exact" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    grep -q "^clip-recv=copy from mac/1722355320000" "$B_DIR/jvm-result.txt" \
+        || { fail_phase B "JVM did not receive Swift Clipboard{text,at_ms} byte-exact" "$B_JVM_LOG" "$B_SWIFT_LOG"; return; }
+    echo "  B7 clipboard round-trip (Clipboard{text,at_ms} both directions) . PASS"
+    echo "     JVM->Swift clip-recv=copy from phone ✂️/1722355260000"
+    echo "     Swift->JVM clip-recv=copy from mac/1722355320000"
     B_SAS="$jvm_sas"
 }
 phase_b
