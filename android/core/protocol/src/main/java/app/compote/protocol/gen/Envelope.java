@@ -31,6 +31,8 @@ public  final class Envelope extends
     PAIRING_REQUEST(19),
     PAIRING_RESPONSE(20),
     PAIRING_CONFIRM(21),
+    CAPABILITY_UPDATE(22),
+    CAPABILITY_REQUEST(23),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -52,6 +54,8 @@ public  final class Envelope extends
         case 19: return PAIRING_REQUEST;
         case 20: return PAIRING_RESPONSE;
         case 21: return PAIRING_CONFIRM;
+        case 22: return CAPABILITY_UPDATE;
+        case 23: return CAPABILITY_REQUEST;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -486,6 +490,110 @@ public  final class Envelope extends
    */
   private void clearPairingConfirm() {
     if (bodyCase_ == 21) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int CAPABILITY_UPDATE_FIELD_NUMBER = 22;
+  /**
+   * <code>.compote.v1.CapabilityUpdate capability_update = 22;</code>
+   */
+  @java.lang.Override
+  public boolean hasCapabilityUpdate() {
+    return bodyCase_ == 22;
+  }
+  /**
+   * <code>.compote.v1.CapabilityUpdate capability_update = 22;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.CapabilityUpdate getCapabilityUpdate() {
+    if (bodyCase_ == 22) {
+       return (app.compote.protocol.gen.CapabilityUpdate) body_;
+    }
+    return app.compote.protocol.gen.CapabilityUpdate.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.CapabilityUpdate capability_update = 22;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setCapabilityUpdate(app.compote.protocol.gen.CapabilityUpdate value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 22;
+  }
+  /**
+   * <code>.compote.v1.CapabilityUpdate capability_update = 22;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeCapabilityUpdate(app.compote.protocol.gen.CapabilityUpdate value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 22 &&
+        body_ != app.compote.protocol.gen.CapabilityUpdate.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.CapabilityUpdate.newBuilder((app.compote.protocol.gen.CapabilityUpdate) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 22;
+  }
+  /**
+   * <code>.compote.v1.CapabilityUpdate capability_update = 22;</code>
+   */
+  private void clearCapabilityUpdate() {
+    if (bodyCase_ == 22) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int CAPABILITY_REQUEST_FIELD_NUMBER = 23;
+  /**
+   * <code>.compote.v1.CapabilityRequest capability_request = 23;</code>
+   */
+  @java.lang.Override
+  public boolean hasCapabilityRequest() {
+    return bodyCase_ == 23;
+  }
+  /**
+   * <code>.compote.v1.CapabilityRequest capability_request = 23;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.CapabilityRequest getCapabilityRequest() {
+    if (bodyCase_ == 23) {
+       return (app.compote.protocol.gen.CapabilityRequest) body_;
+    }
+    return app.compote.protocol.gen.CapabilityRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.CapabilityRequest capability_request = 23;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setCapabilityRequest(app.compote.protocol.gen.CapabilityRequest value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 23;
+  }
+  /**
+   * <code>.compote.v1.CapabilityRequest capability_request = 23;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeCapabilityRequest(app.compote.protocol.gen.CapabilityRequest value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 23 &&
+        body_ != app.compote.protocol.gen.CapabilityRequest.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.CapabilityRequest.newBuilder((app.compote.protocol.gen.CapabilityRequest) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 23;
+  }
+  /**
+   * <code>.compote.v1.CapabilityRequest capability_request = 23;</code>
+   */
+  private void clearCapabilityRequest() {
+    if (bodyCase_ == 23) {
       bodyCase_ = 0;
       body_ = null;
     }
@@ -1001,6 +1109,102 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <code>.compote.v1.CapabilityUpdate capability_update = 22;</code>
+     */
+    @java.lang.Override
+    public boolean hasCapabilityUpdate() {
+      return instance.hasCapabilityUpdate();
+    }
+    /**
+     * <code>.compote.v1.CapabilityUpdate capability_update = 22;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.CapabilityUpdate getCapabilityUpdate() {
+      return instance.getCapabilityUpdate();
+    }
+    /**
+     * <code>.compote.v1.CapabilityUpdate capability_update = 22;</code>
+     */
+    public Builder setCapabilityUpdate(app.compote.protocol.gen.CapabilityUpdate value) {
+      copyOnWrite();
+      instance.setCapabilityUpdate(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.CapabilityUpdate capability_update = 22;</code>
+     */
+    public Builder setCapabilityUpdate(
+        app.compote.protocol.gen.CapabilityUpdate.Builder builderForValue) {
+      copyOnWrite();
+      instance.setCapabilityUpdate(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.CapabilityUpdate capability_update = 22;</code>
+     */
+    public Builder mergeCapabilityUpdate(app.compote.protocol.gen.CapabilityUpdate value) {
+      copyOnWrite();
+      instance.mergeCapabilityUpdate(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.CapabilityUpdate capability_update = 22;</code>
+     */
+    public Builder clearCapabilityUpdate() {
+      copyOnWrite();
+      instance.clearCapabilityUpdate();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.CapabilityRequest capability_request = 23;</code>
+     */
+    @java.lang.Override
+    public boolean hasCapabilityRequest() {
+      return instance.hasCapabilityRequest();
+    }
+    /**
+     * <code>.compote.v1.CapabilityRequest capability_request = 23;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.CapabilityRequest getCapabilityRequest() {
+      return instance.getCapabilityRequest();
+    }
+    /**
+     * <code>.compote.v1.CapabilityRequest capability_request = 23;</code>
+     */
+    public Builder setCapabilityRequest(app.compote.protocol.gen.CapabilityRequest value) {
+      copyOnWrite();
+      instance.setCapabilityRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.CapabilityRequest capability_request = 23;</code>
+     */
+    public Builder setCapabilityRequest(
+        app.compote.protocol.gen.CapabilityRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setCapabilityRequest(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.CapabilityRequest capability_request = 23;</code>
+     */
+    public Builder mergeCapabilityRequest(app.compote.protocol.gen.CapabilityRequest value) {
+      copyOnWrite();
+      instance.mergeCapabilityRequest(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.CapabilityRequest capability_request = 23;</code>
+     */
+    public Builder clearCapabilityRequest() {
+      copyOnWrite();
+      instance.clearCapabilityRequest();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:compote.v1.Envelope)
   }
   @java.lang.Override
@@ -1027,10 +1231,13 @@ public  final class Envelope extends
             app.compote.protocol.gen.PairingRequest.class,
             app.compote.protocol.gen.PairingResponse.class,
             app.compote.protocol.gen.PairingConfirm.class,
+            app.compote.protocol.gen.CapabilityUpdate.class,
+            app.compote.protocol.gen.CapabilityRequest.class,
           };
           java.lang.String info =
-              "\u0000\b\u0001\u0000\u0001\u0015\b\u0000\u0000\u0000\u0001\u000b\u0002\u0208\u0010" +
-              "<\u0000\u0011<\u0000\u0012<\u0000\u0013<\u0000\u0014<\u0000\u0015<\u0000";
+              "\u0000\n\u0001\u0000\u0001\u0017\n\u0000\u0000\u0000\u0001\u000b\u0002\u0208\u0010" +
+              "<\u0000\u0011<\u0000\u0012<\u0000\u0013<\u0000\u0014<\u0000\u0015<\u0000\u0016<\u0000" +
+              "\u0017<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

@@ -337,10 +337,46 @@ accept is negotiated by the capability strings in `Identity.incoming_capabilitie
 |---|---|---|
 | `battery` | `Battery` (Envelope field 18) | The advertiser (in its `outgoing_capabilities`) will send live `Battery` reports over the established session. A peer that wants to receive them lists `battery` in its `incoming_capabilities`; the capability is negotiated (present on both) before any report is sent. |
 | `ping` | `Ping` (Envelope field 17) | Liveness/echo. |
+| `notifications` | (plugin) | The phone mirrors its OS notifications to the desktop. Gated on notification-access being granted on the phone. |
+| `messages` | (plugin) | The phone shares SMS/messaging. Gated on `READ_SMS`/`RECEIVE_SMS` (full/sideload builds only). |
+| `contacts` | (plugin) | The phone shares contacts. Gated on `READ_CONTACTS`. |
+| `files` | (plugin) | The phone shares file/storage browsing. Gated on storage / `READ_MEDIA_*`. |
+| `photos` | (plugin) | The phone shares photos/videos. Gated on `READ_MEDIA_IMAGES`/`READ_MEDIA_VIDEO`. |
+| `clipboard` | (plugin) | The phone shares clipboard contents. No special OS permission (app-level enable). |
 
 (The example id `compote.battery` from planning was **not** adopted — the canonical token is the
 bare `battery`, already used by the transport/session layer. Ids are additive; new features ship
-as new ids, never by repurposing an existing one.)
+as new ids, never by repurposing an existing one.) A capability id is an opaque lowercase ASCII
+token; ids above are the **canonical set**. The `notifications`…`clipboard` ids are
+**display/feature-gating only** — like every capability string they are **never a trust input**,
+and a receiver MUST NOT infer trust or bypass pairing from them (identity/trust remain the pinned
+leaf cert + `device_id`, §5, §6). An unrecognized id is ignored, never an error (§2, §3).
+
+### 8.3 `CapabilityUpdate` — live enabled set (phone → Mac)
+
+`CapabilityUpdate` (Envelope field 22) carries the **live, authoritative** set of capability ids
+the phone currently has **enabled AND granted**. Semantics:
+
+- **Direction & prerequisite.** Sent by the phone over an **established** (paired, §6) session.
+- **When to send.** Once on connect (the current enabled set), then again **whenever it changes** —
+  the user toggles a capability on/off, or the underlying OS permission is granted/revoked (the
+  phone re-checks on resume). Each message carries the **full** current set (not a delta).
+- **Relationship to `Identity.outgoing_capabilities`.** `Identity.outgoing_capabilities` is the
+  set **advertised at handshake**; `CapabilityUpdate` is the **live** set the Mac should display and
+  gate on. A `CapabilityUpdate` **supersedes/refines** the handshake set mid-session: the Mac MUST
+  treat the most recent `CapabilityUpdate` as authoritative for what the phone actually shares now
+  (an id present at handshake but absent from the latest update is **not** currently enabled).
+- **Trust.** Display/feature-gating only; never a trust input. Ids the Mac does not recognize are
+  ignored (§3).
+
+### 8.4 `CapabilityRequest` — advisory ask (Mac → phone)
+
+`CapabilityRequest` (Envelope field 23) is an **advisory** request from the Mac asking the phone to
+enable one capability (`capability` = a canonical id). On receipt the phone surfaces the relevant
+OS permission prompt / enable flow to its user; it **does NOT auto-enable** — the user must still
+grant the permission. It is purely a hint: the **authoritative** result is whatever the phone
+reports in its next `CapabilityUpdate`. An unrecognized/already-enabled id is a no-op. Never a trust
+input.
 
 ### 8.2 `Battery` report semantics
 

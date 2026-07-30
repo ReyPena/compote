@@ -229,6 +229,22 @@ public nonisolated struct CompoteEnvelope: Sendable {
     set {body = .pairingConfirm(newValue)}
   }
 
+  public var capabilityUpdate: CompoteCapabilityUpdate {
+    get {
+      if case .capabilityUpdate(let v)? = body {return v}
+      return CompoteCapabilityUpdate()
+    }
+    set {body = .capabilityUpdate(newValue)}
+  }
+
+  public var capabilityRequest: CompoteCapabilityRequest {
+    get {
+      if case .capabilityRequest(let v)? = body {return v}
+      return CompoteCapabilityRequest()
+    }
+    set {body = .capabilityRequest(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Body: Equatable, Sendable {
@@ -238,6 +254,8 @@ public nonisolated struct CompoteEnvelope: Sendable {
     case pairingRequest(CompotePairingRequest)
     case pairingResponse(CompotePairingResponse)
     case pairingConfirm(CompotePairingConfirm)
+    case capabilityUpdate(CompoteCapabilityUpdate)
+    case capabilityRequest(CompoteCapabilityRequest)
 
   }
 
@@ -352,6 +370,43 @@ public nonisolated struct CompotePing: Sendable {
   public init() {}
 }
 
+/// Live, authoritative set of capabilities the sender currently has ENABLED and
+/// granted. Sent by the phone over the ESTABLISHED (paired) session: once on
+/// connect and again whenever the user toggles a capability on/off (or the OS
+/// permission is granted/revoked). This SUPERSEDES/refines the handshake set in
+/// Identity.outgoing_capabilities for display + feature-gating (see PROTOCOL.md
+/// §8.3). Display/feature-gating only — never a trust input; pairing stays on the
+/// pinned cert. Absent capability => not currently enabled.
+public nonisolated struct CompoteCapabilityUpdate: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// canonical lowercase ids currently enabled+granted
+  public var capabilities: [String] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Advisory Mac→phone ask: "please enable this capability." The phone surfaces the
+/// OS permission prompt for that capability; it does NOT auto-enable (the user must
+/// still grant the permission). Purely a hint — the authoritative state is whatever
+/// the phone reports back in the next CapabilityUpdate (see PROTOCOL.md §8.4).
+public nonisolated struct CompoteCapabilityRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// canonical lowercase id being requested
+  public var capability: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 /// Live battery report, sent over the ESTABLISHED (paired) session by a peer that
 /// advertised the "battery" capability in Identity.outgoing_capabilities. Emitted on
 /// initial connect and on-change, throttled (see PROTOCOL.md §8).
@@ -392,7 +447,7 @@ nonisolated extension CompotePairingRejectReason: SwiftProtobuf._ProtoNameProvid
 
 nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Envelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}protocol_version\0\u{3}message_id\0\u{2}\u{e}identity\0\u{1}ping\0\u{1}battery\0\u{3}pairing_request\0\u{3}pairing_response\0\u{3}pairing_confirm\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}protocol_version\0\u{3}message_id\0\u{2}\u{e}identity\0\u{1}ping\0\u{1}battery\0\u{3}pairing_request\0\u{3}pairing_response\0\u{3}pairing_confirm\0\u{3}capability_update\0\u{3}capability_request\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -480,6 +535,32 @@ nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._Mes
           self.body = .pairingConfirm(v)
         }
       }()
+      case 22: try {
+        var v: CompoteCapabilityUpdate?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .capabilityUpdate(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .capabilityUpdate(v)
+        }
+      }()
+      case 23: try {
+        var v: CompoteCapabilityRequest?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .capabilityRequest(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .capabilityRequest(v)
+        }
+      }()
       default: break
       }
     }
@@ -520,6 +601,14 @@ nonisolated extension CompoteEnvelope: SwiftProtobuf.Message, SwiftProtobuf._Mes
     case .pairingConfirm?: try {
       guard case .pairingConfirm(let v)? = self.body else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 21)
+    }()
+    case .capabilityUpdate?: try {
+      guard case .capabilityUpdate(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 22)
+    }()
+    case .capabilityRequest?: try {
+      guard case .capabilityRequest(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 23)
     }()
     case nil: break
     }
@@ -750,6 +839,66 @@ nonisolated extension CompotePing: SwiftProtobuf.Message, SwiftProtobuf._Message
 
   public static func ==(lhs: CompotePing, rhs: CompotePing) -> Bool {
     if lhs.message != rhs.message {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompoteCapabilityUpdate: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".CapabilityUpdate"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}capabilities\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.capabilities) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.capabilities.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.capabilities, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompoteCapabilityUpdate, rhs: CompoteCapabilityUpdate) -> Bool {
+    if lhs.capabilities != rhs.capabilities {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension CompoteCapabilityRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".CapabilityRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}capability\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.capability) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.capability.isEmpty {
+      try visitor.visitSingularStringField(value: self.capability, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: CompoteCapabilityRequest, rhs: CompoteCapabilityRequest) -> Bool {
+    if lhs.capability != rhs.capability {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
