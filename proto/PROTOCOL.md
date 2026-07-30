@@ -392,3 +392,45 @@ input.
   `low` from `level`, and MUST tolerate `low=false` while `level` is small).
 - **Forward-compat.** `Battery` is an ordinary feature body: unknown future fields are ignored
   (§2), and a peer that never negotiated `battery` simply never sends/expects it.
+
+### 8.5 Notification mirroring (phone → Mac)
+
+Three bodies mirror the phone's OS notifications to the desktop, all **gated by the
+`notifications` capability** (§8.1): they are sent ONLY when the phone has notification-access
+granted AND the capability is enabled and negotiated (present in the live `CapabilityUpdate`,
+§8.3). When the toggle is off or access is revoked, none of these bodies are sent. Icons are
+intentionally omitted (`app_name` only) to keep frames small.
+
+| Body | Envelope field | Direction | Meaning |
+|---|---|---|---|
+| `Notification` | 24 | phone → Mac | A notification was posted or updated on the phone. |
+| `NotificationRemoved` | 25 | phone → Mac | A notification was removed/dismissed on the phone. |
+| `NotificationAction` | 26 | Mac → phone | Act on a mirrored notification (v1: dismiss only). |
+
+- **`key`.** `Notification.key` is the phone's **stable notification key**. It is the sole
+  correlation handle across the three bodies: re-sending a `Notification` with the same `key`
+  is an **update** of the existing mirror; `NotificationRemoved.key` removes that mirror; and
+  `NotificationAction.key` names the notification to act on. The Mac echoes the `key` it
+  received; it never mints its own.
+- **`Notification` fields.** `app_name` = human app label (no icon transferred);
+  `package_name` = source app package/bundle id; `title`/`text` = the notification title and
+  body/preview (either may be empty); `posted_at_ms` = phone wall-clock post time in epoch
+  millis; `dismissible` = true iff the user can dismiss it (clearable / not ongoing);
+  `category` = an optional OS category hint (e.g. `msg`/`email`/`call`, may be empty).
+- **`NotificationAction`.** `action` is a nested enum `{ ACTION_UNSPECIFIED = 0,
+  ACTION_DISMISS = 1 }`. In v1 the Mac sends `ACTION_DISMISS` when the user dismisses the
+  mirrored notification on the Mac → the phone cancels the underlying notification (which then
+  produces a `NotificationRemoved` for any other mirror). `ACTION_UNSPECIFIED` is ignored.
+  Reply and other actions are a future extension (new enum values / bodies, additive).
+- **Forward-compat.** All three are ordinary feature bodies: unknown future fields and
+  unknown `Action` enum values are ignored (§2, §3); a peer that never negotiated
+  `notifications` never sends/expects them.
+
+> **PRIVACY (normative).** Notification content is **sensitive** — it routinely contains SMS
+> bodies, 2FA/OTP codes, and message previews. It therefore flows **only** over the encrypted,
+> paired session (§6) and **only** while the `notifications` capability is enabled. The Mac
+> **SHOULD NOT** persist notification plaintext beyond what a live display requires: mirrored
+> content is held in memory for the currently-shown notifications and dropped on
+> `NotificationRemoved` / disconnect / capability-off. There is **no plaintext cache database**
+> and no on-disk log of notification `title`/`text`. Implementations MUST NOT write notification
+> content to application logs. This handling feeds the tracked security-review pass.

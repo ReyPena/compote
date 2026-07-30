@@ -128,5 +128,38 @@ public interface EnvelopeOrBuilder extends
    */
   app.compote.protocol.gen.CapabilityRequest getCapabilityRequest();
 
+  /**
+   * <code>.compote.v1.Notification notification = 24;</code>
+   * @return Whether the notification field is set.
+   */
+  boolean hasNotification();
+  /**
+   * <code>.compote.v1.Notification notification = 24;</code>
+   * @return The notification.
+   */
+  app.compote.protocol.gen.Notification getNotification();
+
+  /**
+   * <code>.compote.v1.NotificationRemoved notification_removed = 25;</code>
+   * @return Whether the notificationRemoved field is set.
+   */
+  boolean hasNotificationRemoved();
+  /**
+   * <code>.compote.v1.NotificationRemoved notification_removed = 25;</code>
+   * @return The notificationRemoved.
+   */
+  app.compote.protocol.gen.NotificationRemoved getNotificationRemoved();
+
+  /**
+   * <code>.compote.v1.NotificationAction notification_action = 26;</code>
+   * @return Whether the notificationAction field is set.
+   */
+  boolean hasNotificationAction();
+  /**
+   * <code>.compote.v1.NotificationAction notification_action = 26;</code>
+   * @return The notificationAction.
+   */
+  app.compote.protocol.gen.NotificationAction getNotificationAction();
+
   public app.compote.protocol.gen.Envelope.BodyCase getBodyCase();
 }
