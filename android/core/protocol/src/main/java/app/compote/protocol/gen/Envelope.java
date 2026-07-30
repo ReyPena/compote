@@ -37,6 +37,11 @@ public  final class Envelope extends
     NOTIFICATION_REMOVED(25),
     NOTIFICATION_ACTION(26),
     CLIPBOARD(27),
+    FILE_OFFER(28),
+    FILE_ACCEPT(29),
+    FILE_CHUNK(30),
+    FILE_COMPLETE(31),
+    FILE_CANCEL(32),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -64,6 +69,11 @@ public  final class Envelope extends
         case 25: return NOTIFICATION_REMOVED;
         case 26: return NOTIFICATION_ACTION;
         case 27: return CLIPBOARD;
+        case 28: return FILE_OFFER;
+        case 29: return FILE_ACCEPT;
+        case 30: return FILE_CHUNK;
+        case 31: return FILE_COMPLETE;
+        case 32: return FILE_CANCEL;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -810,6 +820,266 @@ public  final class Envelope extends
    */
   private void clearClipboard() {
     if (bodyCase_ == 27) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int FILE_OFFER_FIELD_NUMBER = 28;
+  /**
+   * <code>.compote.v1.FileOffer file_offer = 28;</code>
+   */
+  @java.lang.Override
+  public boolean hasFileOffer() {
+    return bodyCase_ == 28;
+  }
+  /**
+   * <code>.compote.v1.FileOffer file_offer = 28;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.FileOffer getFileOffer() {
+    if (bodyCase_ == 28) {
+       return (app.compote.protocol.gen.FileOffer) body_;
+    }
+    return app.compote.protocol.gen.FileOffer.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.FileOffer file_offer = 28;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setFileOffer(app.compote.protocol.gen.FileOffer value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 28;
+  }
+  /**
+   * <code>.compote.v1.FileOffer file_offer = 28;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeFileOffer(app.compote.protocol.gen.FileOffer value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 28 &&
+        body_ != app.compote.protocol.gen.FileOffer.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.FileOffer.newBuilder((app.compote.protocol.gen.FileOffer) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 28;
+  }
+  /**
+   * <code>.compote.v1.FileOffer file_offer = 28;</code>
+   */
+  private void clearFileOffer() {
+    if (bodyCase_ == 28) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int FILE_ACCEPT_FIELD_NUMBER = 29;
+  /**
+   * <code>.compote.v1.FileAccept file_accept = 29;</code>
+   */
+  @java.lang.Override
+  public boolean hasFileAccept() {
+    return bodyCase_ == 29;
+  }
+  /**
+   * <code>.compote.v1.FileAccept file_accept = 29;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.FileAccept getFileAccept() {
+    if (bodyCase_ == 29) {
+       return (app.compote.protocol.gen.FileAccept) body_;
+    }
+    return app.compote.protocol.gen.FileAccept.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.FileAccept file_accept = 29;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setFileAccept(app.compote.protocol.gen.FileAccept value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 29;
+  }
+  /**
+   * <code>.compote.v1.FileAccept file_accept = 29;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeFileAccept(app.compote.protocol.gen.FileAccept value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 29 &&
+        body_ != app.compote.protocol.gen.FileAccept.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.FileAccept.newBuilder((app.compote.protocol.gen.FileAccept) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 29;
+  }
+  /**
+   * <code>.compote.v1.FileAccept file_accept = 29;</code>
+   */
+  private void clearFileAccept() {
+    if (bodyCase_ == 29) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int FILE_CHUNK_FIELD_NUMBER = 30;
+  /**
+   * <code>.compote.v1.FileChunk file_chunk = 30;</code>
+   */
+  @java.lang.Override
+  public boolean hasFileChunk() {
+    return bodyCase_ == 30;
+  }
+  /**
+   * <code>.compote.v1.FileChunk file_chunk = 30;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.FileChunk getFileChunk() {
+    if (bodyCase_ == 30) {
+       return (app.compote.protocol.gen.FileChunk) body_;
+    }
+    return app.compote.protocol.gen.FileChunk.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.FileChunk file_chunk = 30;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setFileChunk(app.compote.protocol.gen.FileChunk value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 30;
+  }
+  /**
+   * <code>.compote.v1.FileChunk file_chunk = 30;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeFileChunk(app.compote.protocol.gen.FileChunk value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 30 &&
+        body_ != app.compote.protocol.gen.FileChunk.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.FileChunk.newBuilder((app.compote.protocol.gen.FileChunk) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 30;
+  }
+  /**
+   * <code>.compote.v1.FileChunk file_chunk = 30;</code>
+   */
+  private void clearFileChunk() {
+    if (bodyCase_ == 30) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int FILE_COMPLETE_FIELD_NUMBER = 31;
+  /**
+   * <code>.compote.v1.FileComplete file_complete = 31;</code>
+   */
+  @java.lang.Override
+  public boolean hasFileComplete() {
+    return bodyCase_ == 31;
+  }
+  /**
+   * <code>.compote.v1.FileComplete file_complete = 31;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.FileComplete getFileComplete() {
+    if (bodyCase_ == 31) {
+       return (app.compote.protocol.gen.FileComplete) body_;
+    }
+    return app.compote.protocol.gen.FileComplete.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.FileComplete file_complete = 31;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setFileComplete(app.compote.protocol.gen.FileComplete value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 31;
+  }
+  /**
+   * <code>.compote.v1.FileComplete file_complete = 31;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeFileComplete(app.compote.protocol.gen.FileComplete value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 31 &&
+        body_ != app.compote.protocol.gen.FileComplete.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.FileComplete.newBuilder((app.compote.protocol.gen.FileComplete) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 31;
+  }
+  /**
+   * <code>.compote.v1.FileComplete file_complete = 31;</code>
+   */
+  private void clearFileComplete() {
+    if (bodyCase_ == 31) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int FILE_CANCEL_FIELD_NUMBER = 32;
+  /**
+   * <code>.compote.v1.FileCancel file_cancel = 32;</code>
+   */
+  @java.lang.Override
+  public boolean hasFileCancel() {
+    return bodyCase_ == 32;
+  }
+  /**
+   * <code>.compote.v1.FileCancel file_cancel = 32;</code>
+   */
+  @java.lang.Override
+  public app.compote.protocol.gen.FileCancel getFileCancel() {
+    if (bodyCase_ == 32) {
+       return (app.compote.protocol.gen.FileCancel) body_;
+    }
+    return app.compote.protocol.gen.FileCancel.getDefaultInstance();
+  }
+  /**
+   * <code>.compote.v1.FileCancel file_cancel = 32;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void setFileCancel(app.compote.protocol.gen.FileCancel value) {
+    value.getClass();  // minimal bytecode null check
+    body_ = value;
+    bodyCase_ = 32;
+  }
+  /**
+   * <code>.compote.v1.FileCancel file_cancel = 32;</code>
+   */
+  @java.lang.SuppressWarnings("ReturnValueIgnored")
+  private void mergeFileCancel(app.compote.protocol.gen.FileCancel value) {
+    value.getClass();  // minimal bytecode null check
+    if (bodyCase_ == 32 &&
+        body_ != app.compote.protocol.gen.FileCancel.getDefaultInstance()) {
+      body_ = app.compote.protocol.gen.FileCancel.newBuilder((app.compote.protocol.gen.FileCancel) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 32;
+  }
+  /**
+   * <code>.compote.v1.FileCancel file_cancel = 32;</code>
+   */
+  private void clearFileCancel() {
+    if (bodyCase_ == 32) {
       bodyCase_ = 0;
       body_ = null;
     }
@@ -1613,6 +1883,246 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <code>.compote.v1.FileOffer file_offer = 28;</code>
+     */
+    @java.lang.Override
+    public boolean hasFileOffer() {
+      return instance.hasFileOffer();
+    }
+    /**
+     * <code>.compote.v1.FileOffer file_offer = 28;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.FileOffer getFileOffer() {
+      return instance.getFileOffer();
+    }
+    /**
+     * <code>.compote.v1.FileOffer file_offer = 28;</code>
+     */
+    public Builder setFileOffer(app.compote.protocol.gen.FileOffer value) {
+      copyOnWrite();
+      instance.setFileOffer(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.FileOffer file_offer = 28;</code>
+     */
+    public Builder setFileOffer(
+        app.compote.protocol.gen.FileOffer.Builder builderForValue) {
+      copyOnWrite();
+      instance.setFileOffer(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.FileOffer file_offer = 28;</code>
+     */
+    public Builder mergeFileOffer(app.compote.protocol.gen.FileOffer value) {
+      copyOnWrite();
+      instance.mergeFileOffer(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.FileOffer file_offer = 28;</code>
+     */
+    public Builder clearFileOffer() {
+      copyOnWrite();
+      instance.clearFileOffer();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.FileAccept file_accept = 29;</code>
+     */
+    @java.lang.Override
+    public boolean hasFileAccept() {
+      return instance.hasFileAccept();
+    }
+    /**
+     * <code>.compote.v1.FileAccept file_accept = 29;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.FileAccept getFileAccept() {
+      return instance.getFileAccept();
+    }
+    /**
+     * <code>.compote.v1.FileAccept file_accept = 29;</code>
+     */
+    public Builder setFileAccept(app.compote.protocol.gen.FileAccept value) {
+      copyOnWrite();
+      instance.setFileAccept(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.FileAccept file_accept = 29;</code>
+     */
+    public Builder setFileAccept(
+        app.compote.protocol.gen.FileAccept.Builder builderForValue) {
+      copyOnWrite();
+      instance.setFileAccept(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.FileAccept file_accept = 29;</code>
+     */
+    public Builder mergeFileAccept(app.compote.protocol.gen.FileAccept value) {
+      copyOnWrite();
+      instance.mergeFileAccept(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.FileAccept file_accept = 29;</code>
+     */
+    public Builder clearFileAccept() {
+      copyOnWrite();
+      instance.clearFileAccept();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.FileChunk file_chunk = 30;</code>
+     */
+    @java.lang.Override
+    public boolean hasFileChunk() {
+      return instance.hasFileChunk();
+    }
+    /**
+     * <code>.compote.v1.FileChunk file_chunk = 30;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.FileChunk getFileChunk() {
+      return instance.getFileChunk();
+    }
+    /**
+     * <code>.compote.v1.FileChunk file_chunk = 30;</code>
+     */
+    public Builder setFileChunk(app.compote.protocol.gen.FileChunk value) {
+      copyOnWrite();
+      instance.setFileChunk(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.FileChunk file_chunk = 30;</code>
+     */
+    public Builder setFileChunk(
+        app.compote.protocol.gen.FileChunk.Builder builderForValue) {
+      copyOnWrite();
+      instance.setFileChunk(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.FileChunk file_chunk = 30;</code>
+     */
+    public Builder mergeFileChunk(app.compote.protocol.gen.FileChunk value) {
+      copyOnWrite();
+      instance.mergeFileChunk(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.FileChunk file_chunk = 30;</code>
+     */
+    public Builder clearFileChunk() {
+      copyOnWrite();
+      instance.clearFileChunk();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.FileComplete file_complete = 31;</code>
+     */
+    @java.lang.Override
+    public boolean hasFileComplete() {
+      return instance.hasFileComplete();
+    }
+    /**
+     * <code>.compote.v1.FileComplete file_complete = 31;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.FileComplete getFileComplete() {
+      return instance.getFileComplete();
+    }
+    /**
+     * <code>.compote.v1.FileComplete file_complete = 31;</code>
+     */
+    public Builder setFileComplete(app.compote.protocol.gen.FileComplete value) {
+      copyOnWrite();
+      instance.setFileComplete(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.FileComplete file_complete = 31;</code>
+     */
+    public Builder setFileComplete(
+        app.compote.protocol.gen.FileComplete.Builder builderForValue) {
+      copyOnWrite();
+      instance.setFileComplete(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.FileComplete file_complete = 31;</code>
+     */
+    public Builder mergeFileComplete(app.compote.protocol.gen.FileComplete value) {
+      copyOnWrite();
+      instance.mergeFileComplete(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.FileComplete file_complete = 31;</code>
+     */
+    public Builder clearFileComplete() {
+      copyOnWrite();
+      instance.clearFileComplete();
+      return this;
+    }
+
+    /**
+     * <code>.compote.v1.FileCancel file_cancel = 32;</code>
+     */
+    @java.lang.Override
+    public boolean hasFileCancel() {
+      return instance.hasFileCancel();
+    }
+    /**
+     * <code>.compote.v1.FileCancel file_cancel = 32;</code>
+     */
+    @java.lang.Override
+    public app.compote.protocol.gen.FileCancel getFileCancel() {
+      return instance.getFileCancel();
+    }
+    /**
+     * <code>.compote.v1.FileCancel file_cancel = 32;</code>
+     */
+    public Builder setFileCancel(app.compote.protocol.gen.FileCancel value) {
+      copyOnWrite();
+      instance.setFileCancel(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.FileCancel file_cancel = 32;</code>
+     */
+    public Builder setFileCancel(
+        app.compote.protocol.gen.FileCancel.Builder builderForValue) {
+      copyOnWrite();
+      instance.setFileCancel(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.compote.v1.FileCancel file_cancel = 32;</code>
+     */
+    public Builder mergeFileCancel(app.compote.protocol.gen.FileCancel value) {
+      copyOnWrite();
+      instance.mergeFileCancel(value);
+      return this;
+    }
+    /**
+     * <code>.compote.v1.FileCancel file_cancel = 32;</code>
+     */
+    public Builder clearFileCancel() {
+      copyOnWrite();
+      instance.clearFileCancel();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:compote.v1.Envelope)
   }
   @java.lang.Override
@@ -1645,11 +2155,17 @@ public  final class Envelope extends
             app.compote.protocol.gen.NotificationRemoved.class,
             app.compote.protocol.gen.NotificationAction.class,
             app.compote.protocol.gen.Clipboard.class,
+            app.compote.protocol.gen.FileOffer.class,
+            app.compote.protocol.gen.FileAccept.class,
+            app.compote.protocol.gen.FileChunk.class,
+            app.compote.protocol.gen.FileComplete.class,
+            app.compote.protocol.gen.FileCancel.class,
           };
           java.lang.String info =
-              "\u0000\u000e\u0001\u0000\u0001\u001b\u000e\u0000\u0000\u0000\u0001\u000b\u0002\u0208" +
-              "\u0010<\u0000\u0011<\u0000\u0012<\u0000\u0013<\u0000\u0014<\u0000\u0015<\u0000\u0016" +
-              "<\u0000\u0017<\u0000\u0018<\u0000\u0019<\u0000\u001a<\u0000\u001b<\u0000";
+              "\u0000\u0013\u0001\u0000\u0001 \u0013\u0000\u0000\u0000\u0001\u000b\u0002\u0208\u0010" +
+              "<\u0000\u0011<\u0000\u0012<\u0000\u0013<\u0000\u0014<\u0000\u0015<\u0000\u0016<\u0000" +
+              "\u0017<\u0000\u0018<\u0000\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001d" +
+              "<\u0000\u001e<\u0000\u001f<\u0000 <\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

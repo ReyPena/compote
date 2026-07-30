@@ -172,5 +172,60 @@ public interface EnvelopeOrBuilder extends
    */
   app.compote.protocol.gen.Clipboard getClipboard();
 
+  /**
+   * <code>.compote.v1.FileOffer file_offer = 28;</code>
+   * @return Whether the fileOffer field is set.
+   */
+  boolean hasFileOffer();
+  /**
+   * <code>.compote.v1.FileOffer file_offer = 28;</code>
+   * @return The fileOffer.
+   */
+  app.compote.protocol.gen.FileOffer getFileOffer();
+
+  /**
+   * <code>.compote.v1.FileAccept file_accept = 29;</code>
+   * @return Whether the fileAccept field is set.
+   */
+  boolean hasFileAccept();
+  /**
+   * <code>.compote.v1.FileAccept file_accept = 29;</code>
+   * @return The fileAccept.
+   */
+  app.compote.protocol.gen.FileAccept getFileAccept();
+
+  /**
+   * <code>.compote.v1.FileChunk file_chunk = 30;</code>
+   * @return Whether the fileChunk field is set.
+   */
+  boolean hasFileChunk();
+  /**
+   * <code>.compote.v1.FileChunk file_chunk = 30;</code>
+   * @return The fileChunk.
+   */
+  app.compote.protocol.gen.FileChunk getFileChunk();
+
+  /**
+   * <code>.compote.v1.FileComplete file_complete = 31;</code>
+   * @return Whether the fileComplete field is set.
+   */
+  boolean hasFileComplete();
+  /**
+   * <code>.compote.v1.FileComplete file_complete = 31;</code>
+   * @return The fileComplete.
+   */
+  app.compote.protocol.gen.FileComplete getFileComplete();
+
+  /**
+   * <code>.compote.v1.FileCancel file_cancel = 32;</code>
+   * @return Whether the fileCancel field is set.
+   */
+  boolean hasFileCancel();
+  /**
+   * <code>.compote.v1.FileCancel file_cancel = 32;</code>
+   * @return The fileCancel.
+   */
+  app.compote.protocol.gen.FileCancel getFileCancel();
+
   public app.compote.protocol.gen.Envelope.BodyCase getBodyCase();
 }

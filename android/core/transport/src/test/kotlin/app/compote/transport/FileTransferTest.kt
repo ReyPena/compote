@@ -1,0 +1,277 @@
+package app.compote.transport
+
+import app.compote.protocol.gen.Envelope
+import app.compote.protocol.gen.FileChunk
+import app.compote.protocol.gen.FileOffer
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+
+class FileTransferTest {
+
+    // ---- Name sanitization (SECURITY, §8.7) ----------------------------------------------------
+
+    @Test
+    fun sanitizeStripsUnixPathTraversal() {
+        assertEquals("passwd", FileName.sanitize("../../../etc/passwd"))
+        assertEquals("x", FileName.sanitize("../../x"))
+        assertEquals("secret.txt", FileName.sanitize("/absolute/path/secret.txt"))
+    }
+
+    @Test
+    fun sanitizeStripsWindowsPathTraversal() {
+        assertEquals("sam", FileName.sanitize("..\\..\\windows\\system32\\sam"))
+        assertEquals("f.txt", FileName.sanitize("C:\\Users\\x\\f.txt"))
+    }
+
+    @Test
+    fun sanitizeNeutralizesDotAndControlNames() {
+        assertEquals("file", FileName.sanitize(".."))
+        assertEquals("file", FileName.sanitize("."))
+        assertEquals("file", FileName.sanitize(""))
+        assertEquals("file", FileName.sanitize("/"))
+        // embedded NUL and control chars are stripped
+        assertEquals("evilsh", FileName.sanitize("evil\u0000sh"))
+        assertEquals("keeps name", FileName.sanitize("keeps name"))
+    }
+
+    // ---- Round-trip: multi-chunk file, SHA-256 verified, atomic rename -------------------------
+
+    @Test
+    fun roundTripVerifiesAndAtomicRenames(@TempDir tmp: Path) {
+        val src = tmp.resolve("src.bin")
+        val payload = Random(7).nextBytes(256 * 1024 + 123) // multi-chunk, non-aligned tail
+        Files.write(src, payload)
+        val destDir = tmp.resolve("dest")
+        val tempDir = tmp.resolve("scratch")
+
+        val (result, recvResult) = runTransfer(src, destDir, tempDir, name = "photo.bin")
+
+        val completed = assertInstanceOf(TransferResult.Completed::class.java, recvResult)
+        assertEquals(payload.size.toLong(), completed.bytes)
+        val dest = destDir.resolve("photo.bin")
+        assertTrue(Files.exists(dest), "destination must exist after atomic rename")
+        assertArrayEquals(payload, Files.readAllBytes(dest), "received bytes must equal source")
+        assertArrayEquals(sha256(payload), sha256(Files.readAllBytes(dest)), "hash must match")
+        assertInstanceOf(TransferResult.Completed::class.java, result)
+        // no leftover temp part
+        assertEquals(0, Files.list(tempDir).use { it.count() }, "temp part must be gone on success")
+    }
+
+    // ---- Hash mismatch: receiver fails, leaves NO partial at destination -----------------------
+
+    @Test
+    fun hashMismatchLeavesNoFileAtDestination(@TempDir tmp: Path) {
+        val src = tmp.resolve("src.bin")
+        Files.write(src, Random(1).nextBytes(200 * 1024))
+        val destDir = tmp.resolve("dest")
+        val tempDir = tmp.resolve("scratch")
+        Files.createDirectories(destDir)
+        Files.createDirectories(tempDir)
+
+        // Sender lies about the hash: receiver must reject on FileComplete.
+        val corruptSha = ByteArray(32) { 0x11 }
+        val recvFut = asyncReceive(destDir, tempDir)
+        val senderChan: FrameChannel
+        val recvChan: FrameChannel
+        pipePair().let { senderChan = it.first; recvChan = it.second }
+        recvFut.attach(recvChan)
+
+        val exec = Executors.newSingleThreadExecutor()
+        val sendFut = exec.submit<TransferResult> {
+            forgedSend(senderChan, src, corruptSha, name = "x.bin")
+        }
+        val recv = recvFut.future.get(30, TimeUnit.SECONDS)
+        sendFut.get(30, TimeUnit.SECONDS)
+        exec.shutdownNow()
+
+        val failed = assertInstanceOf(TransferResult.Failed::class.java, recv)
+        assertTrue(failed.reason.contains("mismatch"), "reason: ${failed.reason}")
+        assertFalse(Files.exists(destDir.resolve("x.bin")), "no partial file may be left at destination")
+        assertEquals(0, Files.list(tempDir).use { it.count() }, "temp part must be deleted on mismatch")
+    }
+
+    // ---- Decline: receiver policy returns false -> FileCancel, no files ------------------------
+
+    @Test
+    fun declineSendsCancelAndWritesNothing(@TempDir tmp: Path) {
+        val src = tmp.resolve("src.bin")
+        Files.write(src, Random(2).nextBytes(100 * 1024))
+        val destDir = tmp.resolve("dest")
+        val tempDir = tmp.resolve("scratch")
+        val (sChan, rChan) = pipePair()
+        val exec = Executors.newFixedThreadPool(2)
+        val recvFut = exec.submit<TransferResult> {
+            FileReceiver.receive(rChan, destDir, tempDir, accept = { false })
+        }
+        val sendFut = exec.submit<TransferResult> {
+            FileSender.send(sChan, src, transferId = "t", name = "x.bin")
+        }
+        assertInstanceOf(TransferResult.Cancelled::class.java, recvFut.get(30, TimeUnit.SECONDS))
+        assertInstanceOf(TransferResult.Cancelled::class.java, sendFut.get(30, TimeUnit.SECONDS))
+        exec.shutdownNow()
+        assertFalse(Files.exists(destDir.resolve("x.bin")))
+    }
+
+    // ---- Resume: interrupt after N chunks, then resume from the partial length -----------------
+
+    @Test
+    fun resumeSkipsAlreadyReceivedPrefixAndVerifies(@TempDir tmp: Path) {
+        val src = tmp.resolve("src.bin")
+        val payload = Random(9).nextBytes(256 * 1024) // exactly 4 chunks of 64 KiB
+        Files.write(src, payload)
+        val destDir = tmp.resolve("dest")
+        val tempDir = tmp.resolve("scratch")
+        Files.createDirectories(destDir)
+        Files.createDirectories(tempDir)
+        val digest = sha256(payload)
+
+        // --- Attempt 1: sender delivers only 2 chunks, then "drops" (closes) mid-transfer. ------
+        run {
+            val (sChan, rChan) = pipePair()
+            val exec = Executors.newFixedThreadPool(2)
+            val recvFut = exec.submit<TransferResult> { FileReceiver.receive(rChan, destDir, tempDir) }
+            exec.submit {
+                // Custom sender: offer, read accept, send 2 chunks, then close the pipe (interrupt).
+                sChan.send(offerEnv("t1", "big.bin", payload.size.toLong(), digest))
+                val accept = sChan.receive()!!
+                assertTrue(accept.hasFileAccept())
+                assertEquals(0L, accept.fileAccept.resumeOffset)
+                var off = 0
+                repeat(2) {
+                    sChan.send(chunkEnv("t1", off.toLong(), payload, off, 64 * 1024))
+                    off += 64 * 1024
+                }
+                (sChan as PipeChannel).closeOut() // simulate a mid-transfer connection drop
+            }
+            val r1 = recvFut.get(30, TimeUnit.SECONDS)
+            exec.shutdownNow()
+            assertInstanceOf(TransferResult.Interrupted::class.java, r1)
+        }
+
+        // A temp part of exactly 2 chunks must remain for resume.
+        val part = Files.list(tempDir).use { it.filter { p -> p.toString().endsWith(".part") }.findFirst().get() }
+        assertEquals((128 * 1024).toLong(), Files.size(part), "partial temp part must hold the first 2 chunks")
+
+        // --- Attempt 2: fresh transfer; receiver replies resume_offset=partial_len; sender resumes.
+        val observedResumeOffset = CompletableFuture<Long>()
+        run {
+            val (sChan, rChan) = pipePair()
+            val exec = Executors.newFixedThreadPool(2)
+            val recvFut = exec.submit<TransferResult> { FileReceiver.receive(rChan, destDir, tempDir) }
+            val sendFut = exec.submit<TransferResult> {
+                FileSender.send(
+                    // wrap the real sender's channel to observe the resume_offset it honors
+                    object : FrameChannel by sChan {
+                        override fun receive(): Envelope? {
+                            val e = sChan.receive()
+                            if (e != null && e.hasFileAccept()) observedResumeOffset.complete(e.fileAccept.resumeOffset)
+                            return e
+                        }
+                    },
+                    src, transferId = "t2", name = "big.bin",
+                )
+            }
+            val r2 = recvFut.get(30, TimeUnit.SECONDS)
+            val s2 = sendFut.get(30, TimeUnit.SECONDS)
+            exec.shutdownNow()
+            assertInstanceOf(TransferResult.Completed::class.java, r2)
+            assertInstanceOf(TransferResult.Completed::class.java, s2)
+        }
+
+        assertEquals((128 * 1024).toLong(), observedResumeOffset.get(1, TimeUnit.SECONDS),
+            "sender must resume at the already-received prefix length")
+        val dest = destDir.resolve("big.bin")
+        assertArrayEquals(payload, Files.readAllBytes(dest), "resumed file must equal source")
+        assertArrayEquals(digest, sha256(Files.readAllBytes(dest)), "resumed file hash must verify")
+    }
+
+    // ---- helpers -------------------------------------------------------------------------------
+
+    private fun sha256(b: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(b)
+
+    private fun offerEnv(id: String, name: String, size: Long, sha: ByteArray) =
+        Envelope.newBuilder().setProtocolVersion(1)
+            .setFileOffer(
+                FileOffer.newBuilder().setTransferId(id).setName(name).setSize(size)
+                    .setSha256(com.google.protobuf.ByteString.copyFrom(sha)),
+            ).build()
+
+    private fun chunkEnv(id: String, offset: Long, buf: ByteArray, from: Int, len: Int) =
+        Envelope.newBuilder().setProtocolVersion(1)
+            .setFileChunk(
+                FileChunk.newBuilder().setTransferId(id).setOffset(offset)
+                    .setData(com.google.protobuf.ByteString.copyFrom(buf, from, minOf(len, buf.size - from))),
+            ).build()
+
+    private fun forgedSend(channel: FrameChannel, src: Path, forgedSha: ByteArray, name: String): TransferResult {
+        val size = Files.size(src)
+        channel.send(offerEnv("t", name, size, forgedSha))
+        val reply = channel.receive() ?: return TransferResult.Interrupted
+        if (!reply.hasFileAccept()) return TransferResult.Failed("no accept")
+        val bytes = Files.readAllBytes(src)
+        var off = 0
+        while (off < bytes.size) {
+            val n = minOf(64 * 1024, bytes.size - off)
+            channel.send(chunkEnv("t", off.toLong(), bytes, off, n))
+            off += n
+        }
+        channel.send(
+            Envelope.newBuilder().setProtocolVersion(1)
+                .setFileComplete(app.compote.protocol.gen.FileComplete.newBuilder().setTransferId("t")).build(),
+        )
+        return TransferResult.Completed(size)
+    }
+
+    private fun runTransfer(src: Path, destDir: Path, tempDir: Path, name: String): Pair<TransferResult, TransferResult> {
+        val (sChan, rChan) = pipePair()
+        val exec = Executors.newFixedThreadPool(2)
+        val recvFut = exec.submit<TransferResult> { FileReceiver.receive(rChan, destDir, tempDir) }
+        val sendFut = exec.submit<TransferResult> { FileSender.send(sChan, src, transferId = "t", name = name) }
+        val r = recvFut.get(30, TimeUnit.SECONDS)
+        val s = sendFut.get(30, TimeUnit.SECONDS)
+        exec.shutdownNow()
+        return s to r
+    }
+
+    // Async-receive helper for the mismatch test (channel attached after construction).
+    private class DeferredReceive(val destDir: Path, val tempDir: Path) {
+        val future = CompletableFuture<TransferResult>()
+        private val exec = Executors.newSingleThreadExecutor()
+        fun attach(chan: FrameChannel) {
+            exec.submit { future.complete(FileReceiver.receive(chan, destDir, tempDir)) }
+        }
+    }
+
+    private fun asyncReceive(destDir: Path, tempDir: Path) = DeferredReceive(destDir, tempDir)
+
+    /** A [FrameChannel] backed by piped streams; closeOut() simulates a connection drop. */
+    private class PipeChannel(private val inp: PipedInputStream, private val out: PipedOutputStream) : FrameChannel {
+        private val delegate = StreamFrameChannel(inp, out)
+        override fun send(env: Envelope) = delegate.send(env)
+        override fun receive(): Envelope? = delegate.receive()
+        fun closeOut() = out.close()
+    }
+
+    /** Two cross-wired [PipeChannel]s: a.out -> b.in and b.out -> a.in. */
+    private fun pipePair(): Pair<FrameChannel, FrameChannel> {
+        val aToB = PipedOutputStream()
+        val bIn = PipedInputStream(aToB, 1 shl 20)
+        val bToA = PipedOutputStream()
+        val aIn = PipedInputStream(bToA, 1 shl 20)
+        return PipeChannel(aIn, aToB) to PipeChannel(bIn, bToA)
+    }
+}

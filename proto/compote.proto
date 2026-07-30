@@ -24,6 +24,11 @@ message Envelope {
     NotificationRemoved notification_removed = 25;
     NotificationAction notification_action = 26;
     Clipboard clipboard = 27;
+    FileOffer file_offer = 28;
+    FileAccept file_accept = 29;
+    FileChunk file_chunk = 30;
+    FileComplete file_complete = 31;
+    FileCancel file_cancel = 32;
   }
 }
 
@@ -181,4 +186,58 @@ message NotificationAction {
 message Clipboard {
   string text = 1;    // the clipboard text (UTF-8); the only content type in v1
   int64 at_ms = 2;    // sender wall-clock time the clipboard changed, epoch millis
+}
+
+// ---- File transfer (bidirectional, resumable, verified; see PROTOCOL.md §8.7) ----
+// Gated by the "files" capability: sent ONLY while the capability is enabled and negotiated on
+// both peers. Either side may offer a file. Chunks flow over the ESTABLISHED (encrypted, paired)
+// session in v1 (MVP); a separate payload side-channel socket is a documented follow-up. Every
+// transfer is SHA-256-verified end-to-end and offset-resumable; the receiver writes into a TEMP
+// file and performs an ATOMIC RENAME to the destination only after the full-file hash verifies —
+// a mismatch/cancel leaves NO partial file at the destination. The received `name` MUST be
+// sanitized to a bare basename (no path separators, no `..`) to prevent path traversal.
+// Flow:
+//   1. sender   -> receiver: FileOffer   (transfer_id, name, size, mime, sha256 of the whole file)
+//   2. receiver -> sender:   FileAccept  (resume_offset: 0, or the length of a matching temp part)
+//                            OR FileCancel to decline.
+//   3. sender   -> receiver: FileChunk*  (data streamed from resume_offset, ~64 KiB per chunk)
+//   4. sender   -> receiver: FileComplete
+//   5. receiver verifies full-file SHA-256 == FileOffer.sha256 -> atomic rename temp -> destination.
+// Either side may send FileCancel at any point to abort (the receiver then deletes its temp part).
+
+// Step 1: an offer to send one file. sha256 is the digest of the ENTIRE source file, enabling
+// end-to-end verification and letting the receiver decide resume validity (unchanged source).
+message FileOffer {
+  string transfer_id = 1;   // opaque id correlating all messages for this transfer
+  string name = 2;          // suggested file name; the RECEIVER MUST sanitize to a basename
+  int64 size = 3;           // total file size in bytes (>= 0)
+  string mime = 4;          // advisory MIME type (may be empty)
+  bytes sha256 = 5;         // SHA-256 of the whole file, exactly 32 bytes
+}
+
+// Step 2: the receiver accepts and states where the sender should begin. resume_offset = 0 for a
+// fresh transfer; otherwise the byte length of an existing matching temp part (same name + same
+// sha256) the receiver already holds, so the sender skips the already-received prefix.
+message FileAccept {
+  string transfer_id = 1;
+  int64 resume_offset = 2;  // 0..size; sender streams FileChunks starting at this byte offset
+}
+
+// Step 3: one chunk of file bytes. offset is the absolute byte position of `data` within the file;
+// chunks are contiguous and in order. ~64 KiB per chunk (bounded memory; never buffer whole file).
+message FileChunk {
+  string transfer_id = 1;
+  int64 offset = 2;         // absolute byte offset of this chunk within the file
+  bytes data = 3;           // chunk payload
+}
+
+// Step 4: the sender has transmitted every byte through end-of-file. The receiver now verifies.
+message FileComplete {
+  string transfer_id = 1;
+}
+
+// Sent by EITHER side to abort a transfer. The receiver deletes its temp part on receipt/decline.
+message FileCancel {
+  string transfer_id = 1;
+  string reason = 2;        // short human/diagnostic reason (may be empty); never file content
 }
