@@ -90,6 +90,13 @@ enum DebugSnapshot {
             }
             return
         }
+        if CommandLine.arguments.contains("--denied-plugin-snapshot") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                performDeniedPlugin()
+            }
+            return
+        }
         if CommandLine.arguments.contains("--updater-snapshot") {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1))
@@ -189,10 +196,18 @@ enum DebugSnapshot {
         NSLog("COMPOTE_RECONNECTING_DIR=%@", out.path)
         for scheme in [ColorScheme.light, .dark] {
             let tag = scheme == .light ? "light" : "dark"
-            let app = AppState(); app.setConnectedDemo(live: false)   // remembered, offline → Reconnect
-            let view = connectedHub(app)
-            renderPolish(view, 760, 900, scheme,
+
+            // Primary: the RECONNECTING hub (P1 item 9 / item 2) — amber "Reconnecting…" banner, dimmed
+            // battery, "Reconnect to open" plugin rows, and the mirrored notifications marked "Last
+            // synced" (stale) so a non-technical user never trusts them as current.
+            let reconnecting = AppState(); reconnecting.setReconnectingDemo()
+            renderPolish(connectedHub(reconnecting), 760, 1180, scheme,
                          to: out.appendingPathComponent("reconnecting-macos-\(tag).png"))
+
+            // Variant: the paired-OFFLINE hub — gray "Offline" banner + the Reconnect affordance.
+            let offline = AppState(); offline.setConnectedDemo(live: false)
+            renderPolish(connectedHub(offline), 760, 900, scheme,
+                         to: out.appendingPathComponent("reconnecting-macos-offline-\(tag).png"))
         }
         NSApp.terminate(nil)
     }
@@ -370,6 +385,27 @@ enum DebugSnapshot {
                 .environment(messages)
             renderPolish(view, 760, 520, scheme,
                          to: out.appendingPathComponent("plugin-empty-messages-macos-\(tag).png"))
+        }
+        NSApp.terminate(nil)
+    }
+
+    /// Denied-state deliverable render (P1 item 9): a plugin window whose capability the phone isn't
+    /// sharing — the recovery "Messages are off on your phone — turn it on" state (NOT a blank list),
+    /// distinct from the empty state. A pristine (disabled) `MessagesModel` resolves to `.denied`.
+    /// Light + dark; plus a Photos-denied variant to evidence the shared `PluginDeniedState` sibling.
+    @MainActor private static func performDeniedPlugin() {
+        let out = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        NSLog("COMPOTE_DENIED_PLUGIN_DIR=%@", out.path)
+        for scheme in [ColorScheme.light, .dark] {
+            let tag = scheme == .light ? "light" : "dark"
+
+            let messages = MessagesModel()   // pristine: enabled == false → denied recovery state
+            renderPolish(MessagesView(peerName: "Rey's Pixel 8").environment(messages), 760, 520, scheme,
+                         to: out.appendingPathComponent("plugin-denied-messages-macos-\(tag).png"))
+
+            let photos = PhotoGalleryModel()   // pristine: enabled == false → denied recovery state
+            renderPolish(PhotoGalleryView(peerName: "Rey's Pixel 8").environment(photos), 760, 520, scheme,
+                         to: out.appendingPathComponent("plugin-denied-photos-macos-\(tag).png"))
         }
         NSApp.terminate(nil)
     }

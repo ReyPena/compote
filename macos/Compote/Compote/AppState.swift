@@ -58,6 +58,10 @@ struct MirroredNotification: Equatable, Sendable, Identifiable {
     var text: String
     /// Phone wall-clock post time (from `posted_at_ms`), or the arrival time if unset.
     var time: Date
+    /// Unread/new since the user last looked at the hub — drives a small warm-amber attention pip
+    /// (P2 item 5). A freshly-mirrored notification is unread; it clears when the user views the hub
+    /// or dismisses it. NEVER a primary/fill — the pip is the ONLY use of the attention amber.
+    var unread: Bool = true
 }
 
 /// Progress + lifecycle of the single in-flight file transfer (MVP: one at a time), held in MEMORY
@@ -321,6 +325,18 @@ final class AppState {
         recentNotifications.removeAll { $0.key == key }
     }
 
+    /// The user looked at the Connected hub — clear the "new" attention pips (P2 item 5). Content is
+    /// untouched; only the unread flag is cleared, so the amber pip is a one-shot "look here" glint.
+    func markNotificationsRead() {
+        guard recentNotifications.contains(where: { $0.unread }) else { return }
+        recentNotifications = recentNotifications.map {
+            var n = $0; n.unread = false; return n
+        }
+    }
+
+    /// Count of unread/new mirrored notifications (drives, e.g., the hub section's attention affordance).
+    var unreadNotificationCount: Int { recentNotifications.filter(\.unread).count }
+
     /// The user asked the phone to enable a capability from the shares panel (a `CapabilityRequest`
     /// was sent). Records the transient "Asked…" state — NOT Active. A no-op if the phone has already
     /// confirmed the capability (it's Active), so a redundant ask never downgrades a live capability.
@@ -441,9 +457,30 @@ final class AppState {
             time: now.addingTimeInterval(-900)))
         noteNotification(MirroredNotification(key: "n2", app: "Gmail", title: "Dr. Ramirez",
             text: "Your appointment is confirmed for Friday at 2:00 PM",
-            time: now.addingTimeInterval(-260)))
+            time: now.addingTimeInterval(-260), unread: false))
         noteNotification(MirroredNotification(key: "n1", app: "Messages", title: "Alex",
             text: "Are we still on for lunch tomorrow?", time: now.addingTimeInterval(-40)))
+    }
+
+    /// Drives the Connected hub in the RECONNECTING state for the snapshot / self-test: a remembered
+    /// peer whose live session dropped and is being re-dialed (`.connecting`). The last-synced
+    /// capabilities + a few mirrored notifications are retained so the amber "Reconnecting…" banner +
+    /// the dimmed/"last synced" affordance can be shown over stale data (P1 item 9 / item 2).
+    func setReconnectingDemo() {
+        device = ConnectedDevice(
+            name: "Rey's Pixel 8", manufacturer: "Google", model: "Pixel 8",
+            capabilities: [Capability.battery, Capability.ping])
+        session = .connecting(name: "Rey's Pixel 8")
+        battery = BatteryReading(level: 76, charging: false, low: false)
+        // Capabilities that were live before the drop — shown as last-synced (not re-negotiated yet).
+        updateEnabledCapabilities([Capability.battery, Capability.ping, Capability.notifications,
+                                   Capability.messages, Capability.photos])
+        let now = Date()
+        noteNotification(MirroredNotification(key: "r2", app: "Slack", title: "#design",
+            text: "Maya: pushed the new glass tokens — take a look", time: now.addingTimeInterval(-600),
+            unread: false))
+        noteNotification(MirroredNotification(key: "r1", app: "Messages", title: "Alex",
+            text: "Are we still on for lunch tomorrow?", time: now.addingTimeInterval(-90)))
     }
 
     /// Drives the Connected screen's file-transfer card for the snapshot / self-test: a representative

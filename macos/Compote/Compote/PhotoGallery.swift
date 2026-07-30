@@ -56,12 +56,58 @@ struct PhotoGridItem: Identifiable, Equatable, Sendable {
     }
     #endif
 
+    /// Capture date, or nil when the phone didn't report a timestamp.
+    var takenDate: Date? { takenAtMs > 0 ? Date(timeIntervalSince1970: Double(takenAtMs) / 1000) : nil }
+
+    /// Stable per-day grouping key for the date section headers — start-of-day epoch seconds, or a
+    /// sentinel for undated items (they bucket together under "Date unknown"). Uses the current calendar.
+    var dayKey: Int64 { PhotoDay.key(forMs: takenAtMs) }
+
     /// `m:ss` (or `h:mm:ss`) duration label for a video cell, or nil for a still.
     var durationLabel: String? {
         guard isVideo, durationMs > 0 else { return isVideo ? "" : nil }
         let total = Int(durationMs / 1000)
         let s = total % 60, m = (total / 60) % 60, h = total / 3600
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+}
+
+/// A rendered date section for the gallery grid (a day header + its photos, newest-first). Purely a
+/// projection of the loaded `items` — never persisted.
+struct PhotoDaySection: Identifiable, Equatable, Sendable {
+    var id: Int64 { key }
+    /// Start-of-day epoch seconds, or `PhotoDay.undatedKey` for the undated bucket.
+    let key: Int64
+    /// The human header ("Today" / "Yesterday" / "July 12" / "July 12, 2025" / "Date unknown").
+    let label: String
+    let items: [PhotoGridItem]
+}
+
+/// Calendar helpers for the Photos date section headers (P2 item 10) — pure + `nonisolated` so the
+/// self-test can assert the day-key grouping and the header labels without SwiftUI.
+enum PhotoDay {
+    /// Sentinel key for items the phone gave no timestamp for (they group last, under "Date unknown").
+    static let undatedKey: Int64 = .min
+
+    /// The start-of-day grouping key for a capture time in millis (or the sentinel when unset).
+    static func key(forMs ms: Int64) -> Int64 {
+        guard ms > 0 else { return undatedKey }
+        let date = Date(timeIntervalSince1970: Double(ms) / 1000)
+        let start = Calendar.current.startOfDay(for: date)
+        return Int64(start.timeIntervalSince1970)
+    }
+
+    /// The header label for a grouping key: "Today" / "Yesterday" / "MMMM d" (this year) / "MMMM d, yyyy".
+    static func label(forKey key: Int64, now: Date = Date()) -> String {
+        guard key != undatedKey else { return "Date unknown" }
+        let date = Date(timeIntervalSince1970: Double(key))
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "Today" }
+        if cal.isDateInYesterday(date) { return "Yesterday" }
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate(cal.isDate(date, equalTo: now, toGranularity: .year)
+                                             ? "MMMMd" : "MMMMd yyyy")
+        return f.string(from: date)
     }
 }
 
@@ -96,6 +142,19 @@ final class PhotoGalleryModel {
     private(set) var isLoadingPage = false
     /// Whether the phone currently shares photos — the gallery is inert (no requests, no state) off.
     private(set) var enabled = false
+
+    /// The loaded `items` grouped into date sections (newest-first, order-preserving), for the grid's
+    /// day headers (P2 item 10). Computed so the self-test can assert the grouping directly.
+    var sections: [PhotoDaySection] {
+        var order: [Int64] = []
+        var buckets: [Int64: [PhotoGridItem]] = [:]
+        for item in items {
+            let key = item.dayKey
+            if buckets[key] == nil { order.append(key) }
+            buckets[key, default: []].append(item)
+        }
+        return order.map { PhotoDaySection(key: $0, label: PhotoDay.label(forKey: $0), items: buckets[$0] ?? []) }
+    }
 
     /// Opaque continuation for the next page; empty ⇒ no more pages.
     private var nextCursor = ""
@@ -274,12 +333,15 @@ final class PhotoGalleryModel {
             .systemBlue, .systemRed, .systemYellow, .systemBrown, .systemMint, .systemCyan,
             .systemGray, .systemTeal, .systemIndigo, .systemPink,
         ]
+        // Space captures ~5h apart back from now, so the grid spans a few days and the date section
+        // headers read "Today" / "Yesterday" / an older date in snapshots + the live app.
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         for i in 0..<palette.count {
             let isVideo = (i == 2 || i == 9)
             let item = PhotoGridItem(
                 id: "demo-\(i)",
                 name: isVideo ? "clip-\(i).mp4" : "IMG_\(1000 + i).jpg",
-                takenAtMs: Int64(1_700_000_000_000 - i * 3_600_000),
+                takenAtMs: nowMs - Int64(i) * 5 * 3_600_000,
                 size: Int64(2_000_000 + i * 130_000),
                 mime: isVideo ? "video/mp4" : "image/jpeg",
                 width: 4032, height: 3024,

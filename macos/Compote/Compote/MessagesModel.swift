@@ -12,6 +12,47 @@ protocol MessageSending: AnyObject {
     func sendMessageRequest(_ env: CompoteEnvelope)
 }
 
+/// Heuristic one-time-code / verification detection for the conversation-LIST snippet only (P2
+/// privacy polish). The thread view still shows the full body — this only stops a 2FA code from
+/// sitting in plain view in the list (and, by extension, anywhere the list is glanced at over a
+/// shoulder). Deliberately simple + conservative: a keyword ("code"/"verification"/…) alongside a
+/// short digit run, OR a very short digit-heavy body (e.g. "G-483920"). Pure + `nonisolated` so the
+/// self-test can assert the branch without SwiftUI. NEVER logs the body.
+enum SmsPrivacy {
+    private static let keywords = [
+        "code", "verification", "verify", "one-time", "one time", "otp", "passcode",
+        "2fa", "authentication", "auth code", "security code",
+    ]
+
+    /// Whether `body` looks like a one-time code / verification message whose snippet should be masked.
+    static func isLikelyOTP(_ body: String) -> Bool {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let lower = trimmed.lowercased()
+        let hasKeyword = keywords.contains { lower.contains($0) }
+        // A 4–8 digit standalone run reads as a code (bounded so phone numbers / long ids don't trip it).
+        let hasCodeRun = trimmed.range(of: "(^|[^0-9])[0-9]{4,8}([^0-9]|$)",
+                                       options: .regularExpression) != nil
+        if hasKeyword && hasCodeRun { return true }
+        // A very short, digit-dominant body on its own (e.g. "483920" or "G-483920") is almost always a code.
+        let digits = trimmed.filter(\.isNumber).count
+        if trimmed.count <= 12, digits >= 4, Double(digits) / Double(trimmed.count) >= 0.5 { return true }
+        return false
+    }
+
+    /// The list snippet to show: the real snippet, or a masked stand-in when it looks like a code.
+    /// Keeps a keyword hint ("Verification code") when present so the row still reads meaningfully,
+    /// else a neutral "••• code".
+    static func listSnippet(_ snippet: String) -> String {
+        guard isLikelyOTP(snippet) else { return snippet }
+        let lower = snippet.lowercased()
+        if lower.contains("verification") || lower.contains("verify") { return "Verification code" }
+        if lower.contains("code") || lower.contains("otp") || lower.contains("passcode")
+            || lower.contains("2fa") || lower.contains("authentication") { return "One-time code" }
+        return "••• code"
+    }
+}
+
 /// One conversation summary row — a UI projection of a wire `SmsConversation` (PROTOCOL.md §8.9).
 /// `id` is the opaque phone-local `thread_id` (never a filesystem path, never logged). Held in MEMORY
 /// ONLY — conversations are HIGHLY sensitive (SMS previews + 2FA codes) and are NEVER persisted.

@@ -72,6 +72,94 @@ extension View {
     }
 }
 
+// MARK: - Plugin content state (denied vs empty vs loading vs content) — P1 item 9
+
+/// The four mutually-exclusive states a plugin window (Messages/Photos/Contacts) can be in, resolved
+/// from three pure inputs so a non-technical user is never shown the WRONG reassurance:
+///   • `.denied`  — the phone isn't sharing this capability (turned off / not granted). Show a
+///     recovery instruction ("turn it on on your phone"), NEVER a blank "no data" list.
+///   • `.loading` — the capability is on and the first page is still in flight.
+///   • `.empty`   — the capability is on and the fetch settled with nothing ("no data yet").
+///   • `.content` — there is data to render.
+/// Denied takes precedence: an off capability clears its data, so "off" must read as "turn it on",
+/// not "you have no messages". Kept as a pure, `nonisolated`, `Equatable` value so the self-test can
+/// assert every branch without SwiftUI.
+enum PluginContentState: Equatable, Sendable {
+    case denied, loading, empty, content
+
+    /// - Parameters:
+    ///   - enabled: the phone currently shares this capability (the plugin model's `enabled`).
+    ///   - loading: a first-page request is in flight with nothing shown yet.
+    ///   - hasData: there is at least one row/item to render.
+    static func resolve(enabled: Bool, loading: Bool, hasData: Bool) -> PluginContentState {
+        if !enabled { return .denied }   // off ⇒ "turn it on", never "no data".
+        if hasData { return .content }
+        return loading ? .loading : .empty
+    }
+}
+
+/// Live-vs-reconnecting-vs-offline freshness of the paired link, so mirrored data is never silently
+/// trusted as current. A pure projection of `ConnectionState` (like the menu-bar glyph): the hub shows
+/// an amber "Reconnecting…" / gray "Offline" banner and dims mirrored panels whenever `isStale`.
+/// `degraded` is a live-but-impaired link (data still flows) — amber caution, but NOT stale.
+enum LinkFreshness: Equatable, Sendable {
+    case live, reconnecting, degraded, offline
+
+    init(_ state: ConnectionState) {
+        switch state {
+        case .connected:              self = .live
+        case .connecting:             self = .reconnecting
+        case .degraded:               self = .degraded
+        case .pairedOffline, .unpaired: self = .offline
+        }
+    }
+
+    /// True when the mirrored data on screen may be out of date (link not live). Drives the stale
+    /// dimming + "last synced" affordance. `degraded` still carries live data, so it is NOT stale.
+    var isStale: Bool { self == .reconnecting || self == .offline }
+
+    /// Whether to surface the top-of-hub freshness banner (anything but a clean live link).
+    var showsBanner: Bool { self != .live }
+
+    /// Amber for reconnecting/degraded (caution), gray for offline (merely away — not an error).
+    var tint: Color {
+        switch self {
+        case .live:                       return Compote.Palette.statusConnected
+        case .reconnecting, .degraded:    return Compote.Palette.statusAmber
+        case .offline:                    return Compote.Palette.statusOffline
+        }
+    }
+
+    /// SF Symbol reinforcing the banner label (never color-alone, §3).
+    var symbolName: String {
+        switch self {
+        case .live:          return "checkmark.circle.fill"
+        case .reconnecting:  return "arrow.triangle.2.circlepath"
+        case .degraded:      return "exclamationmark.triangle.fill"
+        case .offline:       return "pause.circle.fill"
+        }
+    }
+
+    var bannerTitle: String {
+        switch self {
+        case .live:          return "Live"
+        case .reconnecting:  return "Reconnecting…"
+        case .degraded:      return "Connection degraded"
+        case .offline:       return "Offline"
+        }
+    }
+
+    /// The reassurance line — tells the user the info below is the LAST SYNCED snapshot, not live.
+    func bannerDetail(peerName: String) -> String {
+        switch self {
+        case .live:          return ""
+        case .reconnecting:  return "Showing the last info synced from \(peerName) until the link is back."
+        case .degraded:      return "The link is slow right now — updates from \(peerName) may lag."
+        case .offline:       return "Showing the last info synced from \(peerName). Reconnect to update."
+        }
+    }
+}
+
 // MARK: - Plugin discoverability + empty/loading states (A5, A6)
 
 /// A tappable plugin entry row on the Connected hub: an icon + title + subtitle with a trailing
@@ -149,6 +237,42 @@ struct PluginEmptyState: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title). \(message)")
+    }
+}
+
+/// A clear, centered RECOVERY state for a plugin window whose capability the phone isn't sharing
+/// (turned off / permission not granted) — the sibling of `PluginEmptyState` (P1 item 9). Distinct
+/// from empty ("no data") on purpose: it tells the user WHAT TO DO ("turn it on on your phone")
+/// instead of implying they simply have no messages/photos/contacts. A neutral plugin glyph with a
+/// small warm-amber "needs your attention on the phone" badge (amber = caution, never red/error).
+struct PluginDeniedState: View {
+    let icon: String
+    let title: String
+    let message: String
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 40))
+                .foregroundStyle(.tertiary)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 17))
+                        .foregroundStyle(Compote.Palette.statusAmber)
+                        .background(Circle().fill(Compote.Palette.pageBackground).padding(1))
+                        .offset(x: 6, y: 4)
+                }
+                .accessibilityHidden(true)
+            Text(title).font(.title3.weight(.semibold))
+            Text(message)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)

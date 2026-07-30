@@ -45,22 +45,30 @@ struct MessagesView: View {
     @Environment(MessagesModel.self) private var model
     @Environment(\.compoteSnapshotMode) private var snapshotMode
 
-    /// The window is still fetching its first page and has nothing to show yet.
-    private var isInitialLoading: Bool { model.conversations.isEmpty && model.isLoadingConversations }
-    /// The fetch settled with no conversations — show a friendly empty state, not a blank window.
-    private var isEmpty: Bool { model.conversations.isEmpty && !model.isLoadingConversations }
+    /// Denied ("Messages off on the phone") vs loading vs empty ("no texts") vs content — resolved
+    /// once so the window never shows the wrong reassurance (P1 item 9).
+    private var contentState: PluginContentState {
+        PluginContentState.resolve(enabled: model.enabled,
+                                   loading: model.isLoadingConversations,
+                                   hasData: !model.conversations.isEmpty)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
-            if isInitialLoading {
+            switch contentState {
+            case .denied:
+                PluginDeniedState(icon: "message",
+                                  title: "Messages are off on your phone",
+                                  message: "Turn on Messages in Compote on \(peerName) to read and reply to texts here.")
+            case .loading:
                 PluginLoadingState(label: "Loading messages…")
-            } else if isEmpty {
+            case .empty:
                 PluginEmptyState(icon: "message",
                                  title: "No messages yet",
                                  message: "Texts from \(peerName) will show up here.")
-            } else {
+            case .content:
                 HStack(spacing: 0) {
                     conversationColumn
                         .frame(width: 260)
@@ -141,7 +149,9 @@ struct MessagesView: View {
                         .font(.caption2).foregroundStyle(.tertiary).monospacedDigit()
                 }
                 HStack(spacing: 6) {
-                    Text(conversation.snippet.isEmpty ? " " : conversation.snippet)
+                    // Privacy: mask a one-time-code / verification body in the LIST snippet (the thread
+                    // view still shows it in full). A 2FA code should never sit in plain view in the list.
+                    Text(listSnippet(conversation))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     Spacer(minLength: 0)
                     if conversation.unreadCount > 0 { unreadBadge(conversation.unreadCount) }
@@ -180,10 +190,17 @@ struct MessagesView: View {
             .background(Compote.Palette.statusConnected, in: .capsule)
     }
 
+    /// The list snippet with a one-time code masked (empty snippets render a blank line placeholder).
+    private func listSnippet(_ conversation: SmsConversationRow) -> String {
+        conversation.snippet.isEmpty ? " " : SmsPrivacy.listSnippet(conversation.snippet)
+    }
+
     private func rowAccessibility(_ conversation: SmsConversationRow) -> String {
         var s = conversation.title
         if conversation.unreadCount > 0 { s += ", \(conversation.unreadCount) unread" }
-        if !conversation.snippet.isEmpty { s += ". \(conversation.snippet)" }
+        // VoiceOver reads the same masked snippet as the visible row — never the raw code.
+        let snippet = conversation.snippet.isEmpty ? "" : SmsPrivacy.listSnippet(conversation.snippet)
+        if !snippet.isEmpty { s += ". \(snippet)" }
         return s
     }
 

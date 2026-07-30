@@ -44,6 +44,9 @@ struct ContactsView: View {
     @Environment(\.compoteSnapshotMode) private var snapshotMode
     @State private var searchText = ""
 
+    /// The phone isn't sharing contacts (off / not granted) — show a recovery instruction, not a
+    /// blank list (P1 item 9). Takes precedence over loading/empty even mid-search.
+    private var isDenied: Bool { !model.enabled }
     /// Still fetching the first page with nothing yet (and no active search).
     private var isInitialLoading: Bool { model.contacts.isEmpty && model.isLoading && model.query.isEmpty }
     /// The fetch settled with no contacts at all — a friendly empty state, not a blank window. (A
@@ -55,7 +58,11 @@ struct ContactsView: View {
         VStack(spacing: 0) {
             header
             Divider()
-            if isInitialLoading {
+            if isDenied {
+                PluginDeniedState(icon: "person.crop.circle",
+                                  title: "Contacts are off on your phone",
+                                  message: "Turn on Contacts in Compote on \(peerName) to browse them here.")
+            } else if isInitialLoading {
                 PluginLoadingState(label: "Loading contacts…")
             } else if isEmpty {
                 PluginEmptyState(icon: "person.crop.circle",
