@@ -28,9 +28,38 @@ enum NotificationsSelfTest {
     @MainActor private static func perform() async {
         gatingUnit()
         listUnit()
+        clearPurgesNativeCenter()
         await routeAndPost()
         await dismissRoundTrip()
         NSLog("COMPOTE_NOTIFICATIONS_SELFTEST=DONE")
+    }
+
+    // MARK: - A2) Privacy sweep: clearing the list purges delivered NC banners (off / forget / reset)
+
+    @MainActor private static func clearPurgesNativeCenter() {
+        let app = AppState()
+        let presenter = FakePresenter()
+        // The exact wiring OnboardingModel installs: a list clear → purge our NC banners.
+        app.onMirroredNotificationsCleared = { presenter.removeAllMirrored() }
+
+        app.setConnectedDemo(live: true)
+        app.updateEnabledCapabilities([Capability.notifications, Capability.battery, Capability.ping])
+        app.noteNotification(sample(key: "k1"))
+        presenter.present(sample(key: "k1"))   // mirror the native post the app would make
+
+        // Capability toggled OFF → list cleared AND the presenter purged.
+        app.updateEnabledCapabilities([Capability.battery, Capability.ping])
+        check("clear.purge-on-capability-off", presenter.removeAllMirroredCount == 1)
+        check("clear.list-empty-on-off", app.recentNotifications.isEmpty)
+
+        // Forget → another purge.
+        app.peerForgotten()
+        check("clear.purge-on-forget", presenter.removeAllMirroredCount == 2)
+
+        // Fresh connect (resets the list) → another purge.
+        app.peerConnected(ConnectedDevice(name: "Pixel 8", manufacturer: "Google", model: "Pixel 8",
+                                          capabilities: [Capability.battery, Capability.ping]))
+        check("clear.purge-on-fresh-connect", presenter.removeAllMirroredCount == 3)
     }
 
     // MARK: - A) Capability gating: nothing retained/shown when notifications is off
@@ -173,6 +202,7 @@ private final class FakePresenter: NotificationPresenting, @unchecked Sendable {
     private let lock = NSLock()
     private var _presented: [String] = []
     private var _removed: [String] = []
+    private var _removeAllMirroredCount = 0
     var onDismiss: (@Sendable (String) -> Void)?
 
     func requestAuthorization() {}
@@ -180,9 +210,11 @@ private final class FakePresenter: NotificationPresenting, @unchecked Sendable {
         lock.lock(); _presented.append(notification.key); lock.unlock()
     }
     func remove(key: String) { lock.lock(); _removed.append(key); lock.unlock() }
+    func removeAllMirrored() { lock.lock(); _removeAllMirroredCount += 1; lock.unlock() }
 
     var presented: [String] { lock.lock(); defer { lock.unlock() }; return _presented }
     var removed: [String] { lock.lock(); defer { lock.unlock() }; return _removed }
+    var removeAllMirroredCount: Int { lock.lock(); defer { lock.unlock() }; return _removeAllMirroredCount }
 }
 
 /// In-memory `FrameTransport` that BLOCKS `readFrame` (no queued frames) until `close()`, so the

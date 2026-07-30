@@ -89,18 +89,34 @@ final class OnboardingModel {
     /// App-level state to publish device info / battery / status into. Set once by `CompoteApp` after
     /// construction (weak to avoid a retain cycle; `AppState` outlives this model). Nil in the offscreen
     /// snapshot path, where AppState is injected directly.
-    @ObservationIgnored weak var appState: AppState?
+    @ObservationIgnored weak var appState: AppState? {
+        didSet {
+            // Privacy sweep: when AppState clears its in-memory mirrored list (notifications toggled
+            // off / forget / fresh connect), also purge the delivered macOS Notification Center
+            // banners we posted. Uses `_notifier?` so it never force-creates the presenter.
+            appState?.onMirroredNotificationsCleared = { [weak self] in self?._notifier?.removeAllMirrored() }
+        }
+    }
 
     /// The persistent post-pair control channel, or nil when offline / no channel (loopback). Owned
     /// here so a Disconnect / Forget / reconnect can tear it down and rebuild it. `@ObservationIgnored`:
     /// it is imperative session plumbing, not observable UI state.
     @ObservationIgnored private var liveSession: LiveSession?
 
+    /// Backing store for the lazily-created presenter. Optional (not `lazy`) so the privacy sweep can
+    /// no-op via `_notifier?` when nothing was ever posted — never force-creating the presenter (and
+    /// thus never touching `UNUserNotificationCenter`) just to remove nothing.
+    @ObservationIgnored private var _notifier: NotificationPresenting?
+
     /// Native macOS notification presenter for mirrored phone notifications. Created lazily on first
     /// use (the first mirrored notification / the first time the phone shares notifications) so a
-    /// normal launch never touches `UNUserNotificationCenter` until it's needed. `@ObservationIgnored`
-    /// — imperative plumbing, not observable UI state.
-    @ObservationIgnored private lazy var notifier: NotificationPresenting = makeNotifier()
+    /// normal launch never touches `UNUserNotificationCenter` until it's needed.
+    private var notifier: NotificationPresenting {
+        if let existing = _notifier { return existing }
+        let created = makeNotifier()
+        _notifier = created
+        return created
+    }
 
     private func makeNotifier() -> NotificationPresenting {
         let mirror = UserNotificationMirror()

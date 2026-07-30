@@ -18,6 +18,10 @@ protocol NotificationPresenting: AnyObject {
     func present(_ notification: MirroredNotification)
     /// Remove any delivered and pending native notification for this key.
     func remove(key: String)
+    /// Purge EVERY delivered/pending native notification this presenter has posted — the privacy
+    /// sweep on notifications-capability-off / forget / fresh connect. Scoped strictly to the
+    /// mirrored identifiers (never touches unrelated apps' notifications).
+    func removeAllMirrored()
 }
 
 /// Bridges mirrored phone notifications to macOS Notification Center via `UNUserNotificationCenter`,
@@ -36,6 +40,9 @@ final class UserNotificationMirror: NSObject, NotificationPresenting, UNUserNoti
     private let lock = NSLock()
     private var _onDismiss: (@Sendable (String) -> Void)?
     private var authRequested = false
+    /// Identifiers we've posted, so `removeAllMirrored()` can purge exactly our banners (and nothing
+    /// else) from Notification Center. Guarded by `lock`.
+    private var postedKeys: Set<String> = []
 
     var onDismiss: (@Sendable (String) -> Void)? {
         get { lock.lock(); defer { lock.unlock() }; return _onDismiss }
@@ -68,13 +75,25 @@ final class UserNotificationMirror: NSObject, NotificationPresenting, UNUserNoti
         if !notification.title.isEmpty && !notification.app.isEmpty { content.subtitle = notification.app }
         content.threadIdentifier = notification.app
         content.categoryIdentifier = Self.categoryID
+        lock.lock(); postedKeys.insert(notification.key); lock.unlock()
         let request = UNNotificationRequest(identifier: notification.key, content: content, trigger: nil)
         center.add(request)   // fire-and-forget; a denied authorization simply no-ops.
     }
 
     func remove(key: String) {
+        lock.lock(); postedKeys.remove(key); lock.unlock()
         center.removeDeliveredNotifications(withIdentifiers: [key])
         center.removePendingNotificationRequests(withIdentifiers: [key])
+    }
+
+    func removeAllMirrored() {
+        lock.lock()
+        let keys = Array(postedKeys)
+        postedKeys.removeAll()
+        lock.unlock()
+        guard !keys.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: keys)
+        center.removePendingNotificationRequests(withIdentifiers: keys)
     }
 
     // MARK: - UNUserNotificationCenterDelegate (called off-main)

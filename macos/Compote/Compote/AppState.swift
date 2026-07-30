@@ -139,6 +139,12 @@ final class AppState {
     /// nothing mirrors or is retained when this is false (PROTOCOL.md §8.3).
     var notificationsEnabled: Bool { (enabledCapabilities ?? []).contains(Capability.notifications) }
 
+    /// Fired whenever the in-memory mirrored list is CLEARED for privacy (notifications capability
+    /// toggled off, a fresh connect resets, or forget). The owner uses it to also purge the matching
+    /// delivered/pending macOS Notification Center banners so mirrored content can't linger in NC
+    /// after the user disabled it. AppState stays NC-agnostic — it just announces the clear.
+    @ObservationIgnored var onMirroredNotificationsCleared: (() -> Void)?
+
     /// The capability id the peer uses to stream battery reports (PROTOCOL.md §8). Present in the
     /// negotiated set iff the Mac advertised `battery` incoming and the phone advertised it outgoing.
     static let batteryCapability = Capability.battery
@@ -183,6 +189,7 @@ final class AppState {
         enabledCapabilities = nil
         requestedCapabilities = []
         recentNotifications = []   // a fresh session starts with no mirrored content.
+        onMirroredNotificationsCleared?()   // purge any lingering NC banners from a prior session.
         if !device.capabilities.contains(Self.batteryCapability) { battery = nil }
     }
 
@@ -197,8 +204,12 @@ final class AppState {
     func updateEnabledCapabilities(_ capabilities: Set<String>) {
         enabledCapabilities = capabilities
         requestedCapabilities.subtract(capabilities)
-        // Privacy: if the phone stopped sharing notifications, drop any mirrored content at once.
-        if !capabilities.contains(Capability.notifications) { recentNotifications.removeAll() }
+        // Privacy: if the phone stopped sharing notifications, drop any mirrored content at once —
+        // both the in-memory list and (via the hook) the delivered macOS Notification Center banners.
+        if !capabilities.contains(Capability.notifications) {
+            recentNotifications.removeAll()
+            onMirroredNotificationsCleared?()
+        }
     }
 
     /// A mirrored notification posted/updated on the phone (PROTOCOL.md `Notification`). Held in
@@ -258,6 +269,7 @@ final class AppState {
         enabledCapabilities = nil
         requestedCapabilities = []
         recentNotifications = []
+        onMirroredNotificationsCleared?()   // purge delivered NC banners on unpair (privacy).
     }
 
     // MARK: - Version (read from the bundle Info.plist, never hardcoded in Swift)
