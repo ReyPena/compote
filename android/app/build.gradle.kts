@@ -1,6 +1,39 @@
+import com.android.build.api.artifact.SingleArtifact
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+/**
+ * SF-5: the `play` flavor is a hard release-gate — its merged manifest must carry ZERO SMS
+ * permissions and NO SMS receiver (PROTOCOL.md §8.9). This task reads the variant's PROCESSED merged
+ * manifest (via the AGP artifact API, so no brittle hardcoded path) and FAILS the build if any SMS
+ * permission (READ_SMS/RECEIVE_SMS/SEND_SMS) or the SmsReceiver leaked into a `play` build — e.g. a
+ * future edit that moves an SMS entry into `src/main`. Wired below onto `check` for the play variants.
+ */
+abstract class VerifyNoSmsTask : DefaultTask() {
+    @get:org.gradle.api.tasks.InputFile
+    abstract val mergedManifest: org.gradle.api.file.RegularFileProperty
+
+    @org.gradle.api.tasks.TaskAction
+    fun verify() {
+        val manifest = mergedManifest.get().asFile
+        val text = manifest.readText()
+        val forbidden = listOf(
+            "android.permission.READ_SMS",
+            "android.permission.RECEIVE_SMS",
+            "android.permission.SEND_SMS",
+            "SmsReceiver",
+        )
+        val found = forbidden.filter { text.contains(it) }
+        if (found.isNotEmpty()) {
+            throw org.gradle.api.GradleException(
+                "SF-5 gate: the `play` flavor merged manifest must be SMS-free but contains ${found} " +
+                    "(${manifest.absolutePath}). SMS entries belong in src/full ONLY (PROTOCOL.md §8.9).",
+            )
+        }
+    }
 }
 
 android {
@@ -33,6 +66,19 @@ android {
         create("full") {
             dimension = "distribution"
         }
+    }
+}
+
+// SF-5: register the SMS gate for every `play` variant and wire it into the normal `check` path.
+// Depending on the MERGED_MANIFEST artifact makes Gradle process the play manifest as needed, so the
+// gate has real teeth (it fails if SMS were ever added to a play build) without a hardcoded path.
+androidComponents {
+    onVariants(selector().withFlavor("distribution" to "play")) { variant ->
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        val verify = tasks.register("verify${name}HasNoSms", VerifyNoSmsTask::class.java) {
+            mergedManifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+        }
+        tasks.named("check").configure { dependsOn(verify) }
     }
 }
 

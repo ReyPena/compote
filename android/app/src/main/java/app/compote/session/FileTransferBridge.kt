@@ -8,6 +8,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import app.compote.protocol.gen.Envelope
+import app.compote.transport.PartSweeper
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -47,13 +48,29 @@ public object FileTransferBridge {
         if (controller != null) return
         val ctx = context.applicationContext
         appContext = ctx
-        val staging = File(ctx.cacheDir, "compote-files").toPath()
+        val staging = stagingDirOf(ctx)
         val store = MediaStoreFileStore(ctx, staging)
         controller = FileTransferController(
             stagingDir = staging,
             store = store,
             onUpdate = { list -> latest = list; listener?.invoke(list) },
         ).also { it.setCapabilityEnabled(capabilityEnabled) }
+        // SF-1: no transfer can span a process launch, so every `.part` present is a stale carcass of
+        // an interrupted transfer — sweep them off-main before anything can leave plaintext at rest.
+        setup.execute { runCatching { PartSweeper.purge(staging) } }
+    }
+
+    /** App-cache staging dir (NOT world-readable) — the single source of truth for its location. */
+    private fun stagingDirOf(ctx: Context): java.nio.file.Path = File(ctx.cacheDir, "compote-files").toPath()
+
+    /**
+     * VM Forget/unpair: purge ALL staged `.part` partials off-main. Resume across a re-pair is
+     * impossible, so any retained partial is dead weight — sensitive plaintext that must not survive
+     * Forget. No-op before [init].
+     */
+    public fun purgePartials() {
+        val ctx = appContext ?: return
+        setup.execute { runCatching { PartSweeper.purge(stagingDirOf(ctx)) } }
     }
 
     /** VM: adopt the live session sender on connect, or clear it (null) on disconnect/drop/teardown. */
