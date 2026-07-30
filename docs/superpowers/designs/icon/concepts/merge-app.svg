@@ -1,0 +1,45 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <title>Compote icon — "Merge" (phone + Mac fusing into one), designer-revised</title>
+  <desc>Two distinct teal tones so the overlap reads as two devices; Mac form has a screen bezel + base
+        so it reads as a display next to the portrait phone; amber reduced to one small large-size-only
+        highlight; forms enlarged in the safe area; seam is a light knockout, not a stripe.</desc>
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F1F5F6"/>
+      <stop offset="1" stop-color="#E0E7E9"/>
+    </linearGradient>
+    <!-- phone = deeper teal -->
+    <linearGradient id="phone" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0E7C8C"/>
+      <stop offset="1" stop-color="#0B5F6C"/>
+    </linearGradient>
+    <!-- Mac = lighter cyan-teal -->
+    <linearGradient id="mac" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#46D2E2"/>
+      <stop offset="1" stop-color="#17A7BA"/>
+    </linearGradient>
+  </defs>
+
+  <!-- squircle frosted-neutral tile -->
+  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="url(#ground)"/>
+  <rect x="0" y="0" width="1024" height="520" rx="224" fill="#FFFFFF" opacity="0.30"/>
+
+  <!-- Mac: landscape screen + slim base, drawn first (behind) -->
+  <g>
+    <rect x="470" y="392" width="392" height="262" rx="40" fill="url(#mac)"/>
+    <rect x="556" y="654" width="220" height="34" rx="16" fill="url(#mac)"/>            <!-- base/deck -->
+    <rect x="520" y="430" width="300" height="150" rx="18" fill="#FFFFFF" opacity="0.16"/> <!-- screen inset -->
+  </g>
+
+  <!-- light knockout ring so the overlap reads as two separate devices -->
+  <rect x="316" y="252" width="248" height="520" rx="66" fill="url(#ground)"/>
+
+  <!-- Phone: portrait, deeper teal, in front -->
+  <g>
+    <rect x="332" y="268" width="216" height="488" rx="58" fill="url(#phone)"/>
+    <circle cx="440" cy="306" r="11" fill="#8FE9F2" opacity="0.85"/>                     <!-- camera cue -->
+  </g>
+
+  <!-- single soft gloss highlight (large-size only) -->
+  <circle cx="392" cy="330" r="70" fill="#FFFFFF" opacity="0.10"/>
+</svg>

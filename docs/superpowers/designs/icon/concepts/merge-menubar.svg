@@ -1,0 +1,15 @@
+<svg width="44" height="44" viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+  <title>Compote menu-bar template — "Merge" with negative-space seam knockout (monochrome)</title>
+  <desc>macOS strips color from template images and tints by state. A thin transparent knockout along the
+        seam keeps the two forms legible at 16px instead of blobbing into an L. If it still reads ambiguous
+        in on-device 16px testing, fall back to the Bridge "C + two dots" glyph.</desc>
+  <mask id="seam">
+    <rect x="0" y="0" width="44" height="44" fill="#fff"/>
+    <!-- knockout gap along the phone|Mac boundary -->
+    <rect x="21.4" y="14" width="1.8" height="18" rx="0.9" fill="#000"/>
+  </mask>
+  <g fill="#000000" mask="url(#seam)">
+    <rect x="13" y="9" width="10" height="26" rx="3"/>   <!-- phone (portrait) -->
+    <rect x="20" y="16" width="17" height="13" rx="3"/>  <!-- Mac (landscape) -->
+  </g>
+</svg>
