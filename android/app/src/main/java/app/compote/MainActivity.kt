@@ -34,6 +34,7 @@ import app.compote.pairing.DevScenariosScreen
 import app.compote.pairing.DiscoveringScreen
 import app.compote.pairing.ExpiredScreen
 import app.compote.pairing.IdentityChangedScreen
+import app.compote.pairing.KnownDeviceScreen
 import app.compote.pairing.MismatchScreen
 import app.compote.pairing.PairedScreen
 import app.compote.pairing.PairingFailedScreen
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
                             PairingScreen.SAS_CONFIRM -> SasConfirmScreen(vm)
                             PairingScreen.WAITING -> WaitingScreen(vm)
                             PairingScreen.PAIRED -> PairedScreen(vm)
+                            PairingScreen.KNOWN_DEVICE -> KnownDeviceScreen(vm)
                             PairingScreen.PERMISSION_HUB -> PermissionHubScreen(vm)
                             PairingScreen.TROUBLESHOOTER -> TroubleshooterScreen(vm)
                             PairingScreen.FAILED_MISMATCH -> MismatchScreen(vm)

@@ -519,15 +519,34 @@ fun DevScenariosScreen(vm: PairingViewModel) {
     }
 }
 
-/** A7 — Paired! Now shows the LIVE connection state and a Disconnect (confirm) affordance. */
+/** A7 — Paired! Just pinned: shows the LIVE state, Continue (→ permission hub), Disconnect, Forget. */
 @Composable
-fun PairedScreen(vm: PairingViewModel) {
+fun PairedScreen(vm: PairingViewModel) = ConnectedDeviceScreen(vm, showContinue = true)
+
+/**
+ * Known-device / relaunch landing (task §1). Reached WITHOUT re-running onboarding when a device is
+ * already remembered; the VM has kicked an auto-reconnect (discover → `.ready`-dial). Shows the
+ * remembered device immediately (offline until the reconnect lands), plus Reconnect (when offline),
+ * Disconnect (while live), and Forget. No "Continue" — the permission hub is a first-pair step.
+ */
+@Composable
+fun KnownDeviceScreen(vm: PairingViewModel) = ConnectedDeviceScreen(vm, showContinue = false)
+
+/**
+ * Shared connected-device body for the post-pair (A7) and relaunch known-device screens. Live status
+ * (CONNECTED → "Connected"; CONNECTING → "Reconnecting"; else "Paired · offline"), never color-alone
+ * (§3). Steady-state affordances (task §3): **Disconnect** (live-link only, keeps the pin) and
+ * **Reconnect** (offline only) are mutually exclusive by state; **Forget this device** is always
+ * available and is the ONLY action that unpairs (confirm dialog → unpin + clear roster → onboarding).
+ */
+@Composable
+private fun ConnectedDeviceScreen(vm: PairingViewModel, showContinue: Boolean) {
     val peer = vm.pairedWith ?: "your Mac"
     var confirmDisconnect by remember { mutableStateOf(false) }
-    // Live status: CONNECTED shows the green "Connected" success; anything else is "Paired · offline"
-    // (still paired — the pin is kept — just not currently connected). Never color-alone (§3).
+    var confirmForget by remember { mutableStateOf(false) }
     val connected = vm.connectionState == ConnectionState.CONNECTED
     val connecting = vm.connectionState == ConnectionState.CONNECTING
+    val offline = showReconnect(vm.connectionState)
 
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -539,21 +558,36 @@ fun PairedScreen(vm: PairingViewModel) {
         when {
             connected -> StatusIndicator(kind = StatusKind.CONNECTED, label = "Connected")
             connecting -> StatusIndicator(kind = StatusKind.CONNECTING, label = "Reconnecting")
-            else -> StatusIndicator(kind = StatusKind.OFFLINE, label = "Paired · offline")
+            // Post-pair keeps the generic "Paired · offline"; the relaunch known-device screen names
+            // the remembered device ("<name> · offline", task §1). Both mean paired-but-not-connected.
+            showContinue -> StatusIndicator(kind = StatusKind.OFFLINE, label = "Paired · offline")
+            else -> StatusIndicator(kind = StatusKind.OFFLINE, label = "$peer · offline")
         }
         Text("Paired with $peer. From now on they'll reconnect " +
             "automatically — you won't have to do this again.", textAlign = TextAlign.Center)
-        Button(onClick = vm::onContinueFromPaired, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Continue")
+        if (showContinue) {
+            Button(onClick = vm::onContinueFromPaired, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Continue")
+            }
         }
-        // Disconnect ends the live session but STAYS paired (distinct from Forget/unpair). Only
-        // meaningful while a session is live; shown once connected/connecting.
+        // Reconnect: re-run the discover→`.ready`-dial reconnect. Offered only when offline.
+        if (offline) {
+            Button(onClick = vm::onReconnect, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Reconnect")
+            }
+        }
+        // Disconnect ends the live session but STAYS paired (distinct from Forget). Live-link only.
         if (connected || connecting) {
             OutlinedButton(
                 onClick = { confirmDisconnect = true },
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text("Disconnect") }
         }
+        // Forget unpairs (removes the pin + roster). Always available; the destructive last resort.
+        TextButton(
+            onClick = { confirmForget = true },
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) { Text("Forget this device") }
     }
 
     if (confirmDisconnect) {
@@ -571,6 +605,23 @@ fun PairedScreen(vm: PairingViewModel) {
             },
             dismissButton = {
                 TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (confirmForget) {
+        AlertDialog(
+            onDismissRequest = { confirmForget = false },
+            title = { Text("Forget $peer?") },
+            text = {
+                Text("This unpairs $peer and removes its saved trust from this phone. You'll have to " +
+                    "pair again to reconnect.")
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmForget = false; vm.onForget() }) { Text("Forget") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmForget = false }) { Text("Cancel") }
             },
         )
     }

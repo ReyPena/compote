@@ -120,11 +120,25 @@ final class AppState {
         battery = reading
     }
 
-    /// A known peer's session dropped but the pin is intact — paired, offline. Device info + the last
-    /// battery reading are retained so the Connected screen can still show who's paired.
+    /// A remembered (pinned) peer being auto-reconnected on launch / after a manual Reconnect: publish
+    /// its display-only info and show the *connecting* indicator, so the Connected screen renders the
+    /// device immediately from the persisted roster while the pinned re-dial is awaited. No live
+    /// session yet — `peerConnected` flips it to connected once the peer actually re-links.
+    func peerReconnecting(_ device: ConnectedDevice) {
+        self.device = device
+        session = .connecting(name: device.name)
+    }
+
+    /// A known peer's session dropped, or the bounded reconnect window elapsed with no re-dial: the
+    /// pin is intact, so flip to paired-offline (from either a live `.paired` or a `.connecting`
+    /// reconnect attempt). Device info + the last battery reading are retained so the Connected screen
+    /// can still show who's paired and offer Reconnect.
     func peerWentOffline() {
-        if case .paired(let name, _) = session {
-            session = .paired(name: name, live: false)
+        switch session {
+        case .paired(let name, _):  session = .paired(name: name, live: false)
+        case .connecting(let name): session = .paired(name: name, live: false)
+        case .degraded(let name):   session = .paired(name: name, live: false)
+        case .none:                 break
         }
     }
 

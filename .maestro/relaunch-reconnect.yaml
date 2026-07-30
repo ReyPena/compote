@@ -1,0 +1,41 @@
+appId: app.compote
+---
+# Relaunch → remembered-device flow (task §1). Pair via the in-process DEBUG loopback responder to
+# persist a roster entry, then RELAUNCH the app WITHOUT clearing state: the app must skip onboarding
+# and land straight on the known-device screen showing the remembered Mac. On the emulator mDNS can't
+# see any real peer, so the auto-reconnect settles to "<name> · offline" and offers Reconnect —
+# proving the launch routing + remembered-device UI without a real Mac on the LAN.
+
+# Fresh start so we begin from onboarding, then pair via loopback (same choreography as pairing-sas).
+- launchApp:
+    clearState: true
+- assertVisible: "Connect your Mac."
+- tapOn: "Enter code instead"
+- assertVisible: "Looking for your Mac…"
+- extendedWaitUntil:
+    visible: "MacBook Pro"
+    timeout: 15000
+- tapOn: "MacBook Pro"
+- assertVisible: "Does this match the code on your Mac?"
+- tapOn: "Codes match — Confirm"
+- extendedWaitUntil:
+    visible: "Paired"
+    timeout: 30000
+
+# Relaunch WITHOUT clearState: the remembered device must skip onboarding (no "Connect your Mac.").
+- launchApp:
+    clearState: false
+- assertNotVisible: "Connect your Mac."
+# Known-device screen: the remembered Mac is shown; discovery finds no real peer on the emulator, so
+# it settles offline and offers Reconnect + Forget (Forget is always available, Reconnect when offline).
+- extendedWaitUntil:
+    visible: "MacBook Pro · offline"
+    timeout: 20000
+- assertVisible: "Reconnect"
+- assertVisible: "Forget this device"
+
+# Forget unpins + clears the roster → back to onboarding.
+- tapOn: "Forget this device"
+- assertVisible: "Forget MacBook Pro?"
+- tapOn: "Forget"
+- assertVisible: "Connect your Mac."

@@ -47,6 +47,7 @@ enum class PairingScreen {
     SAS_CONFIRM,
     WAITING,
     PAIRED,
+    KNOWN_DEVICE, // relaunch landing when already paired — shows the remembered device + auto-reconnect
     PERMISSION_HUB, // A8 — resumable grant-at-first-use hub (§7.3), landing target after A7
     TROUBLESHOOTER, // T  — device-not-found ladder
     FAILED_MISMATCH, // FR — codes didn't match / rejected
@@ -146,6 +147,9 @@ private const val DISCOVERY_TIMEOUT_MS_DEFAULT = 12_000L
 /** Best-effort single reconnect delay after a live session drops (task §5, minimal backoff). */
 private const val RECONNECT_DELAY_MS = 3_000L
 
+/** Bounded window to mDNS-discover a remembered peer on relaunch before surfacing "<name> · offline". */
+private const val KNOWN_DEVICE_DISCOVERY_MS = 12_000L
+
 /** Bounded window to mDNS-resolve a QR `.local` endpoint to a numeric IP before falling back to DNS. */
 private const val QR_NSD_RESOLVE_MS = 6_000L
 
@@ -222,6 +226,12 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     /** Persistent TOFU pin store for the REAL pairing path. */
     private val productionStore: FileTrustStore = FileTrustStore(File(appCtx.filesDir, "trust"))
 
+    /** Persistent roster: the remembered device's name + id + last-seen (task §2). */
+    private val rememberedStore by lazy { RememberedDeviceStore.forApp(appCtx) }
+
+    /** The remembered peer this launch is showing / reconnecting to (null until paired). */
+    @Volatile private var rememberedDevice: RememberedDevice? = null
+
     /** Real LAN discovery; lifecycle-scoped (started per attempt, stopped on tap/cancel/clear). */
     private var nsd: NsdDiscovery? = null
 
@@ -287,6 +297,24 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         // Warm the identity + populated Identity proto so the first real dial is fast (off-main;
         // Keystore + BC key work + Settings/Build metadata read).
         io.execute { runCatching { localIdentityProto() } }
+
+        // Launch routing (task §1): SKIP onboarding → known-device screen + auto-reconnect ONLY when a
+        // remembered device is BOTH in the roster AND still pinned in the productionStore — routing off
+        // the real paired state, so a roster-without-pin (external clear / partial file loss / DEBUG
+        // loopback phantom) onboards instead of stranding on a device that can never reconnect. The
+        // roster + pin reads are a few bytes; the discovery + dial run off-main in the reconnect.
+        val remembered = runCatching { rememberedStore.load() }.getOrNull()
+        val pinned = remembered != null &&
+            runCatching { productionStore.pinned(remembered.deviceId) != null }.getOrElse { false }
+        rememberedDevice = remembered.takeIf { pinned }
+        screen = launchScreen(remembered, pinned)
+        if (pinned && remembered != null) {
+            pairedWith = remembered.displayName
+            currentPeerName = remembered.displayName
+            lastPeerDeviceId = remembered.deviceId
+            connectionState = ConnectionState.PAIRED_OFFLINE
+            startKnownDeviceReconnect()
+        }
     }
 
     private fun identity(): DeviceIdentity =
@@ -671,6 +699,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
             PairingScreen.PAIRED -> {
                 pairedWith = name
                 screen = PairingScreen.PAIRED
+                lastPeerDeviceId?.let { persistRoster(it, name) } // remember it for the next launch
                 if (currentAttemptReal) {
                     startSession(name)
                 } else {
@@ -933,6 +962,86 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     private fun teardownSession() {
         stopBattery()
         coordinator.disconnect()
+    }
+
+    // ---- Remembered device: persistence + relaunch reconnect + Forget --------------------------
+
+    /** Writes/updates the roster off-main so the next launch shows this device immediately (task §2). */
+    private fun persistRoster(deviceId: String, name: String) {
+        val d = RememberedDevice(deviceId = deviceId, displayName = name, lastSeenEpochMs = System.currentTimeMillis())
+        rememberedDevice = d
+        io.execute { runCatching { rememberedStore.save(d) } }
+    }
+
+    /**
+     * Relaunch / manual **Reconnect** (task §1/§3). We know the peer's [RememberedDevice.deviceId] +
+     * its pin, but NOT its current LAN address (that changes), so we mDNS-discover the peer with the
+     * matching `did` (bounded by [KNOWN_DEVICE_DISCOVERY_MS]) then [PeerDial.reconnect] it — which
+     * adopts it ONLY if the transport evaluates it `.ready`/TRUSTED (never re-pairs). Found + reachable
+     * → CONNECTED; not found / not reachable → PAIRED_OFFLINE ("<name> · offline" + Reconnect). Runs
+     * discovery + dial off-main; a [generation] fence + [userDisconnected] guard drop stale callbacks.
+     */
+    fun startKnownDeviceReconnect() {
+        val remembered = rememberedDevice ?: return
+        userDisconnected = false
+        currentAttemptReal = true
+        coordinator.connecting() // → CONNECTING ("Reconnecting")
+        val gen = generation
+        io.execute {
+            val peer = resolveViaNsd(remembered.deviceId, KNOWN_DEVICE_DISCOVERY_MS)
+            if (peer == null) {
+                onMainIfCurrent(gen) { coordinator.onDrop() } // not on this network → offline
+                return@execute
+            }
+            onMainIfCurrent(gen) { lastHost = peer.host; lastPort = peer.port }
+            val dialer = PeerDial(identity(), productionStore, localIdentityProto())
+            dial = dialer
+            val socket = runCatching { dialer.reconnect(peer.host, peer.port, remembered.deviceId) }.getOrNull()
+            if (socket == null) {
+                dial = null
+                onMainIfCurrent(gen) { if (!userDisconnected && gen == generation) coordinator.onDrop() }
+                return@execute
+            }
+            val negotiated = dialer.negotiated ?: emptySet()
+            dial = null
+            buildSession(socket, negotiated, remembered.deviceId, gen)
+        }
+    }
+
+    /**
+     * **Reconnect** affordance (task §3), shown while the known device is offline. Re-runs the
+     * discover-then-`.ready`-dial reconnect against the remembered peer (never re-pairs). If no device
+     * is remembered (defensive), falls back to the last-endpoint liveness reconnect.
+     */
+    fun onReconnect() {
+        if (rememberedDevice != null) startKnownDeviceReconnect() else attemptReconnect()
+    }
+
+    /**
+     * **Forget this device** (task §3): unpins the peer from the trust store AND clears the roster,
+     * then returns to onboarding — the ONLY steady-state action that removes trust. Distinct from
+     * [onDisconnect] (which keeps the pin). Fences any in-flight reconnect and tears its socket down
+     * from a SEPARATE thread (the io thread may be parked inside a blocking dial), so a stalled
+     * reconnect can't revert the forgotten state or leak.
+     */
+    fun onForget() {
+        val devId = lastPeerDeviceId
+        userDisconnected = true
+        generation++ // fence any in-flight reconnect's main-thread hop
+        stopBattery()
+        coordinator.disconnect()
+        stopNsd()
+        rememberedDevice = null
+        val inflight = dial
+        dial = null
+        resetStateToWelcome()
+        thread(name = "forget", isDaemon = true) {
+            runCatching { inflight?.cancel() }
+            // Unpin the PERSISTENT store explicitly: a remembered device's pin only ever lives in the
+            // productionStore, so Forget removes it there (not the transient scenario store).
+            devId?.let { runCatching { productionStore.unpin(it) } }
+            runCatching { rememberedStore.clear() }
+        }
     }
 
     // ---- Watchdogs -----------------------------------------------------------------------------

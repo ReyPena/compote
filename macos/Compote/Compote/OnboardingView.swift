@@ -30,7 +30,6 @@ struct OnboardingView: View {
                     .environment(onboarding.pairing)
                 case .connected:
                     ConnectedView(
-                        userDisconnected: onboarding.userDisconnected,
                         onDisconnect: { onboarding.disconnect() },
                         onReconnect: { onboarding.reconnect() },
                         onForget: { onboarding.forgetPeer() },
