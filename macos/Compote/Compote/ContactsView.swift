@@ -8,10 +8,11 @@ struct ContactsPanel: View {
     let peerName: String
     /// Whether the live session can carry requests (only offer browsing while connected).
     let canOpen: Bool
+    /// Open the Contacts view. Reuses `ConnectedView.openCapability` — the single open action shared
+    /// with the "What your phone shares" row, so the card and that row present the SAME sheet.
+    var onOpen: () -> Void = {}
 
-    @Environment(ContactsModel.self) private var contacts
     @Environment(\.compoteSnapshotMode) private var snapshotMode
-    @State private var showingContacts = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -23,18 +24,11 @@ struct ContactsPanel: View {
                                   : "Reconnect to browse contacts",
                 enabled: canOpen,
                 snapshotMode: snapshotMode,
-                accessibilityAction: "Open \(peerName)'s contacts"
-            ) {
-                contacts.requestContacts()
-                showingContacts = true
-            }
+                accessibilityAction: "Open \(peerName)'s contacts",
+                action: onOpen
+            )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(isPresented: $showingContacts) {
-            ContactsView(peerName: peerName, onClose: { showingContacts = false })
-                .environment(contacts)
-                .frame(minWidth: 720, minHeight: 560)
-        }
     }
 }
 

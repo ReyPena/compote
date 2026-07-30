@@ -24,9 +24,38 @@ enum ConnectedSelfTest {
     @MainActor private static func perform() async {
         routeUnit()
         capabilityUnit()
+        sharesRowUnit()
         await liveLoop()
         await capabilityLoop()
         NSLog("COMPOTE_CONNECTED_SELFTEST=DONE")
+    }
+
+    // MARK: - A3) Shares-panel row classification (which active rows become tappable entry points)
+
+    /// The "What your phone shares" panel turns an *active* row into a tappable entry point (chevron +
+    /// hover) iff the capability has its own plugin view — Messages/Photos/Contacts/Files. Infra caps
+    /// (battery/ping) and view-less caps (notifications/clipboard) stay as the static "Active" label.
+    @MainActor private static func sharesRowUnit() {
+        for cap in [Capability.messages, Capability.photos, Capability.contacts, Capability.files] {
+            check("row.openable.\(cap)", SharedCapabilityViews.opensView(cap))
+        }
+        for cap in [Capability.battery, Capability.ping, Capability.notifications, Capability.clipboard] {
+            check("row.static.\(cap)", !SharedCapabilityViews.opensView(cap))
+        }
+
+        // A tappable row requires BOTH: the capability is active AND has a view. An active view-less cap
+        // (clipboard) is NOT an entry point; an inactive plugin cap (messages, not yet confirmed) is not
+        // either — it shows its Off/"Ask to enable" affordance, never a chevron.
+        let app = AppState()
+        app.setConnectedDemo(live: true)
+        app.updateEnabledCapabilities([Capability.battery, Capability.ping, Capability.clipboard,
+                                       Capability.messages])
+        let openable = { (cap: String) in
+            app.confirmedCapabilities.contains(cap) && SharedCapabilityViews.opensView(cap)
+        }
+        check("row.active-plugin-opens", openable(Capability.messages))
+        check("row.active-viewless-static", !openable(Capability.clipboard))
+        check("row.inactive-plugin-not-open", !openable(Capability.photos))
     }
 
     // MARK: - A) Pure routing (Battery → AppState; unknown body ignored)

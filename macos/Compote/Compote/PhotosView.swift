@@ -8,10 +8,11 @@ struct PhotosPanel: View {
     let peerName: String
     /// Whether the live session can carry requests (only offer browsing while connected).
     let canBrowse: Bool
+    /// Open the Photos gallery. Reuses `ConnectedView.openCapability` — the single open action shared
+    /// with the "What your phone shares" row, so the card and that row present the SAME sheet.
+    var onOpen: () -> Void = {}
 
-    @Environment(PhotoGalleryModel.self) private var gallery
     @Environment(\.compoteSnapshotMode) private var snapshotMode
-    @State private var showingGallery = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -23,18 +24,11 @@ struct PhotosPanel: View {
                                     : "Reconnect to browse photos",
                 enabled: canBrowse,
                 snapshotMode: snapshotMode,
-                accessibilityAction: "Browse \(peerName)'s photos"
-            ) {
-                gallery.requestFirstPage()   // open → request the first page (newest-first)
-                showingGallery = true
-            }
+                accessibilityAction: "Browse \(peerName)'s photos",
+                action: onOpen
+            )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(isPresented: $showingGallery, onDismiss: {}) {
-            PhotoGalleryView(peerName: peerName, onClose: { showingGallery = false })
-                .environment(gallery)
-                .frame(minWidth: 640, minHeight: 560)
-        }
     }
 }
 

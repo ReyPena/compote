@@ -9,10 +9,11 @@ struct MessagesPanel: View {
     let peerName: String
     /// Whether the live session can carry requests (only offer browsing while connected).
     let canOpen: Bool
+    /// Open the Messages view. Reuses `ConnectedView.openCapability` — the single open action shared
+    /// with the "What your phone shares" row, so the card and that row present the SAME sheet.
+    var onOpen: () -> Void = {}
 
-    @Environment(MessagesModel.self) private var messages
     @Environment(\.compoteSnapshotMode) private var snapshotMode
-    @State private var showingMessages = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -24,18 +25,11 @@ struct MessagesPanel: View {
                                   : "Reconnect to open messages",
                 enabled: canOpen,
                 snapshotMode: snapshotMode,
-                accessibilityAction: "Open \(peerName)'s messages"
-            ) {
-                messages.requestConversations()
-                showingMessages = true
-            }
+                accessibilityAction: "Open \(peerName)'s messages",
+                action: onOpen
+            )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(isPresented: $showingMessages) {
-            MessagesView(peerName: peerName, onClose: { showingMessages = false })
-                .environment(messages)
-                .frame(minWidth: 720, minHeight: 560)
-        }
     }
 }
 

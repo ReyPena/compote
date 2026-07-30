@@ -1,6 +1,23 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Classifies which shared capabilities have their own plugin view, so the "What your phone shares"
+/// panel can turn their *active* rows into tappable entry points (chevron + hover) instead of a static
+/// "Active" label (A5). Battery / connection health / notifications / clipboard have no separate view
+/// and stay as the teal "Active" label. Kept as a standalone, `nonisolated`-friendly classifier so the
+/// self-test can assert the split without touching SwiftUI.
+enum SharedCapabilityViews {
+    /// Active capabilities the user can open into a dedicated view/panel (Messages, Photos, Contacts,
+    /// Files). Files opens the send/drop flow already on the hub; the rest present their plugin sheet.
+    static let openable: Set<String> = [
+        Capability.messages, Capability.photos, Capability.contacts, Capability.files,
+    ]
+
+    /// Whether an *active* row for `capability` should be a tappable entry point (chevron) rather than
+    /// a static "Active" label.
+    static func opensView(_ capability: String) -> Bool { openable.contains(capability) }
+}
+
 /// The Connected home screen (post-pair main window). Fixes the "stuck on You're paired" screen by
 /// giving the pairing a real destination: the phone's identity + live battery + connection status +
 /// a "what it shares" permissions summary, with Disconnect (confirm) / Done / Forget.
@@ -11,6 +28,13 @@ import UniformTypeIdentifiers
 struct ConnectedView: View {
     @Environment(AppState.self) private var model
     @Environment(\.compoteSnapshotMode) private var snapshotMode
+    // Plugin models that back the openable views. Present in the live app (injected by OnboardingView's
+    // `.connected` case) and in the Connected-hub snapshot; only ever *read* from `openCapability` /
+    // the plugin sheet (both gated behind a live tap), so an offscreen still that omits them never
+    // resolves them.
+    @Environment(MessagesModel.self) private var messagesModel
+    @Environment(ContactsModel.self) private var contactsModel
+    @Environment(PhotoGalleryModel.self) private var photoGalleryModel
 
     var onDisconnect: () -> Void = {}
     var onReconnect: () -> Void = {}
@@ -31,6 +55,25 @@ struct ConnectedView: View {
     @State private var confirmDisconnect = false
     @State private var confirmForget = false
 
+    /// Which plugin view is currently presented (sheet). The SINGLE navigation path both the shares
+    /// panel's active rows and the plugin cards below funnel through — there is no second sheet.
+    private enum PluginRoute: String, Identifiable { case messages, photos, contacts
+        var id: String { rawValue } }
+    @State private var openPlugin: PluginRoute?
+
+    /// Open a capability's plugin view — the ONE open action reused by the shares-panel rows and the
+    /// plugin entry cards. Messages/Photos/Contacts request their first page then present their sheet;
+    /// Files reuses the hub's send/drop flow (`onSendFile`). A no-op for capabilities without a view.
+    private func openCapability(_ capability: String) {
+        switch capability {
+        case Capability.messages: messagesModel.requestConversations(); openPlugin = .messages
+        case Capability.contacts: contactsModel.requestContacts();      openPlugin = .contacts
+        case Capability.photos:   photoGalleryModel.requestFirstPage(); openPlugin = .photos
+        case Capability.files:    onSendFile()
+        default: break
+        }
+    }
+
     private var peerName: String { model.device?.name ?? model.pairedDeviceName ?? "your phone" }
     private var isLive: Bool { model.connectionState == .connected }
     /// Auto-reconnect in flight (launch resume / manual re-check): show "Reconnecting…" rather than an
@@ -48,7 +91,8 @@ struct ConnectedView: View {
                         confirmed: model.confirmedCapabilities,
                         requested: model.requestedCapabilities,
                         canAsk: isLive,
-                        onAsk: onAskCapability)
+                        onAsk: onAskCapability,
+                        onOpen: openCapability)
             // File transfer: an in-flight transfer's progress+cancel, else a Finder drop zone +
             // "Send file…". Shown while the phone shares `files`, OR whenever a transfer is active —
             // a photo download (gated on `photos`) rides the same receiver and surfaces here too.
@@ -65,17 +109,20 @@ struct ConnectedView: View {
             // (gated on the capability — never rendered otherwise; a Play-flavor phone never confirms
             // it, so a Play-paired phone simply never shows Messages).
             if model.messagesEnabled {
-                MessagesPanel(peerName: peerName, canOpen: isLive)
+                MessagesPanel(peerName: peerName, canOpen: isLive,
+                              onOpen: { openCapability(Capability.messages) })
             }
             // Contacts: browse + search the phone's contacts (read-only). Shown only while the phone
             // shares `contacts` (gated on the capability — never rendered/enumerated otherwise).
             if model.contactsEnabled {
-                ContactsPanel(peerName: peerName, canOpen: isLive)
+                ContactsPanel(peerName: peerName, canOpen: isLive,
+                              onOpen: { openCapability(Capability.contacts) })
             }
             // Photos: browse the phone's gallery (thumbnails + download). Shown only while the phone
             // shares `photos` (gated on the capability — never enumerated/rendered otherwise).
             if model.photosEnabled {
-                PhotosPanel(peerName: peerName, canBrowse: isLive)
+                PhotosPanel(peerName: peerName, canBrowse: isLive,
+                            onOpen: { openCapability(Capability.photos) })
             }
             // Only surface mirrored notifications when the phone currently shares them.
             if model.notificationsEnabled {
@@ -100,6 +147,23 @@ struct ConnectedView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This removes the pairing. You'll need to scan a code again to reconnect.")
+        }
+        // The one plugin-view presentation, shared by the shares-panel rows and the plugin cards.
+        .sheet(item: $openPlugin) { route in
+            switch route {
+            case .messages:
+                MessagesView(peerName: peerName, onClose: { openPlugin = nil })
+                    .environment(messagesModel)
+                    .frame(minWidth: 720, minHeight: 560)
+            case .contacts:
+                ContactsView(peerName: peerName, onClose: { openPlugin = nil })
+                    .environment(contactsModel)
+                    .frame(minWidth: 720, minHeight: 560)
+            case .photos:
+                PhotoGalleryView(peerName: peerName, onClose: { openPlugin = nil })
+                    .environment(photoGalleryModel)
+                    .frame(minWidth: 640, minHeight: 560)
+            }
         }
         .animation(.smooth(duration: 0.3), value: isLive)
     }
@@ -368,10 +432,13 @@ private struct SharesPanel: View {
     /// Whether the live session can carry an ask (only show the control while connected).
     let canAsk: Bool
     let onAsk: (String) -> Void
+    /// Open an *active* capability's plugin view (Messages/Photos/Contacts/Files). Reuses the hub's one
+    /// open action (see `ConnectedView.openCapability`) so there's no second navigation path.
+    let onOpen: (String) -> Void
 
     /// One known capability the panel can show. `askable` infra caps (battery/ping) never expose an
     /// "Ask to enable" control — they're transport-negotiated, not user-permission-gated.
-    private struct Feature: Identifiable {
+    fileprivate struct Feature: Identifiable {
         let id: String            // the wire capability id
         let icon: String
         let title: String
@@ -409,6 +476,8 @@ private struct SharesPanel: View {
         ]
     }
 
+    @Environment(\.compoteSnapshotMode) private var snapshotMode
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("What \(peerName) shares")
@@ -416,7 +485,13 @@ private struct SharesPanel: View {
             VStack(spacing: 0) {
                 ForEach(Array(features.enumerated()), id: \.element.id) { index, feature in
                     if index > 0 { Divider() }
-                    row(feature)
+                    ShareRow(feature: feature,
+                             rowState: state(for: feature),
+                             peerName: peerName,
+                             canAsk: canAsk,
+                             snapshotMode: snapshotMode,
+                             onAsk: onAsk,
+                             onOpen: onOpen)
                 }
             }
             .padding(4)
@@ -425,7 +500,7 @@ private struct SharesPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private enum RowState { case active, asked, off }
+    fileprivate enum RowState { case active, asked, off }
 
     private func state(for feature: Feature) -> RowState {
         if confirmed.contains(feature.id) { return .active }   // Active ONLY from a real confirmation.
@@ -433,86 +508,140 @@ private struct SharesPanel: View {
         return .off
     }
 
-    @ViewBuilder private func row(_ feature: Feature) -> some View {
-        let rowState = state(for: feature)
-        let isActive = rowState == .active
-        HStack(spacing: 12) {
-            Image(systemName: feature.icon)
-                .font(.system(size: 18))
-                .frame(width: 26)
-                .foregroundStyle(isActive ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(feature.title).font(.body.weight(.medium))
-                Text(subtitle(feature, rowState))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            trailing(feature, rowState)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 9)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(feature.title): \(accessibility(feature, rowState))")
-    }
+    /// One capability row. When the capability is Active AND has its own plugin view (Messages/Photos/
+    /// Contacts/Files) on a live session, the whole row becomes a tappable entry point — a `chevron.right`
+    /// trailing accent with a hover/pressed highlight (A5) — that reuses the hub's one open action.
+    /// Active infra rows (Battery/Connection health) and clipboard keep the static teal "Active" label;
+    /// Off rows keep the existing "Ask to enable" affordance.
+    fileprivate struct ShareRow: View {
+        let feature: Feature
+        let rowState: RowState
+        let peerName: String
+        let canAsk: Bool
+        let snapshotMode: Bool
+        let onAsk: (String) -> Void
+        let onOpen: (String) -> Void
 
-    private func subtitle(_ feature: Feature, _ rowState: RowState) -> String {
-        switch rowState {
-        case .active: return feature.activeBlurb
-        case .asked:  return "Grant it on \(peerName) to turn this on"
-        case .off:    return feature.offBlurb
-        }
-    }
+        @State private var hovering = false
 
-    @ViewBuilder private func trailing(_ feature: Feature, _ rowState: RowState) -> some View {
-        switch rowState {
-        case .active:
-            // Teal (brand/interaction), NOT green — green is reserved for the literal connection
-            // state (the Connected pill / battery charging / success checks).
-            Text("Active")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Compote.Palette.tealText)
-        case .asked:
-            Label("Asked", systemImage: "hourglass")
-                .font(.caption.weight(.medium))
-                .labelStyle(.titleAndIcon)
-                .foregroundStyle(Compote.Palette.statusAmber)
-        case .off:
-            if feature.askable && canAsk {
-                // Live control: send a CapabilityRequest for this id. Snapshot mode draws the styled
-                // pill without a hosting window (the live app always uses the real button).
-                if snapshotMode {
-                    askPill(feature.title)
-                } else {
-                    Button { onAsk(feature.id) } label: { askPillLabel }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Ask \(peerName) to enable \(feature.title)")
-                }
+        /// Active + backed by its own view + a live session → the row opens that view.
+        private var openable: Bool {
+            rowState == .active && canAsk && SharedCapabilityViews.opensView(feature.id)
+        }
+
+        var body: some View {
+            // A real `.plain` button + `.onHover` need a hosting window; the offscreen snapshot path
+            // draws the static row (chevron + hover-off) — the chevron/teal still read as an entry point.
+            if openable && !snapshotMode {
+                Button { onOpen(feature.id) } label: { content }
+                    .buttonStyle(PressDimButtonStyle())
+                    .onHover { hovering = $0 }
+                    .accessibilityLabel("\(feature.title): \(accessibilityText)")
+                    .accessibilityHint("Opens \(feature.title.lowercased())")
+                    .accessibilityAddTraits(.isButton)
             } else {
-                Text("Off")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.tertiary)
+                content
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(feature.title): \(accessibilityText)")
+                    .accessibilityAddTraits(openable ? .isButton : [])
             }
         }
-    }
 
-    @Environment(\.compoteSnapshotMode) private var snapshotMode
+        private var content: some View {
+            HStack(spacing: 12) {
+                Image(systemName: feature.icon)
+                    .font(.system(size: 18))
+                    .frame(width: 26)
+                    .foregroundStyle(rowState == .active ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(feature.title).font(.body.weight(.medium))
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                trailing
+            }
+            .padding(.horizontal, 10).padding(.vertical, 9)
+            // Hover highlight for tappable rows — the same neutral-glass + brand wash the plugin cards use.
+            .background(openable && hovering ? AnyShapeStyle(Compote.Palette.brand.opacity(0.10))
+                                             : AnyShapeStyle(.clear),
+                        in: .rect(cornerRadius: 12))
+            .contentShape(.rect(cornerRadius: 12))
+        }
 
-    private var askPillLabel: some View {
-        Text("Ask to enable")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.tint)
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(.tint.opacity(0.12), in: .capsule)
-            .overlay(Capsule().strokeBorder(.tint.opacity(0.30)))
-    }
+        private var subtitle: String {
+            switch rowState {
+            case .active: return feature.activeBlurb
+            case .asked:  return "Grant it on \(peerName) to turn this on"
+            case .off:    return feature.offBlurb
+            }
+        }
 
-    private func askPill(_ title: String) -> some View { askPillLabel }
+        @ViewBuilder private var trailing: some View {
+            switch rowState {
+            case .active:
+                if openable {
+                    // Tappable entry point → a teal chevron (AA-safe `tealText`, ≥4.5:1) instead of the
+                    // static "Active" label. The row itself carries the affordance.
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Compote.Palette.tealText)
+                        .accessibilityHidden(true)
+                } else {
+                    // Teal (brand/interaction), NOT green — green is reserved for the literal connection
+                    // state (the Connected pill / battery charging / success checks).
+                    Text("Active")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Compote.Palette.tealText)
+                }
+            case .asked:
+                Label("Asked", systemImage: "hourglass")
+                    .font(.caption.weight(.medium))
+                    .labelStyle(.titleAndIcon)
+                    .foregroundStyle(Compote.Palette.statusAmber)
+            case .off:
+                if feature.askable && canAsk {
+                    // Live control: send a CapabilityRequest for this id. Snapshot mode draws the styled
+                    // pill without a hosting window (the live app always uses the real button).
+                    if snapshotMode {
+                        askPillLabel
+                    } else {
+                        Button { onAsk(feature.id) } label: { askPillLabel }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Ask \(peerName) to enable \(feature.title)")
+                    }
+                } else {
+                    Text("Off")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        }
 
-    private func accessibility(_ feature: Feature, _ rowState: RowState) -> String {
-        switch rowState {
-        case .active: return "Active. \(feature.activeBlurb)"
-        case .asked:  return "Asked. Grant it on \(peerName) to turn this on"
-        case .off:    return feature.askable && canAsk ? "Off. \(feature.offBlurb)" : "Off"
+        private var askPillLabel: some View {
+            Text("Ask to enable")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tint)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(.tint.opacity(0.12), in: .capsule)
+                .overlay(Capsule().strokeBorder(.tint.opacity(0.30)))
+        }
+
+        private var accessibilityText: String {
+            switch rowState {
+            case .active: return openable ? "Active. \(feature.activeBlurb). Opens." : "Active. \(feature.activeBlurb)"
+            case .asked:  return "Asked. Grant it on \(peerName) to turn this on"
+            case .off:    return feature.askable && canAsk ? "Off. \(feature.offBlurb)" : "Off"
+            }
+        }
+
+        /// A gentle pressed affordance for the tappable rows — the label dims briefly on press, layered
+        /// over the `.onHover` background (`.plain` gives no press feedback). Accent/tone only.
+        private struct PressDimButtonStyle: ButtonStyle {
+            func makeBody(configuration: Configuration) -> some View {
+                configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
+            }
         }
     }
 }
