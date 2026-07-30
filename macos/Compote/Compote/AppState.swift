@@ -139,6 +139,11 @@ final class AppState {
     /// nothing mirrors or is retained when this is false (PROTOCOL.md §8.3).
     var notificationsEnabled: Bool { (enabledCapabilities ?? []).contains(Capability.notifications) }
 
+    /// Whether the phone currently shares the clipboard (the latest `CapabilityUpdate` enabled it).
+    /// Gates the `ClipboardSync` poller/apply — nothing flows in either direction when this is false
+    /// (PROTOCOL.md §8.3/§8.6).
+    var clipboardEnabled: Bool { (enabledCapabilities ?? []).contains(Capability.clipboard) }
+
     /// Fired whenever the in-memory mirrored list is CLEARED for privacy (notifications capability
     /// toggled off, a fresh connect resets, or forget). The owner uses it to also purge the matching
     /// delivered/pending macOS Notification Center banners so mirrored content can't linger in NC

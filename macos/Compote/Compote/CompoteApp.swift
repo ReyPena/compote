@@ -41,6 +41,7 @@ struct CompoteApp: App {
         AppStateSelfTest.runIfRequested()
         ConnectedSelfTest.runIfRequested()
         NotificationsSelfTest.runIfRequested()
+        ClipboardSelfTest.runIfRequested()
         LaunchRoutingSelfTest.runIfRequested()
         StrayInboundSelfTest.runIfRequested()
         #endif

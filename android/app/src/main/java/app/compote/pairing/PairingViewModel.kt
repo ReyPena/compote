@@ -16,6 +16,8 @@ import app.compote.session.Capabilities
 import app.compote.session.CapabilityGrants
 import app.compote.session.CapabilityPreferenceStore
 import app.compote.session.CapabilityRequestPlugin
+import app.compote.session.ClipboardBridge
+import app.compote.session.ClipboardPlugin
 import app.compote.session.ConnectionCoordinator
 import app.compote.session.NotificationBridge
 import app.compote.session.NotificationPlugin
@@ -318,6 +320,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         // bridge to the listener service's cancelNotification (no VM reference — the service may
         // outlive/precede the Activity). Runs on the reader thread; cancelNotification is thread-safe.
         register(NotificationPlugin { key -> NotificationBridge.dismiss(key) })
+        // Clipboard (bidirectional): owns the Clipboard body case; an inbound Mac value routes through
+        // the bridge to a best-effort ClipboardManager apply (foreground-gated on Android 10+). Runs on
+        // the reader thread; the bridge hops the actual clip work to the main-thread controller state.
+        register(ClipboardPlugin { env -> ClipboardBridge.applyInbound(env) })
     }
 
     /** Drives [connectionState] + owns the live [SessionChannel]; never touches the trust store. */
