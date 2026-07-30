@@ -8,7 +8,7 @@ import Observation
 /// toggle on and advertise live via `CapabilityUpdate` (never a trust input — §8.2).
 enum Capability {
     static let battery = "battery"
-    static let ping = "compote.ping"
+    static let ping = "ping"
     static let notifications = "notifications"
     static let messages = "messages"
     static let contacts = "contacts"
