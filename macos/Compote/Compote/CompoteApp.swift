@@ -40,6 +40,7 @@ struct CompoteApp: App {
         IdentitySelfTest.runIfRequested()
         AppStateSelfTest.runIfRequested()
         ConnectedSelfTest.runIfRequested()
+        NotificationsSelfTest.runIfRequested()
         LaunchRoutingSelfTest.runIfRequested()
         StrayInboundSelfTest.runIfRequested()
         #endif

@@ -96,6 +96,21 @@ final class OnboardingModel {
     /// it is imperative session plumbing, not observable UI state.
     @ObservationIgnored private var liveSession: LiveSession?
 
+    /// Native macOS notification presenter for mirrored phone notifications. Created lazily on first
+    /// use (the first mirrored notification / the first time the phone shares notifications) so a
+    /// normal launch never touches `UNUserNotificationCenter` until it's needed. `@ObservationIgnored`
+    /// — imperative plumbing, not observable UI state.
+    @ObservationIgnored private lazy var notifier: NotificationPresenting = makeNotifier()
+
+    private func makeNotifier() -> NotificationPresenting {
+        let mirror = UserNotificationMirror()
+        // A Mac-side dismiss (swipe-away / action) → round-trip a NotificationAction{DISMISS}.
+        mirror.onDismiss = { [weak self] key in
+            Task { @MainActor in self?.dismissMirroredNotification(key) }
+        }
+        return mirror
+    }
+
     /// The pinned peer's `device_id`, for the Forget/unpin path.
     private(set) var connectedDeviceID: String = ""
 
@@ -240,11 +255,50 @@ final class OnboardingModel {
                 Task { @MainActor in self?.appState?.updateBattery(reading) }
             },
             onCapabilities: { [weak self] caps in
-                Task { @MainActor in self?.appState?.updateEnabledCapabilities(caps) }
+                Task { @MainActor in self?.applyCapabilities(caps) }
+            },
+            onNotification: { [weak self] notification in
+                Task { @MainActor in self?.handleMirroredNotification(notification) }
+            },
+            onNotificationRemoved: { [weak self] key in
+                Task { @MainActor in self?.handleNotificationRemoved(key: key) }
             },
             onDrop: { [weak self] in
                 Task { @MainActor in self?.sessionDropped() }
             })
+    }
+
+    /// Applies the phone's authoritative live capability set. When `notifications` FIRST becomes
+    /// enabled this session, request macOS notification authorization (so the first mirrored banner
+    /// can actually show); a denial degrades gracefully to the in-app list only.
+    private func applyCapabilities(_ caps: Set<String>) {
+        let wasEnabled = appState?.notificationsEnabled ?? false
+        appState?.updateEnabledCapabilities(caps)
+        if !wasEnabled, appState?.notificationsEnabled == true { notifier.requestAuthorization() }
+    }
+
+    /// A mirrored notification arrived from the phone: record it in the in-memory recent list and
+    /// post a native banner. Gated on the live `notifications` capability — a disabled capability
+    /// retains nothing and posts nothing. Never logs title/text (sensitive content).
+    private func handleMirroredNotification(_ notification: MirroredNotification) {
+        guard appState?.notificationsEnabled == true else { return }
+        appState?.noteNotification(notification)
+        notifier.present(notification)
+    }
+
+    /// The phone removed/dismissed a notification: drop the in-memory entry and the native banner.
+    private func handleNotificationRemoved(key: String) {
+        appState?.removeNotification(key: key)
+        notifier.remove(key: key)
+    }
+
+    /// The user dismissed a mirrored notification on the Mac (swipe-away, banner action, or the
+    /// in-app Dismiss control): tell the phone to cancel the original (`NotificationAction{DISMISS}`)
+    /// and drop it locally (list + native banner).
+    func dismissMirroredNotification(_ key: String) {
+        liveSession?.dismissNotification(key: key)
+        appState?.removeNotification(key: key)
+        notifier.remove(key: key)
     }
 
     /// **Ask to enable** (from the Connected screen's shares panel): send an advisory

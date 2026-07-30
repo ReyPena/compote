@@ -30,6 +30,8 @@ final class LiveSession: @unchecked Sendable {
     private let channel: LiveChannel
     private let onBattery: @Sendable (BatteryReading) -> Void
     private let onCapabilities: @Sendable (Set<String>) -> Void
+    private let onNotification: @Sendable (MirroredNotification) -> Void
+    private let onNotificationRemoved: @Sendable (String) -> Void
     private let onDrop: @Sendable () -> Void
 
     private let lock = NSLock()
@@ -51,10 +53,14 @@ final class LiveSession: @unchecked Sendable {
          sendHeartbeat: Bool = true,
          onBattery: @escaping @Sendable (BatteryReading) -> Void,
          onCapabilities: @escaping @Sendable (Set<String>) -> Void = { _ in },
+         onNotification: @escaping @Sendable (MirroredNotification) -> Void = { _ in },
+         onNotificationRemoved: @escaping @Sendable (String) -> Void = { _ in },
          onDrop: @escaping @Sendable () -> Void) {
         self.channel = channel
         self.onBattery = onBattery
         self.onCapabilities = onCapabilities
+        self.onNotification = onNotification
+        self.onNotificationRemoved = onNotificationRemoved
         self.onDrop = onDrop
         start(sendHeartbeat: sendHeartbeat)
     }
@@ -108,6 +114,21 @@ final class LiveSession: @unchecked Sendable {
         _ = send(env)
     }
 
+    /// Sends a `NotificationAction{key, DISMISS}` (PROTOCOL.md — Mac → phone): the user dismissed a
+    /// mirrored notification on the Mac (swipe-away or the in-app Dismiss control), so ask the phone
+    /// to cancel the original. A no-op once ended; a write failure is left to the heartbeat / read
+    /// loop to surface as a drop (a transient dismiss never itself tears the session down).
+    func dismissNotification(key: String) {
+        if isEnded { return }
+        var env = CompoteEnvelope()
+        env.protocolVersion = 1
+        var action = CompoteNotificationAction()
+        action.key = key
+        action.action = .dismiss
+        env.notificationAction = action
+        _ = send(env)
+    }
+
     /// Serialized frame write shared by every outbound path. Returns false on transport failure.
     private func send(_ env: CompoteEnvelope) -> Bool {
         writeLock.lock(); defer { writeLock.unlock() }
@@ -141,8 +162,17 @@ final class LiveSession: @unchecked Sendable {
         case .capabilityUpdate(let u):
             // The phone's authoritative live-enabled set (PROTOCOL.md §8.3) — supersedes handshake caps.
             onCapabilities(Set(u.capabilities))
+        case .notification(let n):
+            // A posted/updated phone notification. `posted_at_ms` may be unset → use arrival time.
+            let time = n.postedAtMs > 0
+                ? Date(timeIntervalSince1970: Double(n.postedAtMs) / 1000)
+                : Date()
+            onNotification(MirroredNotification(key: n.key, app: n.appName,
+                                                title: n.title, text: n.text, time: time))
+        case .notificationRemoved(let r):
+            onNotificationRemoved(r.key)
         default:
-            break   // ping / identity / pairing / request / unknown — nothing to do on this channel.
+            break   // ping / identity / pairing / request / action / unknown — nothing to do here.
         }
     }
 
