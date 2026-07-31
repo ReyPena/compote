@@ -63,7 +63,20 @@ struct ContactRow: Identifiable, Equatable, Sendable {
         phones = c.phones.enumerated().map { ContactFieldRow(id: $0.offset, $0.element) }
         emails = c.emails.enumerated().map { ContactFieldRow(id: $0.offset, $0.element) }
         org = c.org
-        avatarThumb = c.avatarThumb.count <= ContactRow.maxAvatarBytes ? c.avatarThumb : Data()
+        avatarThumb = ContactRow.sanitizedAvatar(c.avatarThumb)
+    }
+
+    /// SECURITY (M-P1-2): the avatar JPEG is peer-controlled. `ContactsView` decodes `avatarThumb`
+    /// straight into `NSImage(data:)` on the main actor, so a decompression bomb (a tiny JPEG declaring
+    /// huge dimensions) would beachball/OOM the UI. We sanitize at ingestion (nonisolated — off the
+    /// main actor when the wire init is called off-main): reject anything over the compressed cap, read
+    /// the DECLARED dimensions and reject a bomb (> `SafeImageDecode.maxSourcePixels`/side) before any
+    /// bitmap alloc, then re-encode a DOWNSCALED avatar. The stored bytes are therefore always a small,
+    /// bounded image, making the view's later decode safe. Undecodable/bomb payloads become `Data()`
+    /// (the monogram fallback renders).
+    static func sanitizedAvatar(_ data: Data) -> Data {
+        guard !data.isEmpty, data.count <= ContactRow.maxAvatarBytes else { return Data() }
+        return SafeImageDecode.sanitizedJPEG(from: data, maxPixel: SafeImageDecode.avatarMaxPixel) ?? Data()
     }
 
     #if DEBUG

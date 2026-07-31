@@ -80,4 +80,20 @@ final class StoresTests: XCTestCase {
         XCTAssertFalse(a.deviceID.isEmpty)
         XCTAssertNotEqual(IdentityStore.lastBackend, "none")
     }
+
+    // MARK: - IdentityStore plaintext-fallback gating (M-P2-3)
+
+    /// The plaintext container-file fallback is permitted ONLY for a non-team-signed (ad-hoc/dev) build;
+    /// a team-signed build must never leak the raw P-256 key to disk, and any non-keychain backend under
+    /// a team-signed build is a release blocker.
+    func testIdentityFallbackGating() {
+        XCTAssertTrue(IdentityStore.allowsPlaintextFallback(hasSigningTeam: false), "ad-hoc dev may use the file")
+        XCTAssertFalse(IdentityStore.allowsPlaintextFallback(hasSigningTeam: true), "team-signed must not")
+
+        XCTAssertFalse(IdentityStore.isReleaseBlocking(lastBackend: "keychain", hasSigningTeam: true))
+        XCTAssertTrue(IdentityStore.isReleaseBlocking(lastBackend: "file", hasSigningTeam: true))
+        XCTAssertTrue(IdentityStore.isReleaseBlocking(lastBackend: "none", hasSigningTeam: true))
+        // Ad-hoc/dev is never a release blocker regardless of backend.
+        XCTAssertFalse(IdentityStore.isReleaseBlocking(lastBackend: "file", hasSigningTeam: false))
+    }
 }

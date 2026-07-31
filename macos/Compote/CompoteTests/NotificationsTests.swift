@@ -94,6 +94,22 @@ final class NotificationsTests: XCTestCase {
         mirror.removeAllMirrored()   // nothing left ⇒ early return
     }
 
+    /// M-P2-2 regression: the prior-run purge selects delivered banners by OUR mirror category (so a
+    /// relaunch's sweep catches banners left behind when `postedKeys` is empty), and never touches
+    /// other apps' notifications.
+    func testMirroredIdentifierSelectionScopedToOurCategory() {
+        let delivered: [(identifier: String, category: String)] = [
+            ("prior-sms-1", UserNotificationMirror.categoryID),   // left over from a previous run
+            ("prior-2fa-2", UserNotificationMirror.categoryID),
+            ("calendar-x", "com.apple.calendar"),                 // unrelated app — must NOT be purged
+            ("no-category", "")
+        ]
+        let ids = UserNotificationMirror.mirroredIdentifiers(in: delivered)
+        XCTAssertEqual(Set(ids), ["prior-sms-1", "prior-2fa-2"])
+        XCTAssertFalse(ids.contains("calendar-x"))
+        XCTAssertTrue(UserNotificationMirror.mirroredIdentifiers(in: []).isEmpty)
+    }
+
     func testNotificationWithoutPostedAtUsesArrivalTime() async {
         let app = AppState()
         app.setConnectedDemo(live: true)
