@@ -1,5 +1,6 @@
 package app.compote
 
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -9,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import app.compote.session.FileSource
 import app.compote.session.FileTransferBridge
+import java.io.Closeable
 import java.io.InputStream
 
 /**
@@ -29,23 +31,32 @@ class ShareReceiverActivity : ComponentActivity() {
 
         val uris = extractUris(intent)
         when {
-            uris.isEmpty() -> Unit
-            !FileTransferBridge.isActive ->
+            uris.isEmpty() -> bringForwardAndFinish()
+            !FileTransferBridge.isActive -> {
                 toast("Open Compote and connect to your Mac, then share again.")
+                bringForwardAndFinish()
+            }
             else -> {
-                var count = 0
-                uris.forEach { uri ->
-                    val source = runCatching { eagerSource(uri) }.getOrNull()
-                    if (source != null && FileTransferBridge.sendSource(source) != null) count++
-                }
-                toast(
-                    if (count > 0) "Sending $count file${if (count == 1) "" else "s"} to your Mac"
-                    else "Couldn't read the shared file",
-                )
+                // P2-4: the transient content grant is valid until this activity's task finishes, so run
+                // the query + stream-open on a background thread (NOT main) while we stay alive, then
+                // finish once every URI is handed off (or its stream closed). No main-thread content I/O.
+                val resolver = contentResolver
+                Thread {
+                    val count = sendAll(uris, { uri -> eagerSource(resolver, uri) }, FileTransferBridge::sendSource)
+                    runOnUiThread {
+                        toast(
+                            if (count > 0) "Sending $count file${if (count == 1) "" else "s"} to your Mac"
+                            else "Couldn't read the shared file",
+                        )
+                        bringForwardAndFinish()
+                    }
+                }.apply { name = "share-open"; isDaemon = true }.start()
             }
         }
+    }
 
-        // Bring the app forward so the Connected screen's transfer progress is visible, then finish.
+    /** Bring the app forward so the Connected screen's transfer progress is visible, then finish. */
+    private fun bringForwardAndFinish() {
         runCatching {
             startActivity(
                 Intent(this, MainActivity::class.java)
@@ -74,38 +85,77 @@ class ShareReceiverActivity : ComponentActivity() {
         (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) intent.getParcelableArrayListExtra(key, Uri::class.java)
         else intent.getParcelableArrayListExtra(key)) ?: emptyList()
 
-    /**
-     * Reads name/size/mime and OPENS the input stream NOW (while the content grant is valid). The
-     * returned [FileSource] hands back that single open stream, so the background streamer works after
-     * this activity finishes and the grant is gone.
-     */
-    private fun eagerSource(uri: Uri): FileSource {
-        val resolver = contentResolver
-        var name = uri.lastPathSegment ?: "file"
-        var sz = -1L
-        runCatching {
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (ni >= 0 && !c.isNull(ni)) name = c.getString(ni)
-                    val si = c.getColumnIndex(OpenableColumns.SIZE)
-                    if (si >= 0 && !c.isNull(si)) sz = c.getLong(si)
+    companion object {
+        /**
+         * Offer each opened source to the bridge. P2-4: if [send] declines a source (returns null —
+         * gated off / unknown size), the already-open stream would leak, so CLOSE it. On success the
+         * background streamer consumes + closes it. A source that failed to open is simply skipped.
+         * Android-free so the leak-on-null-path fix is unit-testable without an activity. Returns the
+         * count actually handed off.
+         */
+        internal fun sendAll(
+            uris: List<Uri>,
+            open: (Uri) -> EagerFileSource?,
+            send: (FileSource) -> String?,
+        ): Int {
+            var count = 0
+            for (uri in uris) {
+                val source = runCatching { open(uri) }.getOrNull() ?: continue
+                val handedOff = runCatching { send(source) }.getOrNull() != null
+                if (handedOff) count++ else source.close() // never leak the open descriptor
+            }
+            return count
+        }
+
+        /**
+         * Reads name/size/mime and OPENS the input stream NOW (while the content grant is valid). The
+         * returned [EagerFileSource] hands back that single open stream, so the background streamer works
+         * after this activity finishes and the grant is gone; [EagerFileSource.close] closes the stream
+         * if it was never handed off (the null-send path).
+         */
+        internal fun eagerSource(resolver: ContentResolver, uri: Uri): EagerFileSource {
+            var name = uri.lastPathSegment ?: "file"
+            var sz = -1L
+            runCatching {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (ni >= 0 && !c.isNull(ni)) name = c.getString(ni)
+                        val si = c.getColumnIndex(OpenableColumns.SIZE)
+                        if (si >= 0 && !c.isNull(si)) sz = c.getLong(si)
+                    }
                 }
             }
+            val mimeType = resolver.getType(uri) ?: ""
+            val stream: InputStream = resolver.openInputStream(uri) ?: throw java.io.IOException("cannot open $uri")
+            return EagerFileSource(name, mimeType, sz, stream)
         }
-        val mimeType = resolver.getType(uri) ?: ""
-        val stream: InputStream = resolver.openInputStream(uri) ?: throw java.io.IOException("cannot open $uri")
-        return object : FileSource {
-            override val displayName = name
-            override val mime = mimeType
-            override val size = sz
-            private var handed = false
-            override fun openStream(): InputStream =
-                synchronized(this) {
-                    check(!handed) { "stream already consumed" }
-                    handed = true
-                    stream
-                }
+    }
+
+    /**
+     * A [FileSource] over a single already-open [stream]. [openStream] hands the stream out exactly once;
+     * [close] closes it only if it was NEVER handed off — so the null-send path frees the descriptor
+     * while a handed-off stream is left for the streamer to consume + close.
+     */
+    internal class EagerFileSource(
+        override val displayName: String,
+        override val mime: String,
+        override val size: Long,
+        private val stream: InputStream,
+    ) : FileSource, Closeable {
+        private var handed = false
+
+        override fun openStream(): InputStream =
+            synchronized(this) {
+                check(!handed) { "stream already consumed" }
+                handed = true
+                stream
+            }
+
+        override fun close() {
+            synchronized(this) {
+                if (!handed) runCatching { stream.close() }
+            }
         }
     }
 }

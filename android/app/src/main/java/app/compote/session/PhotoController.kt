@@ -5,7 +5,31 @@ import app.compote.protocol.gen.PhotoLibraryRequest
 import app.compote.protocol.gen.PhotoThumbnailRequest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Bound the photo serve pool (P2-1): a flooding peer must not spawn unbounded threads. A small FIXED
+ * pool caps concurrent library/thumbnail/download reads; a BOUNDED queue caps pending ones (excess is
+ * dropped — the peer simply gets no reply and can retry). Reads still run OFF the reader thread.
+ */
+internal const val PHOTO_SERVE_THREADS: Int = 3
+internal const val PHOTO_SERVE_QUEUE_CAPACITY: Int = 64
+
+private val photoServeThreadSeq = AtomicInteger(0)
+
+/** The bounded default serve pool (fixed size + bounded queue). Exposed for tests to assert bounds. */
+internal fun defaultPhotoServeExecutor(): ThreadPoolExecutor =
+    ThreadPoolExecutor(
+        PHOTO_SERVE_THREADS,
+        PHOTO_SERVE_THREADS,
+        60L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(PHOTO_SERVE_QUEUE_CAPACITY),
+    ) { r -> Thread(r, "photo-serve-${photoServeThreadSeq.incrementAndGet()}").apply { isDaemon = true } }
+        .apply { allowCoreThreadTimeOut(true) }
 
 /**
  * The Android-free core of the phone's PHOTOS feature (PROTOCOL.md §8.8): it answers the Mac's
@@ -31,9 +55,7 @@ public class PhotoController(
     private val source: PhotoSource,
     private val sendOriginal: (FileSource) -> String?,
     private val cancelTransfer: (String) -> Unit = {},
-    private val executor: Executor = Executors.newCachedThreadPool { r ->
-        Thread(r, "photo-serve").apply { isDaemon = true }
-    },
+    private val executor: Executor = defaultPhotoServeExecutor(),
     private val maxThumbnailEdge: Int = PHOTO_THUMBNAIL_MAX_EDGE,
     private val maxThumbnailBytes: Int = PHOTO_THUMBNAIL_MAX_BYTES,
 ) {
@@ -83,12 +105,14 @@ public class PhotoController(
         val limit = clampPhotoLimit(req.limit)
         val after = decodePhotoCursor(req.cursor)
         val beforeMs = req.beforeMs
-        executor.execute {
-            val send = sink ?: return@execute
-            if (!enabled) return@execute
-            val rows = runCatching { source.page(PhotoQuery(limit, beforeMs, after)) }.getOrElse { emptyList() }
-            val items = rows.map { photoItemOf(it) }
-            send(photoListingEnvelope(items, nextPhotoCursor(rows, limit)))
+        runCatching { // P2-1: a saturated bounded pool drops the request rather than throwing on the reader
+            executor.execute {
+                val send = sink ?: return@execute
+                if (!enabled) return@execute
+                val rows = runCatching { source.page(PhotoQuery(limit, beforeMs, after)) }.getOrElse { emptyList() }
+                val items = rows.map { photoItemOf(it) }
+                send(photoListingEnvelope(items, nextPhotoCursor(rows, limit)))
+            }
         }
     }
 
@@ -96,31 +120,35 @@ public class PhotoController(
         if (!isActive) return
         val ids = req.idsList.filter { it.isNotEmpty() }.distinct().take(PHOTO_THUMBNAIL_BATCH_MAX)
         if (ids.isEmpty()) return
-        executor.execute {
-            for (id in ids) {
-                if (!enabled) break // re-check per item so a live toggle-off stops the batch
-                val send = sink ?: break
-                val data = runCatching { source.thumbnail(id, maxThumbnailEdge, maxThumbnailBytes) }.getOrNull()
-                    ?: continue // missing / unreadable id -> skip
-                // Budget guard: never blow the frame budget with an over-cap "thumbnail".
-                if (data.jpeg.isEmpty() || data.jpeg.size > maxThumbnailBytes) continue
-                send(photoThumbnailEnvelope(id, data))
+        runCatching { // P2-1: drop the batch if the bounded pool is saturated (never throw on the reader)
+            executor.execute {
+                for (id in ids) {
+                    if (!enabled) break // re-check per item so a live toggle-off stops the batch
+                    val send = sink ?: break
+                    val data = runCatching { source.thumbnail(id, maxThumbnailEdge, maxThumbnailBytes) }.getOrNull()
+                        ?: continue // missing / unreadable id -> skip
+                    // Budget guard: never blow the frame budget with an over-cap "thumbnail".
+                    if (data.jpeg.isEmpty() || data.jpeg.size > maxThumbnailBytes) continue
+                    send(photoThumbnailEnvelope(id, data))
+                }
             }
         }
     }
 
     private fun handleDownload(id: String) {
         if (!isActive || id.isEmpty()) return
-        executor.execute {
-            if (!isActive) return@execute
-            val src = runCatching { source.original(id) }.getOrNull() ?: return@execute
-            val transferId = sendOriginal(src) ?: return@execute
-            // Track it so a photos toggle-off cancels it. If the toggle raced ahead of this line
-            // (disable saw an empty set), abort right here so the transfer can't slip through.
-            outstanding.add(transferId)
-            if (!enabled) {
-                outstanding.remove(transferId)
-                runCatching { cancelTransfer(transferId) }
+        runCatching { // P2-1: drop the request if the bounded pool is saturated (never throw on the reader)
+            executor.execute {
+                if (!isActive) return@execute
+                val src = runCatching { source.original(id) }.getOrNull() ?: return@execute
+                val transferId = sendOriginal(src) ?: return@execute
+                // Track it so a photos toggle-off cancels it. If the toggle raced ahead of this line
+                // (disable saw an empty set), abort right here so the transfer can't slip through.
+                outstanding.add(transferId)
+                if (!enabled) {
+                    outstanding.remove(transferId)
+                    runCatching { cancelTransfer(transferId) }
+                }
             }
         }
     }

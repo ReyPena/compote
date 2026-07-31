@@ -42,7 +42,11 @@ class FileTransferControllerTest {
 
     private class FakeStore(var free: Long = 100L * 1024 * 1024 * 1024) : FileStore {
         val published = CopyOnWriteArrayList<Triple<String, String, ByteArray>>() // name, mime, bytes
+        /** The file NAME the controller published FROM (P2-3: must be a `.part` so a mid-publish crash
+         *  leaves only a PartSweeper-cleanable carcass). */
+        val publishedSourceNames = CopyOnWriteArrayList<String>()
         override fun publishToDownloads(source: Path, displayName: String, mime: String): String? {
+            publishedSourceNames.add(source.fileName.toString())
             published.add(Triple(displayName, mime, Files.readAllBytes(source)))
             return "content://fake/${published.size}"
         }
@@ -266,6 +270,85 @@ class FileTransferControllerTest {
         awaitStatus(c, "rxD", FileStatus.CANCELLED)
         assertNull("disabling the capability must delete the temp part", firstPart(staging))
         assertEquals("nothing may be published when disabled mid-transfer", 0, store.published.size)
+    }
+
+    // ---- P2-1: a flood of offers stays within the bounded worker pool --------------------------
+
+    @Test
+    fun floodOfInboundOffersStaysWithinTheBoundedPool() {
+        val staging = staging()
+        val store = FakeStore()
+        val pool = defaultFileTransferExecutor()
+        val c = FileTransferController(stagingDir = staging, store = store, executor = pool)
+        c.setCapabilityEnabled(true)
+        // Swallow FileAccepts and never feed chunks, so every accepted receive parks on its channel —
+        // holding a worker (and, WITHOUT the fix's fixed pool, forcing a NEW thread per offer).
+        c.setSession { }
+
+        val flood = FILE_TRANSFER_THREADS + FILE_TRANSFER_QUEUE_CAPACITY + 32
+        repeat(flood) { i -> c.onInboundFrame(offerEnv("flood$i", "f$i.bin", 4096)) }
+
+        // The pool never grows past its fixed size, whatever the peer throws at it.
+        assertEquals(FILE_TRANSFER_THREADS, pool.maximumPoolSize)
+        assertTrue(
+            "running threads must stay bounded (was ${pool.largestPoolSize})",
+            pool.largestPoolSize <= FILE_TRANSFER_THREADS,
+        )
+        // Excess beyond pool + bounded queue is rejected → the controller declines it cleanly (FAILED),
+        // rather than fanning out into new threads / temp files.
+        val declined = c.snapshot().count { it.status == FileStatus.FAILED }
+        assertEquals(flood - FILE_TRANSFER_THREADS - FILE_TRANSFER_QUEUE_CAPACITY, declined)
+        pool.shutdownNow()
+    }
+
+    // ---- P2-2: outbound send prechecks free space (no partial copy on decline) -----------------
+
+    @Test
+    fun sendIsDeclinedWhenStagingLacksFreeSpaceLeavingNoPartialCopy() {
+        val staging = staging()
+        val store = FakeStore(free = 1024) // far below size + margin
+        val c = controller(store, staging)
+        c.setCapabilityEnabled(true)
+        c.setSession { }
+
+        val id = c.sendFile(FakeSource("big.mp4", "video/mp4", Random(12).nextBytes(200 * 1024)))
+
+        assertNull("send must be declined up front when staging lacks free space", id)
+        assertNull("no partial staged copy may be written on decline", firstPart(staging))
+        assertTrue("no transfer row may be registered on decline", c.snapshot().isEmpty())
+    }
+
+    // ---- P2-3: publish reads from a .part so a mid-publish crash leaves no plaintext orphan -----
+
+    @Test
+    fun receivedFileIsPublishedFromAPartAndCacheLeavesNoPlaintext() {
+        val staging = staging()
+        val store = FakeStore()
+        val c = FileTransferController(staging, store)
+        val peer = PeerChannel { env -> c.onInboundFrame(env) }
+        c.setCapabilityEnabled(true)
+        c.setSession { env -> peer.inbound.put(env) }
+
+        val payload = Random(11).nextBytes(300_000)
+        val src = staging.resolve("p23.src"); Files.write(src, payload)
+        exec.submit { FileSender.send(peer, src, transferId = "rx23", name = "report.pdf", mime = "application/pdf") }
+
+        awaitStatus(c, "rx23", FileStatus.COMPLETED)
+        assertEquals(1, store.published.size)
+        // Published to Downloads under the CLEAN name (never a .part) ...
+        assertEquals("report.pdf", store.published[0].first)
+        // ... yet the file the controller published FROM was a `.part`, so a crash right after publish
+        // (before the delete) would orphan only a PartSweeper-cleanable carcass — never plaintext.
+        assertTrue(
+            "publish must read from a .part (was ${store.publishedSourceNames})",
+            store.publishedSourceNames.isNotEmpty() && store.publishedSourceNames.all { it.endsWith(".part") },
+        )
+        // Happy path: the cache holds no plaintext copy and no leftover .part (only the test's own src).
+        assertNull("no .part may remain in cache after publish", firstPart(staging))
+        assertTrue(
+            "no plaintext published file may remain in cache",
+            Files.list(staging).use { s -> s.noneMatch { it.fileName.toString() == "report.pdf" } },
+        )
     }
 
     // ---- helpers -------------------------------------------------------------------------------

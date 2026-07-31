@@ -16,8 +16,10 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Drives [PhotoController] against a fake [PhotoSource] (an in-memory MediaStore stand-in): a
@@ -260,6 +262,47 @@ class PhotoControllerTest {
             fileController.snapshot().firstOrNull()?.status,
         )
         assertNull("the cancelled transfer's staged temp part must be cleaned up", firstPart(staging))
+    }
+
+    // ---- 6. P2-1: a flood of requests stays within the bounded serve pool ----------------------
+
+    @Test
+    fun floodOfLibraryRequestsStaysWithinTheBoundedServePool() {
+        val pool = defaultPhotoServeExecutor()
+        val started = AtomicInteger(0)
+        val block = CountDownLatch(1)
+        val blocking = object : PhotoSource {
+            override fun page(query: PhotoQuery): List<PhotoRow> {
+                started.incrementAndGet()
+                block.await() // park the worker, holding the thread
+                return emptyList()
+            }
+            override fun thumbnail(id: String, maxEdge: Int, maxBytes: Int): PhotoThumbnailData? = null
+            override fun original(id: String): FileSource? = null
+        }
+        val c = PhotoController(source = blocking, sendOriginal = { null }, executor = pool).apply {
+            setCapabilityEnabled(true)
+            setSession { sink.put(it) }
+        }
+
+        val flood = PHOTO_SERVE_THREADS + PHOTO_SERVE_QUEUE_CAPACITY + 32
+        repeat(flood) { c.onInboundFrame(libReq(limit = 5)) }
+
+        // The serve pool never grows past its fixed size — a flooding peer can't exhaust threads.
+        assertEquals(PHOTO_SERVE_THREADS, pool.maximumPoolSize)
+        assertTrue(
+            "serve threads must stay bounded (was ${pool.largestPoolSize})",
+            pool.largestPoolSize <= PHOTO_SERVE_THREADS,
+        )
+        // Only a pool-sized set of workers ever entered a provider read concurrently; the rest queue or
+        // are dropped — never spawn new threads.
+        Thread.sleep(300)
+        assertTrue(
+            "concurrent provider reads must stay bounded (was ${started.get()})",
+            started.get() <= PHOTO_SERVE_THREADS,
+        )
+        block.countDown()
+        pool.shutdownNow()
     }
 
     private fun firstPart(dir: Path): Path? =
