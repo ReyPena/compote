@@ -78,6 +78,18 @@ class PairingViewModelTest {
     }
 
     @Test
+    fun initDiskAndIpcLoadRunsOffTheCallingThread() {
+        // P2-5: the constructor must not read SharedPreferences / the grants IPC / the roster / the
+        // pins on the calling thread. The load records which thread it ran on; it must be the io
+        // executor, never the constructing (test/main) thread.
+        val callingThread = Thread.currentThread().name
+        val vm = PairingViewModel(app()).also { it.seedIdentityForTest(DeviceIdentity.generate(deviceId = "t")) }
+        await { vm.initLoadThreadName != null }
+        assertEquals("pairing-io", vm.initLoadThreadName)
+        assertFalse("init load must not run on the calling thread", vm.initLoadThreadName == callingThread)
+    }
+
+    @Test
     fun scanQrNavigatesThroughCameraPriming() {
         val vm = newVm()
         vm.onScanQr()

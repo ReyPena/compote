@@ -48,4 +48,31 @@ class FileTrustStoreTest {
             store.pin("bad\npeer", peer.certificate)
         }
     }
+
+    /**
+     * P2-11: the `.der` pin is written atomically (temp file + rename). A crash mid-write leaves a
+     * stray partial temp file behind but NEVER a half-written `.der`, so the prior pin survives a
+     * reload — it does not get corrupted into a forced re-pair.
+     */
+    @Test
+    fun partialPinWriteLeavesPriorPinIntact(@TempDir dir: File) {
+        val peer = DeviceIdentity.generate(deviceId = "peer")
+        FileTrustStore(dir).pin("peer", peer.certificate)
+        val der = dir.listFiles { f -> f.name.endsWith(".der") }!!.single()
+
+        // Simulate a crash mid-write of a re-pin: a partially-written temp exists, but the atomic
+        // rename never completed, so the live .der is untouched.
+        File(der.parentFile, "${der.name}.tmp").writeBytes(byteArrayOf(1, 2, 3, 4, 5))
+
+        val reloaded = FileTrustStore(dir)
+        assertEquals(Trust.TRUSTED, reloaded.evaluate("peer", peer.certificate))
+    }
+
+    @Test
+    fun successfulPinLeavesNoStrayTempFile(@TempDir dir: File) {
+        val peer = DeviceIdentity.generate(deviceId = "peer")
+        FileTrustStore(dir).pin("peer", peer.certificate)
+        val tmps = dir.listFiles { f -> f.name.endsWith(".tmp") } ?: emptyArray()
+        assertEquals(0, tmps.size)
+    }
 }

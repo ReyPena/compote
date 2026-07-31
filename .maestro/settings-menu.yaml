@@ -3,13 +3,11 @@ tags:
   - settings
   - navigation
 ---
-# Settings menu entry sanity (§ menu). From Welcome › Settings the hub renders both routes
-# (Appearance + Features & Permissions) and each opens its screen without crashing.
+# Settings menu navigation (§ menu). From Welcome › Settings the hub renders both routes (Appearance
+# + Features & Permissions), each opens its screen, and — the papercut fix — its Back steps BACK to the
+# Settings menu (not all the way to Welcome). A final Back from the menu returns to Welcome.
 #
-# NOTE (actual nav): opening Appearance/Features from the Settings menu clears the menu, so their
-# Back closes straight to Welcome (it does NOT step back to the Settings menu). This flow asserts the
-# real behavior rather than an idealized breadcrumb; the Welcome landing is confirmed by its own
-# "Scan QR code" button (unique to Welcome, unlike "Settings" which also appears in the menu).
+# Welcome is identified by its unique "Scan QR code" button; the Settings menu by its two route rows.
 - launchApp:
     clearState: true
 - assertVisible: "Connect your Mac."
@@ -17,20 +15,25 @@ tags:
 - assertVisible: "Settings"
 - assertVisible: "Appearance"
 - assertVisible: "Features & Permissions"
-# Appearance route opens; its Back closes to Welcome.
+# Appearance route opens; its Back steps back to the Settings menu.
 - tapOn: "Appearance"
 - assertVisible:
     text: "System default"
 - tapOn: "Back"
-- assertVisible: "Scan QR code"
-# Re-enter Settings, open Features & Permissions; its Back closes to Welcome.
-- tapOn: "Settings"
-- assertVisible: "Settings"
+- assertVisible: "Appearance"
+- assertVisible: "Features & Permissions"
+- assertNotVisible: "Scan QR code"
+# Features & Permissions route opens; its Back steps back to the Settings menu.
 - tapOn: "Features & Permissions"
 - assertVisible: "Features & Permissions"
 - scrollUntilVisible:
     element:
       text: "Back"
     direction: DOWN
+- tapOn: "Back"
+- assertVisible: "Appearance"
+- assertVisible: "Features & Permissions"
+- assertNotVisible: "Scan QR code"
+# One more Back from the Settings menu returns to Welcome.
 - tapOn: "Back"
 - assertVisible: "Scan QR code"

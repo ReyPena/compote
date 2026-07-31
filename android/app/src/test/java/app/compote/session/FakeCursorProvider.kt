@@ -24,6 +24,10 @@ class FakeCursorProvider : ContentProvider() {
     var updateResult: Int = 1
     var deleteResult: Int = 1
 
+    /** Number of [query] calls served — lets a test assert a reader doesn't re-scan the provider. */
+    var queryCount: Int = 0
+        private set
+
     fun put(uri: Uri, cursor: Cursor) = apply { byUri[uri.toString()] = { cursor } }
 
     /** Register a FRESH cursor per query (needed when a reader re-queries the same URI, e.g. SMS unread). */
@@ -38,7 +42,10 @@ class FakeCursorProvider : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
         sortOrder: String?,
-    ): Cursor? = (byUri[uri.toString()] ?: fallback)?.invoke()
+    ): Cursor? {
+        queryCount++
+        return (byUri[uri.toString()] ?: fallback)?.invoke()
+    }
 
     override fun getType(uri: Uri): String? = "application/octet-stream"
 

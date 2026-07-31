@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.ServerSocket
 import java.net.Socket
@@ -57,6 +58,37 @@ class ConnectionCoordinatorTest {
         assertEquals(ConnectionState.PAIRED_OFFLINE, coordinator.state)
         assertNull(coordinator.channel)
         client.close(); accepted.close()
+    }
+
+    @Test
+    fun inboundAdoptIsRejectedWhileConnectingOrConnectedOrDisconnected() {
+        // P2-10: an inbound (USB-tether) dial may adopt ONLY with no live-or-pending session.
+        assertTrue(shouldAdoptInbound(userDisconnected = false, ConnectionState.PAIRED_OFFLINE))
+        assertTrue(shouldAdoptInbound(userDisconnected = false, ConnectionState.OFFLINE))
+        // A mid-flight Wi-Fi reconnect (CONNECTING) must fence a concurrent tether adopt → no double-adopt.
+        assertFalse(shouldAdoptInbound(userDisconnected = false, ConnectionState.CONNECTING))
+        assertFalse(shouldAdoptInbound(userDisconnected = false, ConnectionState.CONNECTED))
+        // A user Disconnect suppresses any inbound adopt regardless of state.
+        assertFalse(shouldAdoptInbound(userDisconnected = true, ConnectionState.PAIRED_OFFLINE))
+    }
+
+    @Test
+    fun concurrentConnectingThenTetherAdoptYieldsExactlyOneConnected() {
+        // Model the race with the exact guard the VM uses: a reconnect has moved to CONNECTING and is
+        // about to adopt; a USB dial arrives concurrently. Only the reconnect may adopt.
+        val coordinator = ConnectionCoordinator { }
+        coordinator.connecting() // Wi-Fi reconnect in flight → CONNECTING (pending session)
+
+        // The tether-adopt guard runs on the same (main) thread as the coordinator state.
+        val tetherMayAdopt = shouldAdoptInbound(userDisconnected = false, coordinator.state)
+        assertFalse("tether adopt must be rejected while a reconnect is pending", tetherMayAdopt)
+
+        // The reconnect completes and adopts exactly one channel.
+        val (client, accepted) = socketPair()
+        coordinator.connected(channelOver(accepted))
+        assertEquals(ConnectionState.CONNECTED, coordinator.state)
+        assertNotNull(coordinator.channel)
+        client.close()
     }
 
     @Test
