@@ -34,3 +34,19 @@
 -dontwarn org.bouncycastle.**
 # BC's provider jar references optional JDK crypto interfaces not present on Android; silence them.
 -dontwarn javax.naming.**
+
+# ---------------------------------------------------------------------------
+# ML Kit barcode scanning (com.google.mlkit:barcode-scanning) — QR pairing
+# ---------------------------------------------------------------------------
+# ML Kit builds its scanner client (BarcodeScanning.getClient()) from ComponentRegistrar classes
+# that are referenced ONLY from manifest <meta-data> string values, so R8 (full mode) strips/renames
+# them and getClient() then returns null — QrScannerScreen crashes with an NPE at the Kotlin non-null
+# check (line 73). The AAR's consumer rules do not cover this under full-mode minification, so keep
+# the ML Kit + its internal GMS implementation classes explicitly. Self-contained deps, like the BC
+# keep above. (Found via on-device release test; regression-guarded by tools/interop expectations +
+# the manual test plan's R8 item.)
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_** { *; }
+-keep class com.google.android.odml.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**

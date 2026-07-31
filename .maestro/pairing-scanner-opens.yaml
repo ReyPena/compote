@@ -1,0 +1,42 @@
+appId: app.compote
+---
+# A1 Welcome -> A2 camera priming -> A3 live QR scanner, asserting the scanner UI actually renders.
+#
+# REGRESSION GUARD (fix/r8-mlkit-scanner): opening A3 constructs the CameraX + ML Kit pipeline —
+# BarcodeScanning.getClient() at QrScanner.kt:73. Under full-mode R8 the ML Kit ComponentRegistrar
+# classes (referenced only from manifest <meta-data>) get stripped/renamed, getClient() returns null,
+# and the scanner NPE-crashes on open. This flow proves the scanner reaches its live UI without
+# crashing.
+#
+# IMPORTANT: this only catches the R8 stripping when run against the RELEASE (minified) build.
+# The debug build is NOT minified, so it can never reproduce the strip and will always pass here.
+# To exercise the regression, install the fixed release APK first, then run this flow:
+#   adb -s emulator-5554 install -r -t \
+#     android/app/build/outputs/apk/full/release/app-full-release.apk
+#   maestro test .maestro/pairing-scanner-opens.yaml
+#
+# Camera permission is granted up-front via launchApp permissions so A2's Continue skips straight to
+# A3; a best-effort "Allow" tap covers images where the runtime dialog still surfaces.
+- launchApp:
+    clearState: true
+    permissions:
+      camera: allow
+# A1 Welcome.
+- assertVisible: "Connect your Mac."
+- tapOn: "Scan QR code"
+# A2 Camera permission priming — Continue fires the OS prompt (or skips it if already granted).
+- assertVisible: "Scan the code on your Mac"
+- tapOn: "Continue"
+- runFlow:
+    when:
+      visible: "Allow"
+    commands:
+      - tapOn: "Allow"
+# A3 live scanner UI is visible => ML Kit client built, no crash. Both cues must be present:
+# the one-line guidance and the always-focusable accessible escape hatch.
+- extendedWaitUntil:
+    visible: "Point at the QR code on your Mac."
+    timeout: 15000
+- assertVisible: "Can't scan? Enter code instead"
+# Still on the scanner (did NOT crash back to Welcome / launcher).
+- assertNotVisible: "Connect your Mac."
