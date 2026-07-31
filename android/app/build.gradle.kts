@@ -54,6 +54,87 @@ abstract class VerifyNoSmsTask : DefaultTask() {
     }
 }
 
+/**
+ * R8 keep gate for ML Kit barcode scanning (regression guard for the `fix/r8-mlkit-scanner` crash).
+ *
+ * BarcodeScanning.getClient() builds its client from ComponentRegistrar classes referenced ONLY via
+ * manifest <meta-data> string values, so under full-mode R8 those classes get stripped/renamed and
+ * getClient() returns null — QrScannerScreen then NPEs (QrScanner.kt:73). proguard-rules.pro keeps
+ * `com.google.mlkit.**` and `com.google.android.gms.internal.mlkit_**` to prevent that. This task
+ * reads the release variant's R8 mapping.txt (via the AGP artifact API — requesting the artifact also
+ * makes Gradle run R8, so the gate has real teeth) and FAILS the build if those classes were NOT
+ * retained un-renamed. In mapping.txt a KEPT-and-not-renamed class is a non-indented line
+ * `original.fqcn -> obfuscated.fqcn:` where original == obfuscated; a stripped class is absent, and a
+ * shrunk-but-renamed class has original != obfuscated. If the keep lines are ever deleted, the scanner
+ * entry class is renamed and the internal impl classes vanish, so all three assertions below fail.
+ */
+abstract class VerifyMlKitKeptTask : DefaultTask() {
+    @get:org.gradle.api.tasks.InputFile
+    abstract val mappingFile: org.gradle.api.file.RegularFileProperty
+
+    @org.gradle.api.tasks.TaskAction
+    fun verify() {
+        val file = mappingFile.get().asFile
+        if (!file.exists()) {
+            throw org.gradle.api.GradleException(
+                "R8 mapping file not found at ${file.absolutePath}; cannot verify the ML Kit keep rules. " +
+                    "Is minification (isMinifyEnabled) enabled for this variant?",
+            )
+        }
+        // Collect classes R8 retained WITHOUT renaming (original == obfuscated). Class-definition
+        // lines are non-indented `a.b.C -> x.y.Z:`; member/comment lines are indented or start with '#'.
+        val keptUnrenamed = HashSet<String>()
+        file.forEachLine { line ->
+            if (line.isEmpty() || line[0] == ' ' || line[0] == '\t' || line[0] == '#') return@forEachLine
+            if (!line.endsWith(":")) return@forEachLine
+            val arrow = line.indexOf(" -> ")
+            if (arrow < 0) return@forEachLine
+            val original = line.substring(0, arrow)
+            val obfuscated = line.substring(arrow + 4, line.length - 1)
+            if (original == obfuscated) keptUnrenamed.add(original)
+        }
+
+        val entryClass = "com.google.mlkit.vision.barcode.BarcodeScanning"
+        val barcodePkg = "com.google.mlkit.vision.barcode."
+        val internalPkg = "com.google.android.gms.internal.mlkit_vision_barcode."
+        // Floors sit far below the retained counts with the keeps in place (~30 barcode / ~670 internal)
+        // and far above what survives without them (~0), so the gate is neither brittle nor toothless.
+        val barcodeFloor = 5
+        val internalFloor = 50
+
+        val barcodeKept = keptUnrenamed.count { it.startsWith(barcodePkg) }
+        val internalKept = keptUnrenamed.count { it.startsWith(internalPkg) }
+
+        val problems = buildList {
+            if (entryClass !in keptUnrenamed) {
+                add(
+                    "scanner entry point `$entryClass` was not retained un-renamed — " +
+                        "BarcodeScanning.getClient() would return null and crash QrScanner.kt:73",
+                )
+            }
+            if (barcodeKept < barcodeFloor) {
+                add("only $barcodeKept `${barcodePkg}*` classes retained un-renamed (expected >= $barcodeFloor)")
+            }
+            if (internalKept < internalFloor) {
+                add(
+                    "only $internalKept `${internalPkg}*` implementation classes retained un-renamed " +
+                        "(expected >= $internalFloor) — the manifest-meta-data ComponentRegistrar impl was stripped",
+                )
+            }
+        }
+        if (problems.isNotEmpty()) {
+            throw org.gradle.api.GradleException(
+                "R8 ML Kit keep gate FAILED (${file.absolutePath}):\n  - " + problems.joinToString("\n  - ") +
+                    "\nRestore the ML Kit keep rules in app/proguard-rules.pro (fix/r8-mlkit-scanner regression).",
+            )
+        }
+        logger.lifecycle(
+            "R8 ML Kit keep gate OK: retained un-renamed $barcodeKept `${barcodePkg}*` + " +
+                "$internalKept `${internalPkg}*` classes (entry `$entryClass` present).",
+        )
+    }
+}
+
 android {
     namespace = "app.compote"
     compileSdk = 36
@@ -123,6 +204,16 @@ androidComponents {
         val name = variant.name.replaceFirstChar { it.uppercase() }
         val verify = tasks.register("verify${name}HasNoSms", VerifyNoSmsTask::class.java) {
             mergedManifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+        }
+        tasks.named("check").configure { dependsOn(verify) }
+    }
+
+    // R8 ML Kit keep gate: register for every minified (release) variant and wire into `check`.
+    // Requesting OBFUSCATION_MAPPING_FILE also drives R8, so the gate runs against the real R8 output.
+    onVariants(selector().withBuildType("release")) { variant ->
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        val verify = tasks.register("verify${name}KeepsMlKit", VerifyMlKitKeptTask::class.java) {
+            mappingFile.set(variant.artifacts.get(SingleArtifact.OBFUSCATION_MAPPING_FILE))
         }
         tasks.named("check").configure { dependsOn(verify) }
     }
