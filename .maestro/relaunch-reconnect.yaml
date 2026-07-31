@@ -1,10 +1,22 @@
 appId: app.compote
+tags:
+  - reconnect
+  - lifecycle
+  - requires-real-peer
 ---
-# Relaunch → remembered-device flow (task §1). Pair via the in-process DEBUG loopback responder to
-# persist a roster entry, then RELAUNCH the app WITHOUT clearing state: the app must skip onboarding
-# and land straight on the known-device screen showing the remembered Mac. On the emulator mDNS can't
-# see any real peer, so the auto-reconnect settles to "<name> · offline" and offers Reconnect —
-# proving the launch routing + remembered-device UI without a real Mac on the LAN.
+# requires real peer — NOT drivable on a bare emulator.
+#
+# Relaunch → remembered-device flow (task §1). Intends: pair, relaunch WITHOUT clearing state, skip
+# onboarding, land on the known-device screen for the remembered Mac; on the emulator (no real peer)
+# the auto-reconnect settles to "<name> · offline" and offers Reconnect + Forget.
+#
+# Why this cannot run via the DEBUG loopback (verified on emulator-5554, 2026-07-31): launch routing
+# lands on KNOWN_DEVICE only when the remembered peer is pinned in the PERSISTENT productionStore
+# (launchScreen(remembered, isPinned) — RememberedDevice.kt), but the loopback pins to an in-memory
+# scenario store that does NOT survive process death. So after relaunch the VM finds no persistent
+# pin and re-onboards to Welcome — the flow fails at «"Connect your Mac." is not visible». A real
+# QR-scanned/SAS pair to a Mac writes the productionStore pin, so this is exercisable only with a real
+# peer. (Test-infra note: pointing the loopback pin at productionStore would let this run on-emulator.)
 
 # Fresh start so we begin from onboarding, then pair via loopback (same choreography as pairing-sas).
 - launchApp:

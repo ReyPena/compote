@@ -1,0 +1,51 @@
+appId: app.compote
+tags:
+  - permissions
+  - error
+---
+# Permission-DENIED recovery (task §3) — a denied/revoked capability is never a silently-stuck toggle.
+# Contacts is pre-denied at the OS level, so turning the row ON (with the permission ungranted) must
+# surface the amber "Needs permission" status + a "Grant permission" recovery action and an honest
+# one-line note — proving the toggle→ask→recover wiring. Then toggling OFF clears it back to "Off".
+#
+# NOTE (emulator): the runtime dialog is a separate window; its deny button label varies by API level,
+# and a permanently-denied grant may auto-resolve with no dialog. The deny tap is best-effort; the
+# deterministic assertion is the row landing in the "Needs permission" recovery state either way.
+- launchApp:
+    clearState: true
+    permissions:
+      contacts: deny
+- assertVisible: "Connect your Mac."
+- tapOn: "Settings"
+- assertVisible: "Settings"
+- tapOn: "Features & Permissions"
+- assertVisible: "Features & Permissions"
+- assertVisible: "Contacts, Off"
+# Turn Contacts ON → it requests the (pre-denied) permission.
+- tapOn: "Contacts, Off"
+# Best-effort dismiss the OS prompt as DENIED (label differs by API level; skipped if absent).
+- runFlow:
+    when:
+      visible: "Don.t allow"
+    commands:
+      - tapOn: "Don.t allow"
+- runFlow:
+    when:
+      visible: "Deny"
+    commands:
+      - tapOn: "Deny"
+# Recovery state: intent-on but ungranted → amber "Needs permission" + a "Grant permission" action.
+- extendedWaitUntil:
+    visible: "Contacts, Needs permission"
+    timeout: 15000
+- assertVisible: "Grant permission"
+# Toggle OFF clears the row back to "Off" (drops the capability, no over-claim).
+- tapOn: "Contacts, Needs permission"
+- assertVisible: "Contacts, Off"
+# Back is the last (scrolling) item; scroll it into view. It closes the Features overlay → Welcome.
+- scrollUntilVisible:
+    element:
+      text: "Back"
+    direction: DOWN
+- tapOn: "Back"
+- assertVisible: "Connect your Mac."

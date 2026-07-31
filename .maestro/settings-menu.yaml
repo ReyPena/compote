@@ -1,0 +1,36 @@
+appId: app.compote
+tags:
+  - settings
+  - navigation
+---
+# Settings menu entry sanity (§ menu). From Welcome › Settings the hub renders both routes
+# (Appearance + Features & Permissions) and each opens its screen without crashing.
+#
+# NOTE (actual nav): opening Appearance/Features from the Settings menu clears the menu, so their
+# Back closes straight to Welcome (it does NOT step back to the Settings menu). This flow asserts the
+# real behavior rather than an idealized breadcrumb; the Welcome landing is confirmed by its own
+# "Scan QR code" button (unique to Welcome, unlike "Settings" which also appears in the menu).
+- launchApp:
+    clearState: true
+- assertVisible: "Connect your Mac."
+- tapOn: "Settings"
+- assertVisible: "Settings"
+- assertVisible: "Appearance"
+- assertVisible: "Features & Permissions"
+# Appearance route opens; its Back closes to Welcome.
+- tapOn: "Appearance"
+- assertVisible:
+    text: "System default"
+- tapOn: "Back"
+- assertVisible: "Scan QR code"
+# Re-enter Settings, open Features & Permissions; its Back closes to Welcome.
+- tapOn: "Settings"
+- assertVisible: "Settings"
+- tapOn: "Features & Permissions"
+- assertVisible: "Features & Permissions"
+- scrollUntilVisible:
+    element:
+      text: "Back"
+    direction: DOWN
+- tapOn: "Back"
+- assertVisible: "Scan QR code"

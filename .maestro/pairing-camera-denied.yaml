@@ -1,0 +1,39 @@
+appId: app.compote
+tags:
+  - pairing
+  - error
+---
+# Camera-permission-DENIED recovery (§7.3 — a refusal still pairs, with a code). Camera is pre-denied
+# so A2's Continue fires the OS prompt and the denial routes gracefully to D1 (SAS) with an inline
+# "no camera access" notice — never a dead-end wall.
+#
+# NOTE (emulator): the runtime dialog is a separate window owned by the permission controller and its
+# button label varies across API levels ("Don't allow" / "Deny"); a permanently-denied grant may also
+# auto-resolve with no dialog. So the deny tap is best-effort and the deterministic assertion is the
+# graceful landing on D1 discovery (the recovery contract), tolerating whichever path the OS takes.
+- launchApp:
+    clearState: true
+    permissions:
+      camera: deny
+- assertVisible: "Connect your Mac."
+- tapOn: "Scan QR code"
+- assertVisible: "Scan the code on your Mac"
+- tapOn: "Continue"
+# Best-effort dismiss of the OS prompt as DENIED (label differs by API level; skipped if absent).
+- runFlow:
+    when:
+      visible: "Don.t allow"
+    commands:
+      - tapOn: "Don.t allow"
+- runFlow:
+    when:
+      visible: "Deny"
+    commands:
+      - tapOn: "Deny"
+# Recovery contract: the denial lands on the SAS path (D1), never a wall. The loopback peer appears.
+- extendedWaitUntil:
+    visible: "Looking for your Mac…"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "MacBook Pro"
+    timeout: 15000

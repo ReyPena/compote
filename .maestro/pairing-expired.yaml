@@ -1,0 +1,24 @@
+appId: app.compote
+tags:
+  - pairing
+  - error
+---
+# F1 (timeout / code expired) via the DEBUG "timeout" scenario (short injected pairing timeout). The
+# phone's job on a timeout is just a clean retry (the visible countdown lives on the Mac, §6-C). No
+# pin is written. Asserts the amber "expired" state (a timeout, not a hard failure) + retry → Welcome.
+- launchApp:
+    clearState: true
+- assertVisible: "Connect your Mac."
+- tapOn: "Developer: pairing scenarios"
+- assertVisible: "Developer: pairing scenarios"
+- tapOn: "Scenario: timeout (F1)"
+# D1 Discovering — tap the loopback peer to dial into the (timing-out) responder.
+- assertVisible: "Looking for your Mac…"
+- tapOn: "MacBook Pro"
+# F1 — a short-lived code expired; honest amber copy, never a crash.
+- extendedWaitUntil:
+    visible: "That code expired."
+    timeout: 30000
+- assertVisible: "Try again"
+- tapOn: "Try again"
+- assertVisible: "Connect your Mac."
