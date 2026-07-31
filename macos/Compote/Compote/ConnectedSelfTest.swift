@@ -28,6 +28,7 @@ enum ConnectedSelfTest {
         batteryRingToneUnit()
         await liveLoop()
         await capabilityLoop()
+        await teardownLoop()
         NSLog("COMPOTE_CONNECTED_SELFTEST=DONE")
     }
 
@@ -214,7 +215,104 @@ enum ConnectedSelfTest {
         session.end()
     }
 
+    // MARK: - D) Teardown: intentional end() must NOT fire onDrop (P0-3 regression)
+
+    /// The P0-3 hardening regression: an INTENTIONAL `end()` (user Disconnect/Forget/Quit, or a
+    /// Wi-Fi→USB transport switch that ends the old session to adopt a new one) must NOT surface as a
+    /// drop. Cancelling the channel unblocks the read loop, whose `readFrame()` then returns EOF and
+    /// calls `drop()` — the guard armed in `end()` makes that a no-op. Only a GENUINE unexpected failure
+    /// (peer gone / EOF while the session is still live) fires `onDrop`, exactly once. In the app, an
+    /// `onDrop` after Disconnect would re-arm the reconnect path (spurious reconnect), and an `onDrop`
+    /// from the intentional end of the OLD session during a transport switch would tear down the
+    /// freshly-adopted NEW one (self-destruct). All three are asserted here at the `LiveSession` seam.
+    @MainActor private static func teardownLoop() async {
+        // D1) Intentional end() on a still-live session: onDrop must NEVER fire (regression — this
+        // FAILS on the pre-fix code, where end()'s cancel unblocks readFrame → drop() → onDrop).
+        // `eofWhenDrained: false` keeps the read loop blocked (a live socket), so end() is the only
+        // possible trigger. This models Disconnect: no onDrop ⇒ no spurious reconnect.
+        do {
+            let transport = QueueFrameTransport(frames: [], eofWhenDrained: false)
+            let drops = Counter()
+            let session = LiveSession(
+                channel: LiveChannel(transport: transport, connection: nil),
+                sendHeartbeat: false,
+                onBattery: { _ in },
+                onDrop: { drops.increment() })   // in the app this drives sessionDropped → reconnect
+            try? await Task.sleep(for: .milliseconds(40))   // let the read loop reach its blocking read
+            session.end()                                   // INTENTIONAL teardown
+            transport.close()                               // unblock the read loop → its drop() no-ops
+            try? await Task.sleep(for: .milliseconds(60))   // give any errant onDrop time to land
+            check("teardown.intentional-end-no-drop", drops.value == 0)
+            check("teardown.disconnect-no-reconnect", drops.value == 0)   // onDrop drives reconnect
+        }
+
+        // D2) A GENUINE unexpected drop (immediate EOF while live) still fires onDrop EXACTLY once — a
+        // later intentional end() must not double-count it. This is the real-drop → paired-offline path.
+        do {
+            let transport = QueueFrameTransport(frames: [], eofWhenDrained: true)   // EOF at once
+            let drops = Counter()
+            let session = LiveSession(
+                channel: LiveChannel(transport: transport, connection: nil),
+                sendHeartbeat: false,
+                onBattery: { _ in },
+                onDrop: { drops.increment() })
+            let fired = await waitFor { drops.value == 1 }
+            check("teardown.real-drop-fires-once", fired)
+            session.end()                                   // teardown after a real drop
+            try? await Task.sleep(for: .milliseconds(60))
+            check("teardown.real-drop-not-doubled", drops.value == 1)
+        }
+
+        // D3) Wi-Fi→USB transport switch: end the OLD session (intentional) while adopting a NEW one.
+        // The old session's onDrop must NOT fire (pre-fix: it did → sessionDropped → tore down the new
+        // session = self-destruct). The new session stays live and routes a Battery normally.
+        do {
+            let oldTransport = QueueFrameTransport(frames: [], eofWhenDrained: false)   // stays live
+            let oldDrops = Counter()
+            let oldSession = LiveSession(
+                channel: LiveChannel(transport: oldTransport, connection: nil),
+                sendHeartbeat: false,
+                onBattery: { _ in },
+                onDrop: { oldDrops.increment() })
+
+            let app = AppState()
+            app.setConnectedDemo(live: true)
+            var batt = CompoteEnvelope()
+            var body = CompoteBattery(); body.level = 91; body.charging = true; body.low = false
+            batt.battery = body
+            let newTransport = QueueFrameTransport(frames: [batt], eofWhenDrained: false)   // stays live
+            let newDrops = Counter()
+            let newSession = LiveSession(
+                channel: LiveChannel(transport: newTransport, connection: nil),
+                sendHeartbeat: false,
+                onBattery: { reading in Task { @MainActor in app.updateBattery(reading) } },
+                onDrop: { newDrops.increment() })
+
+            try? await Task.sleep(for: .milliseconds(40))
+            oldSession.end()          // the switch ends the old link…
+            oldTransport.close()      // …unblocking its read loop (must NOT drop)
+
+            // The newly-adopted session survives the switch and keeps routing.
+            let newAlive = await waitFor { app.battery == BatteryReading(level: 91, charging: true, low: false) }
+            check("teardown.switch-survives", newAlive)
+            check("teardown.switch-old-no-drop", oldDrops.value == 0)   // intentional end ⇒ no onDrop
+            check("teardown.switch-new-no-drop", newDrops.value == 0)   // new link untouched by the switch
+
+            newTransport.close()
+            newSession.end()
+        }
+    }
+
     // MARK: - helpers
+
+    /// Thread-safe onDrop counter — asserts a callback fires EXACTLY once (or never), across the read
+    /// thread + main actor. `Flag` only records "at least one"; teardown needs the precise count.
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func increment() { lock.lock(); count += 1; lock.unlock() }
+        var value: Int { lock.lock(); defer { lock.unlock() }; return count }
+    }
 
     private final class Flag: @unchecked Sendable {
         private let lock = NSLock()

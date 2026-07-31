@@ -325,8 +325,10 @@ final class LiveSession: @unchecked Sendable {
 
     private var isEnded: Bool { lock.lock(); defer { lock.unlock() }; return ended }
 
-    /// Fires `onDrop` at most once, then tears down. Called on transport failure, EOF, read timeout,
-    /// or a failed heartbeat write.
+    /// UNEXPECTED drop: fires `onDrop` at most once, then tears down. Called on transport failure, EOF,
+    /// read timeout, or a failed heartbeat write. If `droppedOnce` is already set — either by a prior
+    /// drop OR by an INTENTIONAL `end()` (which arms the guard first) — this is a no-op, so an
+    /// intentional teardown never masquerades as a drop.
     private func drop() {
         lock.lock()
         if droppedOnce { lock.unlock(); return }
@@ -338,10 +340,20 @@ final class LiveSession: @unchecked Sendable {
 
     /// Idempotent teardown: stop the heartbeat, cancel the socket (unblocking the read loop), and let
     /// the read thread unwind. No join (the thread exits on the next loop check / read error).
+    ///
+    /// This is INTENTIONAL teardown — user Disconnect/Forget/Quit, or a Wi-Fi→USB transport switch that
+    /// ends the old session to adopt a new one. It is NOT an unexpected drop, so `onDrop` must NOT fire:
+    /// cancelling the socket unblocks the read loop, whose `readFrame()` then throws/returns EOF and
+    /// calls `drop()` — but with `droppedOnce` armed here FIRST, that `drop()` is a no-op. Only a genuine
+    /// unexpected transport failure (peer gone / EOF / write error, with `end()` not yet called) reaches
+    /// `drop()` with `droppedOnce == false` and fires `onDrop` exactly once → paired-offline.
     func end() {
         lock.lock()
         if ended { lock.unlock(); return }
         ended = true
+        // Arm the drop guard BEFORE any teardown: an intentional end must never surface as an onDrop.
+        // The read loop's imminent EOF/throw (from the cancel below) will hit `drop()` and no-op.
+        droppedOnce = true
         let hb = heartbeat
         heartbeat = nil
         lock.unlock()
