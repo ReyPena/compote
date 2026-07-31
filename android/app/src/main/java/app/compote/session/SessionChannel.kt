@@ -1,10 +1,14 @@
 package app.compote.session
 
 import app.compote.protocol.gen.Envelope
+import app.compote.protocol.gen.Ping
 import app.compote.transport.FrameStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -16,6 +20,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  * a call from the Android main thread can't hit `NetworkOnMainThreadException` (StrictMode) and can't
  * block on a slow/dead peer. A clean EOF or any read/write error fires [onDropped] exactly once and
  * closes the channel, so the caller can flip to paired-offline and (optionally) reconnect.
+ *
+ * Liveness (P1-2): the channel sends a keepalive `Ping` every [heartbeatIntervalMs] (25 s), matching
+ * the Mac's heartbeat so BOTH ends see a frame at least that often. Paired with the finite read
+ * `soTimeout` the caller sets on the session socket (see `PeerDial.SESSION_READ_IDLE_MS`, 60 s), a
+ * half-open link — a Wi-Fi drop with no TCP RST — surfaces as a `SocketTimeoutException` on the reader
+ * within the idle-deadline (→ [onDropped]) instead of the read blocking forever. A blocking socket
+ * write is bounded by a [writeDeadlineMs] watchdog: a write that stalls past the deadline (a stuck
+ * half-open send) closes the socket → drop, so the writer never parks indefinitely.
  *
  * Android-free (plain streams + a [close] lambda), so a socket-pair test can drive a real frame
  * exchange on the JVM. Thread-safe: [send] and [close] may be called from any thread; [onDropped] is
@@ -29,12 +41,23 @@ class SessionChannel(
     private val peerDeviceId: String,
     private val onClose: () -> Unit = {},
     private val onDropped: () -> Unit = {},
+    private val heartbeatIntervalMs: Long = HEARTBEAT_INTERVAL_MS,
+    private val writeDeadlineMs: Long = WRITE_DEADLINE_MS,
 ) {
     private val router = PacketRouter(registry)
     private val closed = AtomicBoolean(false)
     private val droppedFired = AtomicBoolean(false)
     private var reader: Thread? = null
     private var writer: Thread? = null
+
+    /**
+     * Single-thread scheduler for the periodic keepalive [Ping] and the per-write deadline watchdog.
+     * Daemon so it never keeps the process alive; shut down in [closeInternal].
+     */
+    private val scheduler: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "session-hb-$peerDeviceId").apply { isDaemon = true }
+        }
 
     /**
      * Bounded FIFO of outbound frames drained by the single writer thread. Bounded so a stalled peer
@@ -48,7 +71,7 @@ class SessionChannel(
         override fun send(envelope: Envelope) = this@SessionChannel.send(envelope)
     }
 
-    /** Starts the reader and writer threads. Call once. */
+    /** Starts the reader and writer threads and the keepalive heartbeat. Call once. */
     fun start() {
         val w = Thread({ runWriter() }, "session-writer-$peerDeviceId").apply { isDaemon = true }
         writer = w
@@ -56,6 +79,23 @@ class SessionChannel(
         val r = Thread({ runReader() }, "session-reader-$peerDeviceId").apply { isDaemon = true }
         reader = r
         r.start()
+        startHeartbeat()
+    }
+
+    /**
+     * Enqueues a keepalive [Ping] every [heartbeatIntervalMs] so the peer sees a frame at least that
+     * often (matching the Mac's 25 s heartbeat). This is what keeps a live-but-idle link from tripping
+     * the peer's read idle-deadline, and turns a dead peer into a prompt write failure (→ drop). No-op
+     * once [closed]; enqueue only (never blocks the scheduler on the socket).
+     */
+    private fun startHeartbeat() {
+        val ping = Envelope.newBuilder().setProtocolVersion(1).setPing(Ping.newBuilder()).build()
+        runCatching {
+            scheduler.scheduleAtFixedRate(
+                { if (!closed.get()) send(ping) },
+                heartbeatIntervalMs, heartbeatIntervalMs, TimeUnit.MILLISECONDS,
+            )
+        }
     }
 
     private fun runReader() {
@@ -82,17 +122,30 @@ class SessionChannel(
         if (!outbox.offer(envelope)) drop() // queue full -> stalled/dead peer -> drop, never block caller
     }
 
-    /** Single-owner writer loop: drains [outbox] and serializes frames onto [output]. */
+    /**
+     * Single-owner writer loop: drains [outbox] and serializes frames onto [output]. Each blocking
+     * socket write is guarded by a [writeDeadlineMs] watchdog (P1-1): a write that stalls past the
+     * deadline — a stuck half-open send whose TCP window never opens — triggers a [drop], which closes
+     * the socket and unblocks the parked write with an IOException. Without this a write could park the
+     * writer thread indefinitely, masking a dead link.
+     */
     private fun runWriter() {
         try {
             while (!closed.get()) {
                 val env = outbox.take() // blocks until a frame is queued (or interrupted on shutdown)
-                FrameStream.write(output, env)
+                val guard = runCatching {
+                    scheduler.schedule({ drop() }, writeDeadlineMs, TimeUnit.MILLISECONDS)
+                }.getOrNull()
+                try {
+                    FrameStream.write(output, env)
+                } finally {
+                    guard?.cancel(false)
+                }
             }
         } catch (_: InterruptedException) {
             // shutdown signal — fall through to teardown
         } catch (_: Throwable) {
-            drop() // a socket write failed -> liveness drop, initiated off the caller's thread
+            drop() // a socket write failed (incl. a watchdog-closed socket) -> liveness drop, off-caller
         }
     }
 
@@ -118,6 +171,7 @@ class SessionChannel(
 
     private fun closeInternal() {
         if (!closed.compareAndSet(false, true)) return
+        runCatching { scheduler.shutdownNow() } // stop the heartbeat + any armed write watchdog
         runCatching { onClose() } // closes the socket → unblocks a parked reader / an in-flight write
         val self = Thread.currentThread()
         // Interrupt unblocks the writer parked on an empty outbox.take(); a closed socket already
@@ -129,5 +183,11 @@ class SessionChannel(
     private companion object {
         /** Outbound queue depth; ample for control frames, small enough to surface a stalled peer fast. */
         const val OUTBOX_CAPACITY = 256
+
+        /** Keepalive `Ping` cadence (P1-2), matching the Mac's 25 s heartbeat in both directions. */
+        const val HEARTBEAT_INTERVAL_MS = 25_000L
+
+        /** Bounded blocking-write deadline (P1-1): a socket write stalled past this ⇒ liveness drop. */
+        const val WRITE_DEADLINE_MS = 60_000L
     }
 }

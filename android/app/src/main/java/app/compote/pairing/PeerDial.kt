@@ -138,12 +138,18 @@ class PeerDial(
     /**
      * Hands the still-open, post-pairing socket to a persistent session. The dialer relinquishes
      * ownership (so a later [cancel]/close won't tear the session's socket down) and returns it, or
-     * null if no live socket is available. Raises the read timeout to infinite for the session loop.
+     * null if no live socket is available.
+     *
+     * Sets a FINITE read [SESSION_READ_IDLE_MS] `soTimeout` (P1-2 liveness), NOT 0/infinite: with a
+     * 25 s keepalive in each direction the session sees a frame well inside this window, so a normal
+     * quiet gap never trips it — but a half-open drop (Wi-Fi gone, no TCP RST) surfaces the dead link
+     * as a `SocketTimeoutException` on the reader within the idle-deadline (→ drop → paired-offline +
+     * reconnect) instead of the read blocking for minutes.
      */
     fun detachSocket(): SSLSocket? {
         val s = socket ?: return null
         detached = true
-        runCatching { s.soTimeout = 0 } // blocking reads for the persistent session loop
+        runCatching { s.soTimeout = SESSION_READ_IDLE_MS } // finite read idle-deadline for liveness
         return s
     }
 
@@ -161,7 +167,7 @@ class PeerDial(
                     negotiated = est.session.negotiated
                     peerIdentity = est.session.peer
                     detached = true
-                    runCatching { s.soTimeout = 0 }
+                    runCatching { s.soTimeout = SESSION_READ_IDLE_MS } // finite read idle-deadline (P1-2)
                     s
                 }
                 is Established.NeedsPairing -> { closeQuietly(s); null }
@@ -211,5 +217,12 @@ class PeerDial(
 
         /** Upper bound on a TLS duplex close's inbound `close_notify` drain (avoids a parked close). */
         const val CLOSE_TIMEOUT_MS: Int = 500
+
+        /**
+         * Read idle-deadline (P1-2) for the persistent session socket: ~2.4× the 25 s keepalive, so a
+         * live-but-quiet link never false-trips, but a half-open drop surfaces (as a
+         * `SocketTimeoutException` on the reader) within ≤60 s instead of blocking for minutes.
+         */
+        const val SESSION_READ_IDLE_MS: Int = 60_000
     }
 }
