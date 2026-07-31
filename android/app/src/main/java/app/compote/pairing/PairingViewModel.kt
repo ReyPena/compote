@@ -263,6 +263,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     var showFeatures by mutableStateOf(false)
         private set
 
+    /** Nav flag (this task): the on-demand Known Devices list is showing (from Welcome / Connected). */
+    var showKnownDevices by mutableStateOf(false)
+        private set
+
     /** A Mac `CapabilityRequest` landed → auto-surface THIS capability's prompt once on the screen. */
     var pendingCapabilityPrompt by mutableStateOf<ToggleableCapability?>(null)
         private set
@@ -1486,6 +1490,25 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         lastSentCapabilities = enabled
         ch.send(capabilityUpdateEnvelope(enabled))
     }
+
+    // ---- Known Devices list (on-demand, this task) --------------------------------------------
+
+    /**
+     * Observable snapshot for the Known Devices screen: the remembered peer (0 or 1) mapped to a row
+     * with its LIVE status + available actions via the pure [knownDeviceRows]. Reads the observable
+     * [connectionState], so Compose recomposes the list as the link goes CONNECTED ⇄ reconnecting ⇄
+     * offline. The remembered device itself is set at launch / on pair and cleared on Forget (which
+     * also navigates away), so a plain field read for its identity is sufficient. Additive: no existing
+     * state or constructor wiring is touched — the screen composes purely off this + the VM actions.
+     */
+    val knownDeviceRows: List<KnownDeviceRow>
+        get() = knownDeviceRows(rememberedDevice, connectionState, model = null)
+
+    /** Open the on-demand Known Devices list (from Welcome or the Connected / known-device screen). */
+    fun openKnownDevices() { showKnownDevices = true }
+
+    /** Leave the Known Devices list, returning to the underlying screen (Welcome / known-device). */
+    fun closeKnownDevices() { showKnownDevices = false }
 
     /** Open the Features & Permissions screen (from Settings or the Connected screen). */
     fun openFeatures() { showFeatures = true }

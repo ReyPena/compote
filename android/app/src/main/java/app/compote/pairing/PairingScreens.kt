@@ -115,6 +115,15 @@ fun WelcomeScreen(vm: PairingViewModel, onOpenSettings: () -> Unit = {}) {
             TextButton(onClick = vm::onEnterCodeInstead, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Enter code instead")
             }
+            // On-demand entry to the Known Devices list — shown only when a Mac is already remembered
+            // (relaunch usually lands on the known-device screen, but this keeps the list reachable
+            // from Welcome too, e.g. after a Disconnect that surfaced onboarding).
+            if (vm.knownDeviceRows.isNotEmpty()) {
+                TextButton(
+                    onClick = vm::openKnownDevices,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text("Your devices") }
+            }
             TextButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Settings")
             }
@@ -709,6 +718,11 @@ private fun ConnectedDeviceScreen(vm: PairingViewModel, showContinue: Boolean) {
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text("Disconnect") }
         }
+        // Devices — the on-demand Known Devices list (mirrors the Mac's always-visible device view).
+        TextButton(
+            onClick = vm::openKnownDevices,
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) { Text("Devices") }
         // Features & Permissions — the per-capability control center (also in Settings).
         TextButton(
             onClick = vm::openFeatures,
@@ -885,7 +899,7 @@ internal fun connectedBodyCopy(kind: StatusKind, peer: String): String = when (k
  * theme). The whole indicator merges into one a11y node reading the label.
  */
 @Composable
-private fun StatusIndicator(kind: StatusKind, label: String) {
+internal fun StatusIndicator(kind: StatusKind, label: String) {
     val status = CompoteTheme.status
     val (color, dot) = when (kind) {
         StatusKind.CONNECTED -> status.connected to status.connectedDot
