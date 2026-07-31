@@ -229,6 +229,41 @@ final class LiveSessionTests: XCTestCase {
         newTransport.close(); newSession.end()
     }
 
+    // MARK: - Read idle-deadline (P1-2 half-open liveness)
+
+    /// A live-but-silent peer (half-open Wi-Fi drop, no TCP RST, no EOF) must be dropped once the read
+    /// idle-deadline elapses — not left showing "Connected" until the 130 s frame timeout.
+    func testReadIdleDeadlineFiresOnDropWithNoTraffic() async {
+        let transport = QueueFrameTransport(frames: [], eofWhenDrained: false) // blocks: no frame, no EOF
+        let drops = TestCounter()
+        let session = LiveSession(channel: channel(transport), sendHeartbeat: false, idleDeadline: 0.3,
+                                  onBattery: { _ in }, onDrop: { drops.increment() })
+        let dropped = await waitUntil { drops.value == 1 }
+        XCTAssertTrue(dropped, "no frame within the idle-deadline ⇒ half-open link ⇒ drop")
+        try? await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(drops.value, 1, "the idle-deadline drop fires exactly once")
+        transport.close(); session.end()
+    }
+
+    /// Frames arriving inside the idle window (heartbeats / data) keep the session live — a normal
+    /// <deadline gap is NOT a drop.
+    func testTrafficWithinIdleWindowKeepsSessionLive() async {
+        let transport = QueueFrameTransport(frames: [], eofWhenDrained: false)
+        let drops = TestCounter()
+        let session = LiveSession(channel: channel(transport), sendHeartbeat: false, idleDeadline: 0.3,
+                                  onBattery: { _ in }, onDrop: { drops.increment() })
+        // Deliver a frame every 100 ms for ~600 ms — total span > the 300 ms deadline, but each frame
+        // resets it, so the watchdog must never trip while traffic flows.
+        for _ in 0..<6 {
+            var ping = CompoteEnvelope(); ping.ping = CompotePing()
+            transport.deliver(ping)
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(drops.value, 0, "traffic within the idle window keeps the link alive (no false drop)")
+        XCTAssertTrue(session.isLive, "session still live while frames flow")
+        transport.close(); session.end()
+    }
+
     // MARK: - dismissNotification write
 
     func testDismissNotificationEmitsAction() async {

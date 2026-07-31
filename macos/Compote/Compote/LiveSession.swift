@@ -75,15 +75,27 @@ final class LiveSession: @unchecked Sendable {
     private var droppedOnce = false
     private var readThread: Thread?
     private var heartbeat: DispatchSourceTimer?
+    private var idleTimer: DispatchSourceTimer?
 
     /// Heartbeat cadence — a `Ping` write every `heartbeatInterval` keeps the channel warm and turns
     /// a dead peer into a prompt write error (→ drop) rather than waiting on the read idle timeout.
     private static let heartbeatInterval: TimeInterval = 25
 
+    /// Read idle-deadline (P1-2 liveness hardening): if NO frame — heartbeat `Ping` or data — arrives
+    /// within this window the link is treated as DEAD (a half-open Wi-Fi drop with no TCP RST) and
+    /// dropped → offline. ~2.4× the 25 s heartbeat, so a live-but-quiet peer (which pings every 25 s,
+    /// both directions post P1-2) never false-trips, but a genuine half-open drop surfaces in ≤60 s
+    /// instead of waiting minutes on the transport's 130 s pairing frame timeout.
+    static let idleDeadline: TimeInterval = 60
+
+    /// The idle-deadline this instance enforces (injectable so a unit test can drive a short one).
+    private let idleDeadlineInterval: TimeInterval
+
     /// Creates and immediately starts the session. `sendHeartbeat` is disabled by the in-memory
     /// self-test (its pipe has no reader to drain writes).
     init(channel: LiveChannel,
          sendHeartbeat: Bool = true,
+         idleDeadline: TimeInterval = LiveSession.idleDeadline,
          onBattery: @escaping @Sendable (BatteryReading) -> Void,
          onCapabilities: @escaping @Sendable (Set<String>) -> Void = { _ in },
          onNotification: @escaping @Sendable (MirroredNotification) -> Void = { _ in },
@@ -100,6 +112,7 @@ final class LiveSession: @unchecked Sendable {
          onContactDetail: @escaping @Sendable (CompoteContactDetail) -> Void = { _ in },
          onDrop: @escaping @Sendable () -> Void) {
         self.channel = channel
+        self.idleDeadlineInterval = idleDeadline
         self.onBattery = onBattery
         self.onCapabilities = onCapabilities
         self.onNotification = onNotification
@@ -127,6 +140,10 @@ final class LiveSession: @unchecked Sendable {
             }
         }
 
+        // Read idle-deadline watchdog: armed before the read loop starts so a peer that goes silent
+        // immediately (half-open drop) is bounded to `idleDeadlineInterval`, not the 130 s frame timeout.
+        startIdleWatchdog()
+
         let thread = Thread { [weak self] in self?.readLoop() }
         thread.name = "app.compote.livesession.read"
         thread.stackSize = 512 * 1024
@@ -134,6 +151,23 @@ final class LiveSession: @unchecked Sendable {
         thread.start()
 
         if sendHeartbeat { startHeartbeat() }
+    }
+
+    /// Arms the read idle-deadline. If it elapses with no received frame the peer is presumed gone
+    /// (half-open link) → `drop()`. Every received frame reschedules it via `resetIdleWatchdog()`.
+    private func startIdleWatchdog() {
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "app.compote.livesession.idle"))
+        timer.setEventHandler { [weak self] in self?.drop() }
+        lock.lock(); idleTimer = timer; lock.unlock()
+        timer.schedule(deadline: .now() + idleDeadlineInterval, repeating: .never)
+        timer.resume()
+    }
+
+    /// Pushes the idle-deadline out by another full window — called on every received frame (heartbeat
+    /// `Ping` or data), so a live link that keeps talking within the window never trips the watchdog.
+    private func resetIdleWatchdog() {
+        lock.lock(); let t = idleTimer; lock.unlock()
+        t?.schedule(deadline: .now() + idleDeadlineInterval, repeating: .never)
     }
 
     private func startHeartbeat() {
@@ -257,6 +291,7 @@ final class LiveSession: @unchecked Sendable {
                 return
             }
             guard let env else { drop(); return }   // clean EOF at a frame boundary
+            resetIdleWatchdog()                      // a frame arrived → the link is alive
             route(env)
         }
     }
@@ -325,6 +360,9 @@ final class LiveSession: @unchecked Sendable {
 
     private var isEnded: Bool { lock.lock(); defer { lock.unlock() }; return ended }
 
+    /// True while the session has not yet ended/dropped. Exposed for the liveness self-test/unit tests.
+    var isLive: Bool { !isEnded }
+
     /// UNEXPECTED drop: fires `onDrop` at most once, then tears down. Called on transport failure, EOF,
     /// read timeout, or a failed heartbeat write. If `droppedOnce` is already set — either by a prior
     /// drop OR by an INTENTIONAL `end()` (which arms the guard first) — this is a no-op, so an
@@ -356,8 +394,11 @@ final class LiveSession: @unchecked Sendable {
         droppedOnce = true
         let hb = heartbeat
         heartbeat = nil
+        let idle = idleTimer
+        idleTimer = nil
         lock.unlock()
         hb?.cancel()
+        idle?.cancel()
         channel.connection?.stateUpdateHandler = { _ in }
         channel.connection?.cancel()
     }
