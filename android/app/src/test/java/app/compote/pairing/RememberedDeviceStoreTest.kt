@@ -41,6 +41,58 @@ class RememberedDeviceStoreTest {
         assertEquals(d, decodeRememberedDevice(encodeRememberedDevice(d)))
     }
 
+    /** Task §1: the persisted last-known address (host+port) survives an encode/decode round-trip. */
+    @Test fun rememberedDeviceCodecRoundTripsHostAndPort() {
+        val d = RememberedDevice("mac-guid-42", "Rey's MacBook Pro", 1_722_000_000_000L, host = "192.168.1.42", port = 51_820)
+        val back = decodeRememberedDevice(encodeRememberedDevice(d))!!
+        assertEquals(d, back)
+        assertEquals("192.168.1.42", back.host)
+        assertEquals(51_820, back.port)
+    }
+
+    /** Task §1: an OLD three-field line (written before host/port existed) MUST decode, not crash. */
+    @Test fun decodesOldHostLessLineWithEmptyAddress() {
+        val oldLine = "1722000000000\tmac-guid-42\tRey's MacBook Pro" // exactly the pre-upgrade format
+        val back = decodeRememberedDevice(oldLine)!!
+        assertEquals("mac-guid-42", back.deviceId)
+        assertEquals("Rey's MacBook Pro", back.displayName)
+        assertEquals(1_722_000_000_000L, back.lastSeenEpochMs)
+        assertEquals("no stored address on an old record", "", back.host)
+        assertEquals(0, back.port)
+    }
+
+    /** An address round-trips through the FILE store too (not just the codec). */
+    @Test fun storePersistsHostAndPort() {
+        val s = store()
+        val d = RememberedDevice("mac-1", "MacBook Pro", 99L, host = "10.0.0.9", port = 40_404)
+        s.save(d)
+        assertEquals(d, s.load())
+    }
+
+    // ---- Task §2: stored address is updated on a successful connect ----------------------------
+
+    @Test fun rememberedAfterConnectRecordsTheConnectedAddress() {
+        val d = rememberedAfterConnect(prior = null, deviceId = "mac-1", name = "Mac", host = "10.0.0.5", port = 5000, nowMs = 7L)
+        assertEquals("10.0.0.5", d.host)
+        assertEquals(5000, d.port)
+        assertEquals(7L, d.lastSeenEpochMs)
+    }
+
+    /** Self-heal: connecting at a NEW IP overwrites the stale stored address for the same device. */
+    @Test fun rememberedAfterConnectSelfHealsOnIpChange() {
+        val prior = RememberedDevice("mac-1", "Mac", 1L, host = "10.0.0.5", port = 5000)
+        val updated = rememberedAfterConnect(prior, "mac-1", "Mac", host = "10.0.0.99", port = 5000, nowMs = 2L)
+        assertEquals("10.0.0.99", updated.host)
+    }
+
+    /** A blank host (e.g. a USB-tether adopt) must PRESERVE the prior Wi-Fi address, not wipe it. */
+    @Test fun rememberedAfterConnectPreservesPriorAddressOnBlankHost() {
+        val prior = RememberedDevice("mac-1", "Mac", 1L, host = "10.0.0.5", port = 5000)
+        val updated = rememberedAfterConnect(prior, "mac-1", "Mac", host = null, port = 0, nowMs = 2L)
+        assertEquals("10.0.0.5", updated.host)
+        assertEquals(5000, updated.port)
+    }
+
     @Test fun codecRejectsGarbageAndBlanks() {
         assertNull(decodeRememberedDevice(null))
         assertNull(decodeRememberedDevice(""))

@@ -10,11 +10,18 @@ import java.io.File
  * stable pin key (never shown); [lastSeenEpochMs] is a best-effort "last connected" timestamp. This
  * is a convenience mirror of the trust store's pin: the pin is the source of truth for *trust*; this
  * record just remembers the human-facing identity + last-seen so the known-device screen is instant.
+ *
+ * [host]/[port] are the peer's LAST-KNOWN reachable address (task §1): recorded on every successful
+ * connect so a relaunch can DIRECT-DIAL the Mac even on a network that blocks mDNS multicast (common
+ * on 6GHz/WPA3), where discovery resolves nothing. They are a WHERE hint only — trust is still
+ * enforced by the pinned mTLS handshake — and default empty/0 for a record that predates this field.
  */
 data class RememberedDevice(
     val deviceId: String,
     val displayName: String,
     val lastSeenEpochMs: Long,
+    val host: String = "",
+    val port: Int = 0,
 )
 
 /**
@@ -36,27 +43,101 @@ internal fun launchScreen(remembered: RememberedDevice?, isPinned: Boolean): Pai
 internal fun showReconnect(state: ConnectionState): Boolean =
     state == ConnectionState.PAIRED_OFFLINE || state == ConnectionState.OFFLINE
 
+private fun sanitizeField(s: String): String =
+    s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ')
+
 /**
- * Encodes a [RememberedDevice] to a single TSV line: `lastSeen \t deviceId \t displayName`. The
- * [deviceId] is guaranteed free of control chars (the trust store enforces it); the [displayName] is
- * the free-form Mac computer name, so any tab/newline in it is collapsed to a space to keep the
- * one-line format unambiguous (a human label never legitimately contains them).
+ * Encodes a [RememberedDevice] to a single TSV line: `lastSeen \t deviceId \t displayName \t host \t
+ * port`. The [host]/[port] fields are appended ADDITIVELY (task §1) so a reader that only understands
+ * the old three-field line ignores nothing that matters, and an old three-field line decodes here
+ * with an empty address. The [deviceId] is guaranteed free of control chars (the trust store enforces
+ * it); [displayName] and [host] are sanitized (tab/newline → space) so the one-line format stays
+ * unambiguous (a human label / numeric IP never legitimately contains them).
  */
 internal fun encodeRememberedDevice(d: RememberedDevice): String {
-    val name = d.displayName.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ')
-    return "${d.lastSeenEpochMs}\t${d.deviceId}\t$name"
+    val name = sanitizeField(d.displayName)
+    val host = sanitizeField(d.host)
+    return "${d.lastSeenEpochMs}\t${d.deviceId}\t$name\t$host\t${d.port}"
 }
 
-/** Parses a line written by [encodeRememberedDevice]; null for absent / blank / malformed input. */
+/**
+ * Parses a line written by [encodeRememberedDevice]; null for absent / blank / malformed input. The
+ * host/port tail is OPTIONAL (task §1): an OLD line without it decodes with an empty address (host
+ * "", port 0) instead of crashing, so an in-place upgrade never strands a paired user. Because
+ * [displayName] and [host] are sanitized of tabs on write, a full tab-split is unambiguous.
+ */
 internal fun decodeRememberedDevice(line: String?): RememberedDevice? {
     val s = line?.trim().orEmpty()
     if (s.isEmpty()) return null
-    val parts = s.split('\t', limit = 3)
+    val parts = s.split('\t')
     if (parts.size < 3) return null
     val ts = parts[0].toLongOrNull() ?: return null
     val id = parts[1]
     if (id.isEmpty()) return null
-    return RememberedDevice(deviceId = id, displayName = parts[2], lastSeenEpochMs = ts)
+    val host = parts.getOrNull(3)?.trim().orEmpty()
+    val port = parts.getOrNull(4)?.trim()?.toIntOrNull() ?: 0
+    return RememberedDevice(deviceId = id, displayName = parts[2], lastSeenEpochMs = ts, host = host, port = port)
+}
+
+/**
+ * The [RememberedDevice] to persist after a live connect to [host]:[port] (task §2): updates the
+ * reachable address + last-seen so the NEXT launch can direct-dial it without waiting on mDNS. A
+ * blank [host] or a connect to a DIFFERENT [deviceId] preserves the prior address rather than wiping
+ * it (e.g. a USB-tether adopt, whose tether IP must not clobber the Wi-Fi address). Pure/Android-free
+ * so the self-healing "IP changed → stored address updated" behaviour is unit-testable off-device.
+ */
+internal fun rememberedAfterConnect(
+    prior: RememberedDevice?,
+    deviceId: String,
+    name: String,
+    host: String?,
+    port: Int,
+    nowMs: Long,
+): RememberedDevice {
+    val same = prior?.takeIf { it.deviceId == deviceId }
+    val addr = host?.takeIf { it.isNotBlank() }?.takeIf { port > 0 }
+    return RememberedDevice(
+        deviceId = deviceId,
+        displayName = name,
+        lastSeenEpochMs = nowMs,
+        host = addr ?: same?.host.orEmpty(),
+        port = if (addr != null) port else same?.port ?: 0,
+    )
+}
+
+/**
+ * Outcome of the direct-dial-first reconnect strategy ([resolveReconnect]). [Adopted] carries the
+ * live session token S plus the (host,port) it actually connected to — which the caller persists so
+ * the stored address self-heals after an IP change. [Offline] = neither the stored address nor
+ * discovery produced a pinned session; stay paired-offline.
+ */
+sealed interface ReconnectResult<out S> {
+    data class Adopted<S>(val session: S, val host: String, val port: Int) : ReconnectResult<S>
+    data object Offline : ReconnectResult<Nothing>
+}
+
+/**
+ * Pure reconnect orchestration (task §3): try the stored last-known address FIRST (direct dial, no
+ * mDNS), and ONLY if that yields nothing fall back to discovery (which also picks up an IP change).
+ * [directDial]/[discoveredDial] return a live pinned session token or null (they are pinned-only —
+ * a `.ready`/TRUSTED handshake or nothing; an unknown/changed identity yields null, never a re-pair);
+ * [discover] resolves the peer's CURRENT (host,port) via mDNS or null. Kept Android-free so the
+ * "mDNS-blocked network still reconnects" and "IP-changed self-heal" paths are unit-testable.
+ */
+internal fun <S> resolveReconnect(
+    remembered: RememberedDevice,
+    directDial: (host: String, port: Int, deviceId: String) -> S?,
+    discover: (deviceId: String) -> Pair<String, Int>?,
+    discoveredDial: (host: String, port: Int, deviceId: String) -> S?,
+): ReconnectResult<S> {
+    if (remembered.host.isNotEmpty() && remembered.port > 0) {
+        directDial(remembered.host, remembered.port, remembered.deviceId)?.let {
+            return ReconnectResult.Adopted(it, remembered.host, remembered.port)
+        }
+    }
+    val (host, port) = discover(remembered.deviceId) ?: return ReconnectResult.Offline
+    val session = discoveredDial(host, port, remembered.deviceId) ?: return ReconnectResult.Offline
+    return ReconnectResult.Adopted(session, host, port)
 }
 
 /**
