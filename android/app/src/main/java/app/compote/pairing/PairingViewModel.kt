@@ -479,6 +479,17 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     private fun identity(): DeviceIdentity =
         cachedIdentity ?: identityStore.load().also { cachedIdentity = it }
 
+    /**
+     * Test-only seam: pre-seed the phone [DeviceIdentity] so REAL-dial / session unit tests bypass the
+     * Android-Keystore-sealed [IdentityStore] (whose AES key generation is unavailable under
+     * Robolectric). Because [identity] short-circuits on [cachedIdentity], seeding it means the lazy
+     * [identityStore] is never touched. Production NEVER calls this — the real identity is always loaded
+     * from disk. Kept `internal` so only same-module tests can reach it.
+     */
+    internal fun seedIdentityForTest(identity: DeviceIdentity) {
+        cachedIdentity = identity
+    }
+
     private fun onMain(block: () -> Unit) = main.post(block)
 
     private fun onMainIfCurrent(gen: Int, block: () -> Unit) = onMain { if (gen == generation) block() }
