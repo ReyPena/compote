@@ -154,6 +154,12 @@ android {
         buildConfig = true // BuildConfig.DEBUG gates the loopback + dev scenarios out of release
     }
 
+    // Robolectric: unit-test framework-dependent classes (ContentResolver/Provider, ClipboardManager,
+    // NotificationManager, services) off-device. Merged resources let the sandbox resolve app resources.
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     signingConfigs {
         // Populated only when keystore.properties is present (see top of file); otherwise the
         // release build is left unsigned so CI / fresh clones still assemble.
@@ -245,6 +251,20 @@ dependencies {
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1")
+    testImplementation("androidx.test:core:1.6.1")
+}
+
+// Robolectric coverage: Robolectric loads the classes-under-test through its own sandbox classloader,
+// which strips the source-file location the JaCoCo agent uses to decide what to record. Without
+// `includeNoLocationClasses` the agent silently skips every Robolectric-exercised class (they report
+// 0% even when covered). Enabling it (and excluding the JDK internals that then surface) makes the
+// PairingViewModel + ContentResolver/Service Robolectric tests actually count toward coverage.
+tasks.withType<Test>().configureEach {
+    extensions.configure<JacocoTaskExtension> {
+        isIncludeNoLocationClasses = true
+        excludes = listOf("jdk.internal.*")
+    }
 }
 
 // JaCoCo report for the app's fullDebug unit tests. The `jacoco` plugin (applied by the

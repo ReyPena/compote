@@ -1,0 +1,416 @@
+package app.compote.pairing
+
+import android.app.Application
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import app.compote.session.ClipboardBridge
+import app.compote.session.ConnectionState
+import app.compote.session.ContactsBridge
+import app.compote.session.FileTransferBridge
+import app.compote.session.NotificationBridge
+import app.compote.session.PhotoBridge
+import app.compote.session.ToggleableCapability
+import app.compote.transport.DeviceIdentity
+import app.compote.transport.QrToken
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import java.time.Duration
+
+/**
+ * End-to-end coverage of the pairing state machine ([PairingViewModel]) under Robolectric, driving the
+ * REAL in-process TLS loopback ([LoopbackPairing]) and a multi-accept [TestMacResponder] over real
+ * sockets. Every terminal screen is reached through the production code path (no state is faked): the
+ * happy SAS + QR pins, every failure rung (reject / timeout / no-peer / identity-changed / mismatch),
+ * disconnect / forget / reconnect, and the capability/permission surface.
+ *
+ * The io work runs on the VM's real background executor and posts back to the paused Robolectric main
+ * looper; [await] idles that looper until the observable state settles, and [advance] fast-forwards the
+ * scheduled watchdogs so the timeout rungs don't wait wall-clock seconds.
+ */
+@RunWith(RobolectricTestRunner::class)
+class PairingViewModelTest {
+    private fun app(): Application = ApplicationProvider.getApplicationContext()
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+    private fun advance(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+
+    private fun await(timeoutMs: Long = 15_000, cond: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            idle()
+            if (cond()) return
+            Thread.sleep(10)
+        }
+        idle()
+    }
+
+    private fun newVm(): PairingViewModel = PairingViewModel(app()).also {
+        it.seedIdentityForTest(DeviceIdentity.generate(deviceId = "test-phone"))
+        idle()
+    }
+
+    @Before
+    fun resetBridges() {
+        NotificationBridge.reset()
+        ClipboardBridge.reset()
+        FileTransferBridge.reset()
+        ContactsBridge.reset()
+        PhotoBridge.reset()
+    }
+
+    @After
+    fun tearDownBridges() = resetBridges()
+
+    // ---- Launch / navigation (happy) ----------------------------------------------------------
+
+    @Test
+    fun freshLaunchLandsOnWelcome() {
+        assertEquals(PairingScreen.WELCOME, newVm().screen)
+    }
+
+    @Test
+    fun scanQrNavigatesThroughCameraPriming() {
+        val vm = newVm()
+        vm.onScanQr()
+        assertEquals(PairingScreen.CAMERA_PRIMING, vm.screen)
+        vm.onCameraGranted()
+        assertEquals(PairingScreen.QR_SCANNER, vm.screen)
+        assertNull(vm.qrError)
+    }
+
+    @Test
+    fun cameraDeniedFallsThroughToDiscoveryWithNotice() {
+        val vm = newVm()
+        vm.onScanQr()
+        vm.onCameraDenied()
+        assertTrue(vm.cameraDeniedNotice)
+        await { vm.foundDevices.isNotEmpty() }
+        assertEquals(PairingScreen.DISCOVERING, vm.screen)
+        vm.onBackToWelcome()
+    }
+
+    // ---- SAS via the DEBUG loopback row (cosmetic connect) ------------------------------------
+
+    @Test
+    fun loopbackSasHappyPathPinsAndShowsConnectedCosmetically() {
+        val vm = newVm()
+        vm.onEnterCodeInstead()
+        await { vm.foundDevices.isNotEmpty() }
+        vm.onDeviceTapped()
+        await { vm.screen == PairingScreen.SAS_CONFIRM }
+        assertNotNull(vm.sasCode)
+        vm.onConfirm()
+        await { vm.screen == PairingScreen.PAIRED }
+        assertEquals(ConnectionState.CONNECTED, vm.connectionState)
+        assertNotNull(vm.pairedWith)
+        vm.onContinueFromPaired()
+        assertEquals(PairingScreen.PERMISSION_HUB, vm.screen)
+        vm.noteNotificationsGranted(true)
+        assertTrue(vm.notificationsEverGranted)
+        vm.onDonePermissionHub()
+        assertEquals(PairingScreen.WELCOME, vm.screen)
+    }
+
+    @Test
+    fun loopbackRejectByPeerLandsOnMismatch() {
+        val vm = newVm()
+        vm.startScenario(LoopbackOutcome.REJECT)
+        await { vm.foundDevices.isNotEmpty() }
+        vm.onDeviceTapped()
+        await { vm.screen == PairingScreen.SAS_CONFIRM }
+        vm.onConfirm()
+        await { vm.screen == PairingScreen.FAILED_MISMATCH }
+        assertEquals(PairingScreen.FAILED_MISMATCH, vm.screen)
+        vm.onRetryFromFailed()
+        assertEquals(PairingScreen.WELCOME, vm.screen)
+    }
+
+    @Test
+    fun userRejectSendsRejectAndLandsOnMismatch() {
+        val vm = newVm()
+        vm.startScenario(LoopbackOutcome.PIN)
+        await { vm.foundDevices.isNotEmpty() }
+        vm.onDeviceTapped()
+        await { vm.screen == PairingScreen.SAS_CONFIRM }
+        vm.onReject()
+        idle()
+        assertEquals(PairingScreen.FAILED_MISMATCH, vm.screen)
+        assertNull(vm.sasCode)
+    }
+
+    @Test
+    fun identityChangedRoutesToF3ThenForgetAndPairAgainRepins() {
+        val vm = newVm()
+        vm.startScenario(LoopbackOutcome.IDENTITY_CHANGED)
+        await { vm.foundDevices.isNotEmpty() }
+        vm.onDeviceTapped()
+        await { vm.screen == PairingScreen.FAILED_IDENTITY }
+        assertNotNull(vm.identityChangedName)
+        // F3 recovery: unpin + re-run discovery against the same (now-unpinned) scenario store.
+        vm.onForgetAndPairAgain()
+        await { vm.foundDevices.isNotEmpty() }
+        assertEquals(PairingScreen.DISCOVERING, vm.screen)
+        assertNull(vm.identityChangedName)
+        vm.onBackToWelcome()
+    }
+
+    @Test
+    fun timeoutScenarioFiresWatchdogToExpired() {
+        val vm = newVm()
+        vm.startScenario(LoopbackOutcome.TIMEOUT)
+        await { vm.foundDevices.isNotEmpty() }
+        vm.onDeviceTapped()
+        // The responder parks; the pairing watchdog (3s injected) must surface F1.
+        advance(3_100)
+        await { vm.screen == PairingScreen.FAILED_EXPIRED }
+        assertEquals(PairingScreen.FAILED_EXPIRED, vm.screen)
+        vm.onBackToWelcome()
+    }
+
+    @Test
+    fun noPeerSurfaceTroubleshooterAfterDiscoveryWatchdog() {
+        val vm = newVm()
+        vm.startScenario(LoopbackOutcome.NO_PEER)
+        assertEquals(PairingScreen.DISCOVERING, vm.screen)
+        advance(2_100)
+        idle()
+        assertTrue(vm.showTroubleshooterEntry)
+        vm.onOpenTroubleshooter()
+        assertEquals(PairingScreen.TROUBLESHOOTER, vm.screen)
+        vm.onTroubleshooterRetry()
+        await { vm.foundDevices.isNotEmpty() }
+        assertEquals(PairingScreen.DISCOVERING, vm.screen)
+        vm.onBackToWelcome()
+    }
+
+    // ---- QR scenarios (real PeerDial.qr over the loopback) ------------------------------------
+
+    @Test
+    fun qrScenarioPinsWithoutDigitCompare() {
+        val vm = newVm()
+        vm.startQrScenario(mismatch = false)
+        await { vm.screen == PairingScreen.PAIRED || vm.screen == PairingScreen.FAILED }
+        assertEquals(PairingScreen.PAIRED, vm.screen)
+        vm.onBackToWelcome()
+    }
+
+    @Test
+    fun qrScenarioFingerprintMismatchFailsClosed() {
+        val vm = newVm()
+        vm.startQrScenario(mismatch = true)
+        await { vm.screen == PairingScreen.FAILED_MISMATCH || vm.screen == PairingScreen.FAILED }
+        assertEquals(PairingScreen.FAILED_MISMATCH, vm.screen)
+        vm.onBackToWelcome()
+    }
+
+    @Test
+    fun qrDecodeOfGarbageSetsErrorAndStaysPut() {
+        val vm = newVm()
+        vm.onScanQr()
+        vm.onCameraGranted()
+        vm.onQrDecoded("http://not-a-compote-code")
+        assertNotNull(vm.qrError)
+        assertEquals(PairingScreen.QR_SCANNER, vm.screen)
+    }
+
+    // ---- REAL SAS dial against a live multi-accept responder ----------------------------------
+
+    @Test
+    fun realSasDialBuildsLiveSessionThenDisconnect() {
+        val mac = TestMacResponder().start()
+        try {
+            val vm = newVm()
+            vm.onDeviceTapped(FoundDevice("Mac", "on net", "127.0.0.1", mac.port, mac.deviceId))
+            await { vm.screen == PairingScreen.SAS_CONFIRM }
+            vm.onConfirm()
+            await { vm.connectionState == ConnectionState.CONNECTED }
+            assertEquals(PairingScreen.PAIRED, vm.screen)
+            // A live session is adopted → the bridges receive a sender.
+            vm.onDisconnect()
+            idle()
+            assertEquals(ConnectionState.PAIRED_OFFLINE, vm.connectionState)
+        } finally {
+            mac.close()
+        }
+    }
+
+    @Test
+    fun realSasDialThenForgetReturnsToWelcome() {
+        val mac = TestMacResponder().start()
+        try {
+            val vm = newVm()
+            vm.onDeviceTapped(FoundDevice("Mac", "on net", "127.0.0.1", mac.port, mac.deviceId))
+            await { vm.screen == PairingScreen.SAS_CONFIRM }
+            vm.onConfirm()
+            await { vm.connectionState == ConnectionState.CONNECTED }
+            vm.onForget()
+            idle()
+            assertEquals(PairingScreen.WELCOME, vm.screen)
+        } finally {
+            mac.close()
+        }
+    }
+
+    @Test
+    fun realConnectByAddressReconnectAfterDisconnect() {
+        val mac = TestMacResponder().start()
+        try {
+            val vm = newVm()
+            vm.onConnectByAddress("127.0.0.1:${mac.port}")
+            await { vm.screen == PairingScreen.SAS_CONFIRM }
+            vm.onConfirm()
+            await { vm.connectionState == ConnectionState.CONNECTED }
+            vm.onDisconnect()
+            idle()
+            assertEquals(ConnectionState.PAIRED_OFFLINE, vm.connectionState)
+        } finally {
+            mac.close()
+        }
+    }
+
+    // ---- REAL QR dial building a live session --------------------------------------------------
+
+    @Test
+    fun realQrDecodeBuildsLiveSession() {
+        val responder = LoopbackPairing(outcome = LoopbackOutcome.QR_PIN)
+        responder.startResponder()
+        try {
+            val vm = newVm()
+            vm.onScanQr()
+            vm.onCameraGranted() // activeStore = productionStore → real (keepOpen) QR pair
+            vm.onQrDecoded(responder.qrUri())
+            await { vm.screen == PairingScreen.PAIRED || vm.screen == PairingScreen.FAILED }
+            assertEquals(PairingScreen.PAIRED, vm.screen)
+            await { vm.connectionState == ConnectionState.CONNECTED }
+            vm.onDisconnect()
+        } finally {
+            responder.close()
+        }
+    }
+
+    @Test
+    fun reconnectWithNoRememberedDeviceIsNoOp() {
+        val vm = newVm()
+        // No remembered device and not a live real attempt → onReconnect's fallback returns quietly.
+        vm.onReconnect()
+        idle()
+        assertEquals(PairingScreen.WELCOME, vm.screen)
+    }
+
+    @Test
+    fun realPairThenDisconnectThenReconnectDirectDial() {
+        val mac = TestMacResponder().start()
+        try {
+            val vm = newVm()
+            vm.onDeviceTapped(FoundDevice("Mac", "on net", "127.0.0.1", mac.port, mac.deviceId))
+            await { vm.screen == PairingScreen.SAS_CONFIRM }
+            vm.onConfirm()
+            await { vm.connectionState == ConnectionState.CONNECTED }
+            // Disconnect keeps the pin + remembered address → onReconnect direct-dials (accept #2).
+            vm.onDisconnect()
+            idle()
+            assertEquals(ConnectionState.PAIRED_OFFLINE, vm.connectionState)
+            vm.onReconnect()
+            await { vm.connectionState == ConnectionState.CONNECTED }
+            assertEquals(ConnectionState.CONNECTED, vm.connectionState)
+            vm.onDisconnect()
+        } finally {
+            mac.close()
+        }
+    }
+
+    @Test
+    fun liveSessionCapabilityToggleSendsUpdate() {
+        val mac = TestMacResponder().start()
+        try {
+            val vm = newVm()
+            vm.onConnectByAddress("127.0.0.1:${mac.port}")
+            await { vm.screen == PairingScreen.SAS_CONFIRM }
+            vm.onConfirm()
+            await { vm.connectionState == ConnectionState.CONNECTED }
+            // Toggling a capability on a live session recomputes + pushes a CapabilityUpdate + gates bridges.
+            vm.setCapabilityIntent(ToggleableCapability.CLIPBOARD, true)
+            idle()
+            assertTrue(vm.clipboardShareAvailable)
+            vm.sendClipboardToMac() // best-effort send over the live channel; must not throw
+            vm.onCapabilitiesResumed()
+            idle()
+            vm.onDisconnect()
+        } finally {
+            mac.close()
+        }
+    }
+
+    @Test
+    fun debugAffordanceNavigation() {
+        val vm = newVm()
+        vm.onOpenScenarios()
+        assertEquals(PairingScreen.DEV_SCENARIOS, vm.screen)
+        vm.onOpenSelfTest()
+        assertEquals(PairingScreen.SELF_TEST, vm.screen)
+        vm.onBackToWelcome()
+        assertEquals(PairingScreen.WELCOME, vm.screen)
+    }
+
+    // ---- Capability control center -------------------------------------------------------------
+
+    @Test
+    fun capabilityToggleIntentPersistsAndFeaturesNav() {
+        val vm = newVm()
+        vm.openFeatures()
+        assertTrue(vm.showFeatures)
+        vm.setCapabilityIntent(ToggleableCapability.CLIPBOARD, true)
+        idle()
+        assertEquals(true, vm.capabilityIntents[ToggleableCapability.CLIPBOARD])
+        vm.setCapabilityIntent(ToggleableCapability.CLIPBOARD, false)
+        idle()
+        assertEquals(false, vm.capabilityIntents[ToggleableCapability.CLIPBOARD])
+        vm.onCapabilitiesResumed()
+        idle()
+        vm.closeFeatures()
+        assertFalse(vm.showFeatures)
+        assertNull(vm.pendingCapabilityPrompt)
+    }
+
+    @Test
+    fun clipboardAndFileShareGatedOnLiveSession() {
+        val vm = newVm()
+        // No session yet → the manual share affordances are unavailable.
+        assertFalse(vm.clipboardShareAvailable)
+        assertFalse(vm.filesShareAvailable)
+        // These are best-effort no-ops without a session; they must not throw.
+        vm.sendClipboardToMac()
+        vm.clearFinishedTransfers()
+        assertTrue(vm.fileTransfers.isEmpty())
+    }
+
+    @Test
+    fun clearPendingCapabilityPromptClears() {
+        val vm = newVm()
+        vm.clearPendingCapabilityPrompt()
+        assertNull(vm.pendingCapabilityPrompt)
+    }
+
+    // ---- QrToken parse sanity used by the VM's decode path -------------------------------------
+
+    @Test
+    fun qrTokenParseRoundTripsThroughDecode() {
+        val responder = LoopbackPairing(outcome = LoopbackOutcome.QR_PIN)
+        responder.startResponder()
+        try {
+            val token = QrToken.parse(responder.qrUri())
+            assertEquals("127.0.0.1", token.host)
+        } finally {
+            responder.close()
+        }
+    }
+}
