@@ -89,9 +89,14 @@ final class ClipboardSync {
 
     /// Begins syncing over `sender`. Adopts the CURRENT `changeCount` as the baseline so pre-existing
     /// clipboard content is not blasted out on connect — only genuinely new changes are shared.
-    /// Idempotent-ish: re-starting rebinds the sender and re-baselines.
+    ///
+    /// IDEMPOTENT on the SAME sender (M-P1-1): a repeated `start` for the sender we're already active on
+    /// (e.g. every `CapabilityUpdate` re-advertise) is a no-op — it must NOT tear down + re-baseline,
+    /// which would silently drop an outbound copy made since the last 700 ms poll AND wipe the inbound
+    /// loop guard. Only an off→on edge or a genuinely NEW sender (a new session) re-baselines.
     func start(sender: ClipboardSending) {
-        stop()   // tear down any prior timer/observer before rebinding.
+        if isActive, self.sender === sender { return }   // same live session re-advertise → no-op
+        stop()   // off→on or a new session: tear down any prior timer/observer before rebinding.
         self.sender = sender
         baselineChangeCount = pasteboard.changeCount
         isActive = true

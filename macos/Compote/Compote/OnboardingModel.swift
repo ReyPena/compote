@@ -153,6 +153,10 @@ final class OnboardingModel {
     /// imperative plumbing, not observable UI state.
     @ObservationIgnored private var transferClearTask: Task<Void, Never>?
 
+    /// The single serial loop draining `FileTransferService.progressStream` (M-P2-4). App-lifetime;
+    /// `@ObservationIgnored` — imperative plumbing, not observable UI state.
+    @ObservationIgnored private var progressConsumerTask: Task<Void, Never>?
+
     /// Native macOS notification presenter for mirrored phone notifications. Created lazily on first
     /// use (the first mirrored notification / the first time the phone shares notifications) so a
     /// normal launch never touches `UNUserNotificationCenter` until it's needed.
@@ -227,8 +231,15 @@ final class OnboardingModel {
         wireListener()
         wireUsbConnectivity()
         // Publish transfer progress into AppState on the main actor; arm the self-clear on a terminal.
-        fileTransfers.setProgressHandler { [weak self] progress in
-            Task { @MainActor in self?.applyTransferProgress(progress) }
+        // M-P2-4: drain the service's ORDERED progress stream from ONE serial main-actor loop, so
+        // ticks can never reorder (no backward bar jump / no `.transferring` after `.completed`). The
+        // old per-tick `Task { @MainActor }` hop gave no ordering guarantee.
+        progressConsumerTask = Task { [weak self] in
+            guard let stream = self?.fileTransfers.progressStream else { return }
+            for await progress in stream {
+                guard let self else { return }
+                self.applyTransferProgress(progress)
+            }
         }
         // A gallery photo download is answered by a FileOffer over the shared file engine. Arm the
         // receiver's correlation gate on each download so a photos-only session (files off) accepts
@@ -517,6 +528,10 @@ final class OnboardingModel {
     /// the phone. A no-op unless a live session has the `files` capability enabled.
     func presentSendPanel() {
         guard canSendFiles else { return }
+        // M-P2-5: a menu-bar / accessory app is not the active app when the user clicks the menu item,
+        // so a bare `runModal()` can open the picker BEHIND other apps. Activate first so it comes to
+        // the front and takes key focus.
+        NSApplication.shared.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false        // folders are out of scope (single-file MVP).

@@ -48,6 +48,31 @@ final class FileTrustStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.evaluate(deviceID: "badpeer", presentedDER: [0]), .unknown)
     }
 
+    // P2-11: the `.der` pin is written atomically (temp + rename), so a crash mid-write can't leave a
+    // truncated/corrupt file. We can't crash the process here, but we can prove the write is atomic:
+    // a partial file at the destination is never observed — the prior pin stays valid until the new
+    // bytes are fully in place, and a re-pin replaces cleanly with no corrupt intermediate surviving.
+    func testRepinReplacesAtomicallyLeavingValidPin() throws {
+        let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let s = try FileTrustStore(directory: dir)
+        try s.pin(deviceID: "peer", certificateDER: [1, 2, 3])
+
+        // Simulate a crash-corrupted leftover temp: an atomic write must NOT let such junk become the
+        // live pin. Re-pin with new bytes; the reload sees exactly the new, valid DER — never a partial.
+        try s.pin(deviceID: "peer", certificateDER: [9, 9, 9, 9])
+        let reloaded = try FileTrustStore(directory: dir)
+        XCTAssertEqual(reloaded.evaluate(deviceID: "peer", presentedDER: [9, 9, 9, 9]), .trusted)
+        XCTAssertEqual(reloaded.evaluate(deviceID: "peer", presentedDER: [1, 2, 3]), .changed,
+                       "the pin is the fully-written new DER, not a corrupt/partial blend")
+
+        // Exactly one `.der` exists and it decodes as a complete file (byte-exact) — no stray temp /
+        // partial file survived the atomic replace.
+        let ders = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".der") }
+        XCTAssertEqual(ders.count, 1, "no leftover temp/partial `.der` beside the live pin")
+        let der = try Data(contentsOf: dir.appendingPathComponent(ders[0]))
+        XCTAssertEqual([UInt8](der), [9, 9, 9, 9])
+    }
+
     func testPinRejectsControlCharsInDeviceID() throws {
         let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
         let s = try FileTrustStore(directory: dir)

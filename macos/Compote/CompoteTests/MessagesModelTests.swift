@@ -154,6 +154,29 @@ final class MessagesModelTests: XCTestCase {
         XCTAssertEqual(model.messages.count, countBefore, "unknown client_ref ignored")
     }
 
+    // MARK: - M-P2-1: an adopted send id is registered so a later echo is de-duped
+
+    func testSendResultAdoptedIdDedupesLaterIncomingAndPage() {
+        let fake = FakeSender(); let model = makeModel(fake)
+        model.applyConversationList(list(ids: ["t-x"], next: ""))
+        model.openThread(model.conversations[0])
+        model.applyThread(thread(threadID: "t-x", ids: [], next: ""))
+
+        let ref = model.send(body: "hi")
+        XCTAssertEqual(model.messages.count, 1)
+        model.applySendResult(result(clientRef: ref ?? "", id: "srv-42", ok: true))
+        XCTAssertEqual(model.messages.last?.id, "srv-42")
+
+        // The phone later echoes the SAME message back with its real id (live incoming). Pre-fix the
+        // adopted id was absent from `messageIDs`, so this appended a duplicate bubble.
+        model.applyIncoming(incoming(id: "srv-42", threadID: "t-x", body: "hi"))
+        XCTAssertEqual(model.messages.count, 1, "adopted id de-dupes the echoed incoming")
+
+        // A thread refresh carrying that same id must also be de-duped, not re-added.
+        model.applyThread(thread(threadID: "t-x", ids: ["srv-42"], next: ""))
+        XCTAssertEqual(model.messages.filter { $0.id == "srv-42" }.count, 1, "thread page de-dupes too")
+    }
+
     // MARK: - Incoming append + bump
 
     func testIncomingAppendsToOpenThreadAndBumpsOthers() {

@@ -356,9 +356,13 @@ final class MessagesModel {
               let idx = messages.firstIndex(where: { $0.clientRef == result.clientRef }) else { return }
         let old = messages[idx]
         if result.ok {
+            let adoptedID = result.id.isEmpty ? old.id : result.id
+            // M-P2-1: register the ADOPTED id so a later thread page / `SmsIncoming` carrying the
+            // phone's real id is de-duped instead of appending a duplicate bubble.
+            if !adoptedID.isEmpty { messageIDs.insert(adoptedID) }
             messages[idx] = SmsBubble(
                 CompoteSmsMessage.with {
-                    $0.id = result.id.isEmpty ? old.id : result.id
+                    $0.id = adoptedID
                     $0.body = old.body
                     $0.dateMs = old.dateMs
                     $0.inbound = false
