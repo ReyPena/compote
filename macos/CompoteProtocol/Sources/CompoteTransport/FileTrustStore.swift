@@ -40,7 +40,10 @@ public final class FileTrustStore: TrustStore, @unchecked Sendable {
         }
         lock.lock(); defer { lock.unlock() }
         let h = hash(deviceID)
-        try Data(certificateDER).write(to: dir.appendingPathComponent("\(h).der"))
+        // P2-11: atomic write (temp file + rename) so a crash mid-write can't leave a truncated/corrupt
+        // `.der` that would be skipped on reload → a forced re-pair. The prior pin stays intact until
+        // the new bytes are fully durable.
+        try Data(certificateDER).write(to: dir.appendingPathComponent("\(h).der"), options: .atomic)
         pins[deviceID] = certificateDER
         hashes[h] = deviceID
         rewriteIndex()

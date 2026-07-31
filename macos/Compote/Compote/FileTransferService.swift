@@ -92,7 +92,17 @@ final class FileTransferService: @unchecked Sendable {
     private var pendingPhotoDownloads = 0
     private var progressHandler: (@Sendable (FileTransferProgress) -> Void)?
 
+    /// M-P2-4: a SINGLE ordered delivery channel for progress/terminal updates. Every `publish` yields
+    /// here in call order; the owner drains it from ONE serial `for await` loop on the main actor, so
+    /// ticks can never reorder (the bar can't jump backward, and a `.transferring` tick can't land after
+    /// `.completed`). Replaces the old per-tick `Task { @MainActor }` hop, whose ordering to the actor
+    /// was not guaranteed. Buffering is unbounded so no update is ever dropped.
+    let progressStream: AsyncStream<FileTransferProgress>
+    private let progressContinuation: AsyncStream<FileTransferProgress>.Continuation
+
     init(destinationDir: URL? = nil, tempDir: URL? = nil, maxBytes: Int64 = FileTransferService.maxIncomingBytes) {
+        (self.progressStream, self.progressContinuation) =
+            AsyncStream<FileTransferProgress>.makeStream(bufferingPolicy: .unbounded)
         let fm = FileManager.default
         self.destinationDir = destinationDir
             ?? (try? fm.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: false))
@@ -209,12 +219,18 @@ final class FileTransferService: @unchecked Sendable {
         } else {                                     // photos-only + no outstanding download ⇒ unsolicited
             accept = false; declineReason = "unsolicited offer"
         }
-        lock.unlock()
         guard accept else {
+            lock.unlock()
             try? snd?.sendFileFrame(Self.cancelFrame(offer.transferID, declineReason))
             return
         }
-        startReceive(offerEnv: env, offer: offer)
+        // M-P1-3: claim the single channel slot ATOMICALLY, still under the SAME lock that saw
+        // `channel == nil`. A concurrent `send()` therefore can't win the old check→build→assign gap
+        // and orphan a second channel (whose engine thread would block forever in `readFrame`).
+        let channel = makeChannel()
+        self.channel = channel; activeID = offer.transferID; cancelled = false
+        lock.unlock()
+        startReceive(channel: channel, offerEnv: env, offer: offer)
     }
 
     // MARK: - Send (drop / picker → offer + stream)
@@ -223,17 +239,19 @@ final class FileTransferService: @unchecked Sendable {
     /// 64 KiB chunks via `FileSender`. A no-op if disabled, unattached, or already busy (single-transfer
     /// MVP). Access to a sandbox-granted (dropped / panel-picked) URL is held for the transfer.
     func send(url: URL) {
-        lock.lock()
-        // Sending is a `files`-only affordance — a photos-only session never pushes files out.
-        guard filesEnabled, sender != nil, channel == nil else { lock.unlock(); return }
-        lock.unlock()
-
         let id = UUID().uuidString
         let display = url.lastPathComponent
         let total = Int64((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? 0)
 
+        // M-P1-3: build the channel first, then check-AND-set under ONE lock acquisition. Checking
+        // `channel == nil` and assigning in the same critical section closes the TOCTOU window a
+        // concurrent inbound `FileOffer` (`handleInboundFrame`) could otherwise win → two channels.
         let channel = makeChannel()
-        lock.lock(); self.channel = channel; activeID = id; cancelled = false; lock.unlock()
+        lock.lock()
+        // Sending is a `files`-only affordance — a photos-only session never pushes files out.
+        guard filesEnabled, sender != nil, self.channel == nil else { lock.unlock(); return }
+        self.channel = channel; activeID = id; cancelled = false
+        lock.unlock()
 
         publish(FileTransferProgress(id: id, direction: .sending, name: display,
                                      bytesTransferred: 0, totalBytes: total, phase: .waiting))
@@ -263,13 +281,12 @@ final class FileTransferService: @unchecked Sendable {
 
     // MARK: - Receive
 
-    private func startReceive(offerEnv: CompoteEnvelope, offer: CompoteFileOffer) {
+    /// `channel` is already claimed (and `activeID`/`cancelled` set) by the caller under the lock that
+    /// saw `channel == nil` (M-P1-3), so there is no re-check/re-assign gap here.
+    private func startReceive(channel: FileFrameChannel, offerEnv: CompoteEnvelope, offer: CompoteFileOffer) {
         let id = offer.transferID
         let display = FileName.sanitize(offer.name)
         let total = offer.size
-
-        let channel = makeChannel()
-        lock.lock(); self.channel = channel; activeID = id; cancelled = false; lock.unlock()
 
         channel.deliver(offerEnv)   // the engine reads the offer first
         publish(FileTransferProgress(id: id, direction: .receiving, name: display,
@@ -361,6 +378,9 @@ final class FileTransferService: @unchecked Sendable {
 
     private func publish(_ p: FileTransferProgress) {
         lock.lock(); let handler = progressHandler; lock.unlock()
+        // Ordered fan-out: the stream preserves yield order for its single consumer (M-P2-4); the
+        // optional synchronous handler remains for headless self-tests / unit harnesses.
+        progressContinuation.yield(p)
         handler?(p)
     }
 

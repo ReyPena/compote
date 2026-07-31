@@ -190,4 +190,74 @@ final class FileTransferServiceTests: XCTestCase {
         let svc = FileTransferService(destinationDir: env.dest, tempDir: env.scratch)
         svc.cancelActive()   // must not crash with nothing in flight
     }
+
+    // MARK: - M-P2-4: progress ticks are ordered (bar never regresses; completed is terminal)
+
+    func testProgressStreamMonotonicAndTerminalLast() async {
+        let env = Env(); defer { env.cleanup() }
+        let payload = deterministic(seed: 11, count: 256 * 1024 + 5)   // multi-chunk → many ticks
+        let src = env.scratch.appendingPathComponent("ordered.bin")
+        try? payload.write(to: src)
+
+        let (sender, receiver, _) = makePair(env, maxBytes: .max)
+        sender.setEnabled(true); receiver.setEnabled(true)
+
+        // Drain the RECEIVER's ordered stream from a single loop — exactly how the owner consumes it.
+        let collector = Task { () -> [FileTransferProgress] in
+            var seen: [FileTransferProgress] = []
+            for await p in receiver.progressStream {
+                seen.append(p)
+                if p.isTerminal { break }
+            }
+            return seen
+        }
+        sender.send(url: src)
+        let events = await collector.value
+
+        XCTAssertEqual(events.last?.phase, .completed, "the last event is the terminal completion")
+        for p in events.dropLast() {
+            XCTAssertFalse(p.isTerminal, "no terminal tick lands before the end (completed is terminal)")
+        }
+        var last: Int64 = -1
+        for p in events {
+            XCTAssertGreaterThanOrEqual(p.bytesTransferred, last, "bytes never regress ⇒ the bar can't jump back")
+            last = p.bytesTransferred
+        }
+    }
+
+    // MARK: - M-P1-3: the single channel is claimed atomically — a concurrent send() no-ops while busy
+
+    func testSendNoOpsWhileChannelBusyWithReceive() async {
+        let env = Env(); defer { env.cleanup() }
+        let (svc, _, _) = makePair(env, maxBytes: .max)
+        svc.setEnabled(true)
+
+        let sawSending = TestFlag()
+        let collector = Task {
+            for await p in svc.progressStream where p.direction == .sending { sawSending.set(); break }
+        }
+
+        // Occupy the single channel with an inbound receive: an offer with no following chunks parks
+        // the engine in readFrame, holding the channel — a deterministic "busy" state.
+        var offerEnv = CompoteEnvelope()
+        var offer = CompoteFileOffer()
+        offer.transferID = "recv-1"; offer.name = "incoming.bin"; offer.size = 4096
+        offer.sha256 = Data(repeating: 0, count: 32)
+        offerEnv.fileOffer = offer
+        svc.handleInboundFrame(offerEnv)
+        try? await Task.sleep(for: .milliseconds(150))   // let the receiver claim + park
+
+        // A concurrent send() must find the channel already claimed and no-op — the atomic check-and-set
+        // (M-P1-3) forbids a second channel. Pre-fix the check→build→assign gap could orphan one.
+        let out = env.scratch.appendingPathComponent("out.bin")
+        try? deterministic(seed: 2, count: 8192).write(to: out)
+        svc.send(url: out)
+        try? await Task.sleep(for: .milliseconds(150))
+
+        collector.cancel()
+        XCTAssertFalse(sawSending.value, "send() must not open a second channel while a receive holds the one channel")
+
+        svc.cancelActive()   // unblock the parked receiver so the engine thread unwinds cleanly
+        svc.detach()
+    }
 }

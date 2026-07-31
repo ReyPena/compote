@@ -293,6 +293,20 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(model.step, .showCode)
     }
 
+    // MARK: - M-P2-5: the Send panel is gated (and, when shown, activates the app first)
+
+    /// The `NSApp.activate` fix lives on the path guarded by `canSendFiles`; with no live session the
+    /// method must no-op cleanly (never reach `runModal`, never crash) — locking the guard so the
+    /// activate-then-present ordering can only run for a genuinely sendable state.
+    func testPresentSendPanelNoOpsWithoutLiveSession() {
+        let app = AppState()
+        let model = OnboardingModel(rememberedStore: InMemoryRememberedDeviceStore())
+        model.appState = app
+        XCTAssertFalse(model.canSendFiles, "no session ⇒ not sendable")
+        model.presentSendPanel()   // must return immediately without opening a (blocking) panel
+        model.sendDroppedFiles([URL(fileURLWithPath: "/tmp/nope")])   // same guard — no-op, no crash
+    }
+
     private func waitUntilPhase(_ model: OnboardingModel,
                                 _ predicate: @escaping (PairingPhase) -> Bool) async -> Bool {
         for _ in 0..<200 {

@@ -79,6 +79,50 @@ final class ClipboardSyncTests: XCTestCase {
         sync.stop()
     }
 
+    // MARK: - M-P1-1: re-advertise (repeated start with the SAME sender) must not re-baseline
+
+    func testRestartSameSenderKeepsPendingCopyAndBaseline() {
+        let pb = FakePasteboard(); let sender = FakeSender()
+        let sync = ClipboardSync(pasteboard: pb); sync.start(sender: sender)
+
+        // The user copies something new AFTER start but BEFORE the next 700 ms poll — an unsent copy.
+        pb.simulateCopy("unsent-copy")
+        // A CapabilityUpdate re-advertise re-invokes start with the SAME live session. Pre-fix this
+        // tore down + re-adopted the current changeCount as the baseline → the pending copy was lost.
+        sync.start(sender: sender)
+        XCTAssertTrue(sender.sent.isEmpty, "no send happened yet")
+
+        sync.poll()
+        XCTAssertEqual(sender.sent.count, 1, "re-start with the same sender must not drop the pending copy")
+        XCTAssertEqual(sender.sent.first?.text, "unsent-copy")
+        sync.stop()
+    }
+
+    func testRestartSameSenderPreservesLoopGuard() {
+        let pb = FakePasteboard(); let sender = FakeSender()
+        let sync = ClipboardSync(pasteboard: pb); sync.start(sender: sender)
+
+        sync.apply(text: "from-phone")             // inbound → lastValue + baseline armed
+        sync.start(sender: sender)                 // a re-advertise must NOT wipe the loop guard
+        pb.simulateCopy("from-phone")              // same text observed again on the pasteboard
+        sync.poll()
+        XCTAssertTrue(sender.sent.isEmpty, "loop guard survives the re-advertise ⇒ no echo back out")
+        sync.stop()
+    }
+
+    func testRestartWithNewSenderRebaselines() {
+        let pb = FakePasteboard(); let senderA = FakeSender(); let senderB = FakeSender()
+        let sync = ClipboardSync(pasteboard: pb); sync.start(sender: senderA)
+
+        pb.simulateCopy("pre-existing-on-old-session")
+        sync.start(sender: senderB)                // a genuinely NEW session re-baselines (no leak across)
+        sync.poll()
+        XCTAssertTrue(senderB.sent.isEmpty, "content from before the new session is not blasted out")
+        pb.simulateCopy("fresh"); sync.poll()
+        XCTAssertEqual(senderB.sent.map(\.text), ["fresh"])
+        sync.stop()
+    }
+
     func testStoppedIsInert() {
         let pb = FakePasteboard(); let sender = FakeSender()
         let sync = ClipboardSync(pasteboard: pb); sync.start(sender: sender)
