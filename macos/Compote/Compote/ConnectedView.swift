@@ -6,6 +6,23 @@ import UniformTypeIdentifiers
 /// "Active" label (A5). Battery / connection health / notifications / clipboard have no separate view
 /// and stay as the teal "Active" label. Kept as a standalone, `nonisolated`-friendly classifier so the
 /// self-test can assert the split without touching SwiftUI.
+/// Layout contract for the resizable onboarding window + Connected hub (fix/macos-window-scroll).
+/// Centralised so the view and `ConnectedSelfTest.hubLayoutUnit` read the SAME truth: a regression
+/// (dropping the ScrollView or re-pinning a fixed content width) has to flip one of these flags, which
+/// fails the self-test. `nonisolated`, SwiftUI-free so the self-test can assert it directly.
+enum HubLayout {
+    /// The onboarding window's step content is wrapped in a `ScrollView` (see `OnboardingView`) so a
+    /// tall screen — chiefly the Connected hub (~1700pt: battery ring + the full "what your phone
+    /// shares" list + Files/Messages/Contacts/Photos cards + buttons) — never clips on a normal
+    /// display; a scrollbar appears on overflow. Flipping this off drops the scroll and fails the test.
+    static let scrollWrapped = true
+    /// The Connected hub content has NO fixed width cap: it fills the window width (killing the old
+    /// 560-in-720 dead margin) and reflows as the user resizes the window. `nil` = track the window
+    /// (bounded only by the window/onboarding min width + the container padding). Re-pinning a fixed
+    /// width (a non-nil cap) fails the test.
+    static let maxContentWidth: CGFloat? = nil
+}
+
 enum SharedCapabilityViews {
     /// Active capabilities the user can open into a dedicated view/panel (Messages, Photos, Contacts,
     /// Files). Files opens the send/drop flow already on the hub; the rest present their plugin sheet.
@@ -142,7 +159,9 @@ struct ConnectedView: View {
             footer
         }
         .padding(36)
-        .frame(maxWidth: 560)
+        // Track the window width (no fixed 560 cap) so the hub fills the resizable window with no dead
+        // horizontal margin; the onboarding container's padding keeps a readable inset. See `HubLayout`.
+        .frame(maxWidth: HubLayout.maxContentWidth ?? .infinity)
         .compoteGlass(cornerRadius: 28)
         // Viewing the hub clears the "new" attention pips (kept in stills so the pip is visible).
         .onAppear { if !snapshotMode { model.markNotificationsRead() } }

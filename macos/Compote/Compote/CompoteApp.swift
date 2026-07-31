@@ -65,7 +65,13 @@ struct CompoteApp: App {
                 .tint(Compote.Palette.ctaTeal)   // Signal Teal accent + CTA fill enters via .tint
                 .preferredColorScheme(appearance.colorScheme)
         }
-        .windowResizability(.contentSize)
+        // User-resizable window (was `.contentSize`, which locked the window to the content's ideal
+        // size — so a tall screen like the Connected hub couldn't grow and clipped with no scrollbar).
+        // `.contentMinSize` keeps the OnboardingView min (660×640) as the floor but lets the user resize
+        // freely; the step content now scrolls (OnboardingView) so nothing clips. A sensible default so
+        // the hub opens tall enough to show most of it before scrolling.
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 720, height: 860)
 
         // Menu-bar home base. Icon reflects the connection state.
         MenuBarExtra {

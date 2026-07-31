@@ -14,45 +14,68 @@ struct OnboardingView: View {
             // slate accent enters through the CTA tint + the glass material, not here.
             OnboardingBackdrop()
 
-            CompoteGlassContainer(spacing: 24) {
-                switch onboarding.step {
-                case .welcome:      WelcomeView()
-                case .localNetwork: LocalNetworkPrimingView()
-                case .showCode:     ShowCodeView()
-                case .pairing:
-                    PairingView(
-                        onFinish: { dismissWindow(id: "onboarding") },
-                        onRetry: { onboarding.retryPairing() },
-                        onForgetAndPairAgain: { onboarding.forgetAndPairAgain() },
-                        onDismiss: { onboarding.dismissPairing() },
-                        onOpenDoctor: { onboarding.openDoctor() }
-                    )
-                    .environment(onboarding.pairing)
-                case .connected:
-                    ConnectedView(
-                        onDisconnect: { onboarding.disconnect() },
-                        onReconnect: { onboarding.reconnect() },
-                        onForget: { onboarding.forgetPeer() },
-                        onDone: { dismissWindow(id: "onboarding") },
-                        onAskCapability: { onboarding.requestCapability($0) },
-                        onDismissNotification: { onboarding.dismissMirroredNotification($0) },
-                        onSendFile: { onboarding.presentSendPanel() },
-                        onDropFiles: { onboarding.sendDroppedFiles($0) },
-                        onCancelTransfer: { onboarding.cancelTransfer() })
-                        .environment(onboarding.photoGallery)
-                        .environment(onboarding.messages)
-                        .environment(onboarding.contacts)
-                case .doctor:
-                    ConnectionDoctorView(
-                        deviceName: onboarding.deviceName,
-                        host: onboarding.host, port: onboarding.port,
-                        onBack: { onboarding.advance(to: .showCode) })
-                }
-            }
-            .padding(40)
+            stepScroll
         }
         .frame(minWidth: 660, minHeight: 640)
         .animation(.smooth(duration: 0.35), value: onboarding.step)
+    }
+
+    /// The step card, wrapped in a `ScrollView` so a tall screen — chiefly the Connected hub, but also
+    /// Show-code / pairing on a short window — never clips now that the window is user-resizable (not
+    /// locked to `.contentSize`). The `GeometryReader` `minHeight` keeps a short card (Welcome) centered
+    /// vertically while a tall one grows and scrolls; a scrollbar appears on overflow. Gated on
+    /// `HubLayout.scrollWrapped` so the regression self-test can enforce the wrap. The backdrop stays
+    /// fixed behind the scrolling content.
+    @ViewBuilder private var stepScroll: some View {
+        if HubLayout.scrollWrapped {
+            GeometryReader { proxy in
+                ScrollView {
+                    stepContainer
+                        .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                }
+            }
+        } else {
+            stepContainer
+        }
+    }
+
+    private var stepContainer: some View {
+        CompoteGlassContainer(spacing: 24) {
+            switch onboarding.step {
+            case .welcome:      WelcomeView()
+            case .localNetwork: LocalNetworkPrimingView()
+            case .showCode:     ShowCodeView()
+            case .pairing:
+                PairingView(
+                    onFinish: { dismissWindow(id: "onboarding") },
+                    onRetry: { onboarding.retryPairing() },
+                    onForgetAndPairAgain: { onboarding.forgetAndPairAgain() },
+                    onDismiss: { onboarding.dismissPairing() },
+                    onOpenDoctor: { onboarding.openDoctor() }
+                )
+                .environment(onboarding.pairing)
+            case .connected:
+                ConnectedView(
+                    onDisconnect: { onboarding.disconnect() },
+                    onReconnect: { onboarding.reconnect() },
+                    onForget: { onboarding.forgetPeer() },
+                    onDone: { dismissWindow(id: "onboarding") },
+                    onAskCapability: { onboarding.requestCapability($0) },
+                    onDismissNotification: { onboarding.dismissMirroredNotification($0) },
+                    onSendFile: { onboarding.presentSendPanel() },
+                    onDropFiles: { onboarding.sendDroppedFiles($0) },
+                    onCancelTransfer: { onboarding.cancelTransfer() })
+                    .environment(onboarding.photoGallery)
+                    .environment(onboarding.messages)
+                    .environment(onboarding.contacts)
+            case .doctor:
+                ConnectionDoctorView(
+                    deviceName: onboarding.deviceName,
+                    host: onboarding.host, port: onboarding.port,
+                    onBack: { onboarding.advance(to: .showCode) })
+            }
+        }
+        .padding(40)
     }
 }
 
