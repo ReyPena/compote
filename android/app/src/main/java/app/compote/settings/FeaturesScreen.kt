@@ -51,6 +51,7 @@ import app.compote.session.ToggleableCapability
 import app.compote.session.capabilityRecovery
 import app.compote.session.capabilityStatus
 import app.compote.session.runtimePermissionsFor
+import app.compote.ui.theme.CompoteTheme
 
 /**
  * Features & Permissions control center (Task 2 §1). One row per capability with an independent
@@ -244,10 +245,13 @@ private fun openAppDetailsSettings(context: android.content.Context) {
 @Composable
 private fun CapabilityStatusChip(status: CapabilityStatus) {
     val scheme = MaterialTheme.colorScheme
+    val statusColors = CompoteTheme.status
     val (bg, fg) = when (status) {
         CapabilityStatus.ON -> scheme.primaryContainer to scheme.onPrimaryContainer
+        // Permission-denied = amber "needs attention" (matches macOS), NOT red — red is reserved for
+        // true error/destructive. The label still carries the meaning (§7.9), amber ink AA on the fill.
         CapabilityStatus.REVOKED, CapabilityStatus.NEEDS_PERMISSION ->
-            scheme.errorContainer to scheme.onErrorContainer
+            statusColors.amberContainer to statusColors.amberOnContainer
         CapabilityStatus.OFF -> scheme.surfaceVariant to scheme.onSurfaceVariant
     }
     Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(50)) {
@@ -317,7 +321,8 @@ private fun CapabilityRow(
             val label = recoveryLabel(recovery)
             if (label != null) {
                 recoveryNote(status)?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    // Amber warn text (matches macOS + the chip), AA on the card surface — not red.
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = CompoteTheme.status.amberOnContainer)
                 }
                 OutlinedButton(onClick = onRecover, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(label)
