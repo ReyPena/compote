@@ -42,6 +42,7 @@ import app.compote.session.capabilityUpdateEnvelope
 import app.compote.session.deviceMetadata
 import app.compote.session.enabledCapabilityIds
 import app.compote.session.sessionIsStale
+import app.compote.session.shouldAdoptInbound
 import app.compote.session.BatteryPlugin
 import app.compote.transport.DeviceIdentity
 import app.compote.transport.FileTrustStore
@@ -277,8 +278,10 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     private val identityStore by lazy { IdentityStore.forApp(appCtx) }
     @Volatile private var cachedIdentity: DeviceIdentity? = null
 
-    /** Persistent TOFU pin store for the REAL pairing path. */
-    private val productionStore: FileTrustStore = FileTrustStore(File(appCtx.filesDir, "trust"))
+    /** Persistent TOFU pin store for the REAL pairing path. Lazy so the FileTrustStore's index/pin
+     *  disk read is NOT performed on the calling (main) thread at VM construction (P2-5) — its first
+     *  touch is the off-main init load below. */
+    private val productionStore: FileTrustStore by lazy { FileTrustStore(File(appCtx.filesDir, "trust")) }
 
     /** Persistent roster: the remembered device's name + id + last-seen (task §2). */
     private val rememberedStore by lazy { RememberedDeviceStore.forApp(appCtx) }
@@ -312,8 +315,11 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var pending: PendingPairing? = null
 
     // The trust store backing the CURRENT attempt. Real path → productionStore; debug scenarios →
-    // a fresh InMemory store (so scenario runs are hermetic and never touch persistent pins).
-    private var activeStore: TrustStore = productionStore
+    // a fresh InMemory store (so scenario runs are hermetic and never touch persistent pins). Null
+    // until an attempt selects one (P2-5: avoids eagerly constructing productionStore on the calling
+    // thread at field-init); [currentStore] resolves null to the production default.
+    private var activeStore: TrustStore? = null
+    private val currentStore: TrustStore get() = activeStore ?: productionStore
     private var scenarioStore: InMemoryTrustStore = InMemoryTrustStore()
     private var lastPeerDeviceId: String? = null
 
@@ -424,45 +430,61 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     private fun localIdentityProto(): Identity =
         buildLocalIdentity(identity().deviceId, metadata(), outgoing = outgoingCapabilityIds())
 
+    /** Test seam (P2-5): the name of the thread the cold-start disk/IPC load actually ran on. Lets a
+     *  unit test prove the load never touched the calling (main) thread. Null until the load runs. */
+    @Volatile internal var initLoadThreadName: String? = null
+
     init {
-        // Load persisted toggle intents + the live OS grant state up front so the first dial's Identity
-        // advertises the correct enabled set and the Features screen opens with accurate rows.
-        capabilityIntents = runCatching { capabilityStore.loadIntents() }.getOrDefault(emptyMap())
-        capabilityGranted = runCatching { CapabilityGrants.grantedSet(appCtx) }.getOrDefault(emptySet())
-        capabilityEverGranted = capabilityGranted
-        // Seed the notification bridge's capability gate so the listener service (which may already be
-        // running) never mirrors before the toggle+grant say so.
-        NotificationBridge.setCapabilityEnabled(notificationsCapabilityEnabled())
-        // Seed the clipboard bridge's capability gate (no OS permission — toggle intent alone).
-        ClipboardBridge.setCapabilityEnabled(clipboardCapabilityEnabled())
-        // Seed the file bridge's capability gate + subscribe to progress snapshots (hopped to main so
-        // Compose state is only ever touched there). The bridge's controller is stood up in
-        // MainActivity.onCreate before this VM is created.
-        FileTransferBridge.setCapabilityEnabled(filesCapabilityEnabled())
+        // The file-progress listener is pure in-memory wiring — safe on the calling thread.
         FileTransferBridge.setListener { list -> onMain { fileTransfers = list } }
-        // Seed the photo bridge's capability gate (photos toggle on AND READ_MEDIA_* granted). Its
-        // controller is stood up in MainActivity.onCreate before this VM is created; originals reuse
-        // the file engine, so nothing else to wire here.
+
+        // P2-5: ALL cold-start disk/IPC — SharedPreferences (toggle intents), the CapabilityGrants IPC
+        // (grant state), the roster read, the trust-store pin read, and the identity/Identity-proto warm
+        // — runs on the io executor, NEVER the constructing (main) thread, so VM creation can't jank cold
+        // start or trip StrictMode. The loaded state + bridge gate seeds + launch routing are applied
+        // back on main once ready; the screen stays WELCOME until then, re-routing to KNOWN_DEVICE only
+        // when a remembered device is BOTH in the roster AND still pinned (real paired state — a
+        // roster-without-pin from an external clear / partial loss / DEBUG-loopback phantom onboards).
+        io.execute {
+            initLoadThreadName = Thread.currentThread().name
+            val intents = runCatching { capabilityStore.loadIntents() }.getOrDefault(emptyMap())
+            val granted = runCatching { CapabilityGrants.grantedSet(appCtx) }.getOrDefault(emptySet())
+            val remembered = runCatching { rememberedStore.load() }.getOrNull()
+            val pinned = remembered != null &&
+                runCatching { productionStore.pinned(remembered.deviceId) != null }.getOrElse { false }
+            // Warm the identity + populated Identity proto so the first real dial is fast (Keystore +
+            // BC key work + Settings/Build metadata read) — also off-main.
+            runCatching { localIdentityProto() }
+            onMain { applyInitialLoad(intents, granted, remembered, pinned) }
+        }
+    }
+
+    /** Apply the off-main cold-start load on the main thread: capability state, bridge gate seeds, and
+     *  launch routing (see [init]). Loaded toggle intents are MERGED so a user toggle made during the
+     *  brief load window is not clobbered (the user's in-memory value wins). */
+    private fun applyInitialLoad(
+        intents: Map<ToggleableCapability, Boolean>,
+        granted: Set<ToggleableCapability>,
+        remembered: RememberedDevice?,
+        pinned: Boolean,
+    ) {
+        capabilityIntents = intents + capabilityIntents // user changes during the load window win
+        capabilityGranted = granted
+        capabilityEverGranted = capabilityEverGranted + granted
+        // Seed every bridge's capability gate so the listener service (which may already be running)
+        // never mirrors/serves before the toggle+grant say so.
+        NotificationBridge.setCapabilityEnabled(notificationsCapabilityEnabled())
+        ClipboardBridge.setCapabilityEnabled(clipboardCapabilityEnabled())
+        FileTransferBridge.setCapabilityEnabled(filesCapabilityEnabled())
         PhotoBridge.setCapabilityEnabled(photosCapabilityEnabled())
-        // Seed the contacts bridge's capability gate (contacts toggle on AND READ_CONTACTS granted). Its
-        // controller is stood up in MainActivity.onCreate before this VM is created.
         ContactsBridge.setCapabilityEnabled(contactsCapabilityEnabled())
-        // Seed the SMS flavor seam's capability gate (messages toggle on AND SMS permissions granted).
-        // A no-op in the `play` flavor. The bridge's controller is stood up in MainActivity.onCreate.
         smsSupport.setCapabilityEnabled(messagesCapabilityEnabled())
 
-        // Warm the identity + populated Identity proto so the first real dial is fast (off-main;
-        // Keystore + BC key work + Settings/Build metadata read).
-        io.execute { runCatching { localIdentityProto() } }
-
-        // Launch routing (task §1): SKIP onboarding → known-device screen + auto-reconnect ONLY when a
-        // remembered device is BOTH in the roster AND still pinned in the productionStore — routing off
-        // the real paired state, so a roster-without-pin (external clear / partial file loss / DEBUG
-        // loopback phantom) onboards instead of stranding on a device that can never reconnect. The
-        // roster + pin reads are a few bytes; the discovery + dial run off-main in the reconnect.
-        val remembered = runCatching { rememberedStore.load() }.getOrNull()
-        val pinned = remembered != null &&
-            runCatching { productionStore.pinned(remembered.deviceId) != null }.getOrElse { false }
+        // Launch routing applies ONLY while the user is still on the initial WELCOME screen: the brief
+        // async load can race a fast first tap (Scan QR / Enter code), and re-running launchScreen then
+        // would clobber an in-progress pairing back to Welcome/KnownDevice. If they've already navigated,
+        // leave the screen (and skip the auto-reconnect) — they're actively pairing.
+        if (screen != PairingScreen.WELCOME) return
         rememberedDevice = remembered.takeIf { pinned }
         screen = launchScreen(remembered, pinned)
         if (pinned && remembered != null) {
@@ -553,7 +575,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         qrError = null
-        val store = activeStore
+        val store = currentStore
         val real = store === productionStore
         currentAttemptReal = real
         currentPeerName = "your Mac"
@@ -899,7 +921,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
      * store, PRODUCTION re-runs real discovery so the fresh cert evaluates UNKNOWN → pairs → re-pins.
      */
     fun onForgetAndPairAgain() {
-        lastPeerDeviceId?.let { activeStore.unpin(it) }
+        lastPeerDeviceId?.let { currentStore.unpin(it) }
         identityChangedName = null
         pairingTimeoutMs = Pairing.PAIRING_TIMEOUT_MS
         discoveryTimeoutMs = DISCOVERY_TIMEOUT_MS_DEFAULT
@@ -1331,11 +1353,16 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun adoptTetherSocket(socket: SSLSocket, session: Session) {
         onMain {
-            if (userDisconnected || coordinator.state == ConnectionState.CONNECTED) {
+            // P2-10: reject when there is a live OR pending session (CONNECTED *or* CONNECTING), not
+            // only CONNECTED — otherwise a mid-flight Wi-Fi reconnect (CONNECTING) and this USB dial
+            // could both buildSession → coordinator.connected twice. Then claim the pending slot
+            // synchronously (→ CONNECTING) so a second concurrent inbound dial is fenced out too.
+            if (!shouldAdoptInbound(userDisconnected, coordinator.state)) {
                 runCatching { socket.close() }
                 return@onMain
             }
             currentAttemptReal = true
+            coordinator.connecting()
             buildSession(socket, session.negotiated, session.peer.deviceId, generation)
         }
     }

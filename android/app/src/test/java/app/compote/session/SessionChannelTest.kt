@@ -8,6 +8,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CountDownLatch
@@ -123,6 +125,36 @@ class SessionChannelTest {
         assertFalse("a user close must not look like a liveness drop", dropped.get())
         assertFalse(channel.isOpen)
         client.close()
+    }
+
+    /**
+     * P2-6: `close()` must NOT block the caller thread on the reader join — it runs on the Android main
+     * thread (via `ConnectionCoordinator.connected/disconnect`). Here the reader is parked in a `read()`
+     * that ignores the (no-op) socket close, so an in-line `reader.join(1_000)` would stall the caller
+     * for ~1s; close() must return promptly instead (the join runs off-caller).
+     */
+    @Test
+    fun closeDoesNotBlockTheCallerThreadOnAStuckReader() {
+        val stuckInput = object : InputStream() {
+            override fun read(): Int {
+                Thread.sleep(10_000); return -1
+            }
+        }
+        val channel = SessionChannel(
+            input = stuckInput,
+            output = ByteArrayOutputStream(),
+            negotiated = emptySet(),
+            registry = PluginRegistry(),
+            peerDeviceId = "mac-1",
+            onClose = {}, // does NOT unblock the stuck reader — models a wedged socket
+        )
+        channel.start()
+        Thread.sleep(50) // let the reader park inside read()
+        val startNs = System.nanoTime()
+        channel.close()
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
+        assertTrue("close() must not block the caller on the reader join (was ${elapsedMs}ms)", elapsedMs < 500)
+        assertFalse("close() marks the channel closed synchronously", channel.isOpen)
     }
 
     @Test

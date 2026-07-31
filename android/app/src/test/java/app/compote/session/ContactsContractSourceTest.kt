@@ -104,6 +104,30 @@ class ContactsContractSourceTest {
         assertTrue(source.page(ContactQuery(100, "zzz", null)).isEmpty())
     }
 
+    /**
+     * P2-7/P2-8: a burst of page/search requests (per-keystroke search, paging) must NOT re-scan the
+     * whole provider each time — a per-session snapshot serves them off one warm-up scan (Contacts +
+     * Data = 2 queries). Search semantics are preserved (the snapshot feeds the exact `pageContactRows`
+     * filter), so the org match still lands.
+     */
+    @Test
+    fun repeatedPagesAndSearchesScanTheProviderOnce() {
+        setContacts(contactsCursor(1L to "Alice", 2L to "Bob"))
+        setData(
+            dataCursor(
+                arrayOf<Any?>(2L, android.provider.ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE, "Umbrella Corp", null, null),
+            ),
+        )
+        val before = provider.queryCount
+        source.page(ContactQuery(100, "", null)) // plain page
+        source.page(ContactQuery(100, "u", null)) // keystroke
+        val hits = source.page(ContactQuery(100, "umbrella", null)) // keystroke
+        // One warm-up scan only: Contacts + Data (2), not 2-per-request.
+        assertEquals(2, provider.queryCount - before)
+        // Org search still matches Bob (semantics preserved through the snapshot).
+        assertEquals("Bob", hits.single().displayName)
+    }
+
     @Test
     fun detailReturnsNullForNonNumericId() {
         assertNull(source.detail("not-a-number"))

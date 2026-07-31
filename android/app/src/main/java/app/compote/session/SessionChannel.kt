@@ -176,8 +176,19 @@ class SessionChannel(
         val self = Thread.currentThread()
         // Interrupt unblocks the writer parked on an empty outbox.take(); a closed socket already
         // unblocks (with an IOException) a write in flight. Never self-join/interrupt (drop from writer).
-        writer?.takeIf { it != self }?.let { runCatching { it.interrupt(); it.join(1_000) } }
-        reader?.takeIf { it != self }?.let { runCatching { it.join(1_000) } }
+        val w = writer?.takeIf { it != self }
+        val r = reader?.takeIf { it != self }
+        runCatching { w?.interrupt() }
+        // P2-6: the reader/writer join must NEVER run on the caller thread — close() is called on the
+        // Android main thread (ConnectionCoordinator.connected/disconnect). A wedged socket could make
+        // the join take up to a second, janking the UI. The cheap teardown above (mark closed, stop the
+        // heartbeat, close the socket, interrupt the writer) is synchronous, so the channel is closed the
+        // instant close() returns; only the best-effort join is offloaded to a short-lived daemon.
+        if (w == null && r == null) return
+        Thread({
+            runCatching { w?.join(JOIN_TIMEOUT_MS) }
+            runCatching { r?.join(JOIN_TIMEOUT_MS) }
+        }, "session-close-$peerDeviceId").apply { isDaemon = true }.start()
     }
 
     private companion object {
@@ -189,5 +200,8 @@ class SessionChannel(
 
         /** Bounded blocking-write deadline (P1-1): a socket write stalled past this ⇒ liveness drop. */
         const val WRITE_DEADLINE_MS = 60_000L
+
+        /** Per-thread join budget during teardown (P2-6), off the caller thread. */
+        const val JOIN_TIMEOUT_MS = 1_000L
     }
 }

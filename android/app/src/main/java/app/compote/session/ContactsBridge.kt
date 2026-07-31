@@ -88,17 +88,39 @@ public class ContactsContractSource(private val context: Context) : ContactSourc
     private val nameIdSort =
         "${ContactsContract.Contacts.DISPLAY_NAME_PRIMARY} COLLATE NOCASE ASC, ${ContactsContract.Contacts._ID} ASC"
 
-    override fun page(query: ContactQuery): List<ContactRow> =
-        if (query.query.isBlank()) pagePlain(query) else searchPage(query)
+    /**
+     * A per-session snapshot of every contact's text fields (id/name/phones/emails/org, no avatar),
+     * kept alive briefly (see [SNAPSHOT_TTL_MS]). P2-7/P2-8: browse paging and per-keystroke search
+     * both serve from this ONE scan instead of re-reading the whole Contacts + Data tables per request
+     * (search was a full re-scan per keystroke; plain paging was O(N²) across pages). The snapshot is
+     * fed to the exact shared [pageContactRows] filter, so name/number/email/org search semantics are
+     * IDENTICAL to before (no test-vs-prod skew). PRIVACY: transient in RAM only — never persisted at
+     * rest, and it expires on its own; the controller stops calling [page] the moment `contacts` is
+     * disabled / the session drops.
+     */
+    private class Snapshot(val rows: List<ContactRow>, val loadedAtMs: Long)
+
+    @Volatile private var snapshot: Snapshot? = null
 
     /**
-     * SEARCH path (§8.10): a name+number `CONTENT_FILTER_URI` would MISS email/org matches, so we read
-     * every contact WITH its aggregated fields and post-filter through the shared [pageContactRows] — the
-     * SAME logic the tests exercise — so email/org search actually works on device and matches the tests.
-     * The filter runs before the cursor/limit inside [pageContactRows]; heavier than a filter-URI page,
-     * but honest (text-only, avatar-free rows). PRIVACY: still reads-only, logs nothing.
+     * SEARCH + browse (§8.10) over a per-session [Snapshot]: both paths delegate to the shared
+     * [pageContactRows] (search filter + stable (name,id) cursor + limit), so email/org matches — which
+     * a name+number `CONTENT_FILTER_URI` misses — keep working exactly as the tests assert.
      */
-    private fun searchPage(query: ContactQuery): List<ContactRow> {
+    override fun page(query: ContactQuery): List<ContactRow> = pageContactRows(snapshotRows(), query)
+
+    /** The cached full-book snapshot, refreshed once its [SNAPSHOT_TTL_MS] elapses. */
+    private fun snapshotRows(): List<ContactRow> {
+        val now = System.currentTimeMillis()
+        snapshot?.let { if (now - it.loadedAtMs < SNAPSHOT_TTL_MS) return it.rows }
+        val rows = loadAllContactRows()
+        snapshot = Snapshot(rows, now)
+        return rows
+    }
+
+    /** Read every contact's (id, name) once and aggregate ALL fields in ONE Data query (no per-request
+     *  or per-page re-scan). Text-only, avatar-free — LIST rows carry no avatar. */
+    private fun loadAllContactRows(): List<ContactRow> {
         val resolver = context.contentResolver
         val projection = arrayOf(
             ContactsContract.Contacts._ID,
@@ -115,47 +137,9 @@ public class ContactsContractSource(private val context: Context) : ContactSourc
         }
         if (names.isEmpty()) return emptyList()
         val fields = aggregateFields(null) // null => aggregate the whole book in ONE Data query
-        val all = names.map { (id, name) ->
+        return names.map { (id, name) ->
             val f = fields[id]
             ContactRow(id, name, f?.phones ?: emptyList(), f?.emails ?: emptyList(), f?.org ?: "", null)
-        }
-        return pageContactRows(all, query)
-    }
-
-    /** Non-search page: enumerate alphabetically, honor the cursor/limit, then aggregate ONLY the page. */
-    private fun pagePlain(query: ContactQuery): List<ContactRow> {
-        val resolver = context.contentResolver
-        val projection = arrayOf(
-            ContactsContract.Contacts._ID,
-            ContactsContract.Contacts.DISPLAY_NAME_PRIMARY,
-        )
-        val ids = ArrayList<String>(query.limit)
-        val names = LinkedHashMap<String, String>()
-        resolver.query(contacts, projection, null, null, nameIdSort)?.use { c ->
-            val idI = c.getColumnIndexOrThrow(ContactsContract.Contacts._ID)
-            val nameI = c.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
-            while (c.moveToNext() && ids.size < query.limit) {
-                val id = c.getLong(idI).toString()
-                val name = stringOrEmpty(c, nameI)
-                val after = query.after
-                if (after != null && !contactIsAfter(ContactRow(id, name, emptyList(), emptyList(), ""), after)) {
-                    continue // before the cursor position — skip until we pass it
-                }
-                if (names.put(id, name) == null) ids.add(id)
-            }
-        }
-        if (ids.isEmpty()) return emptyList()
-        val fields = aggregateFields(ids)
-        return ids.map { id ->
-            val f = fields[id]
-            ContactRow(
-                id = id,
-                displayName = names[id] ?: "",
-                phones = f?.phones ?: emptyList(),
-                emails = f?.emails ?: emptyList(),
-                org = f?.org ?: "",
-                avatarJpeg = null, // LIST rows carry no avatar (light pages)
-            )
         }
     }
 
@@ -302,4 +286,10 @@ public class ContactsContractSource(private val context: Context) : ContactSourc
     }
 
     private fun stringOrEmpty(c: Cursor, i: Int): String = if (i >= 0 && !c.isNull(i)) c.getString(i) ?: "" else ""
+
+    private companion object {
+        /** How long a per-session contact [Snapshot] serves before a re-scan. Short enough that a
+         *  contact edit shows up promptly, long enough to coalesce a burst of keystrokes/pages. */
+        const val SNAPSHOT_TTL_MS = 5_000L
+    }
 }

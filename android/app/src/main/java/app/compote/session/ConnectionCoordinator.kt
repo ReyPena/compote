@@ -11,6 +11,19 @@ fun sessionIsStale(userDisconnected: Boolean, capturedGen: Int, currentGen: Int)
     userDisconnected || capturedGen != currentGen
 
 /**
+ * P2-10: whether an INBOUND (USB-tether) dial may be adopted right now. It may ONLY when there is no
+ * live OR pending session — i.e. the state is neither [ConnectionState.CONNECTED] (a session is live)
+ * nor [ConnectionState.CONNECTING] (a Wi-Fi reconnect is mid-flight and about to adopt), and the user
+ * has not Disconnected. Rejecting on CONNECTING (not just CONNECTED) closes the tether-in vs
+ * Wi-Fi-reconnect double-adopt race: a mid-flight reconnect and a USB dial can otherwise both
+ * `buildSession` → `coordinator.connected` twice. Pure so the race is unit-testable off-device.
+ */
+fun shouldAdoptInbound(userDisconnected: Boolean, state: ConnectionState): Boolean =
+    !userDisconnected &&
+        state != ConnectionState.CONNECTED &&
+        state != ConnectionState.CONNECTING
+
+/**
  * Owns the phone's post-pairing [ConnectionState] and the live [SessionChannel], and drives every
  * legal transition through [ConnectionStateMachine]. Deliberately holds NO trust store: a
  * [disconnect] (or a liveness [onDrop]) only ends the live session and moves to

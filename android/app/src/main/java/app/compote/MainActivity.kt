@@ -98,9 +98,14 @@ class MainActivity : ComponentActivity() {
                         // Features & Permissions: reachable from Settings, the Connected screen, and a
                         // Mac-triggered CapabilityRequest (vm.showFeatures). Back returns to origin.
                         vm.showFeatures -> FeaturesScreen(vm, onBack = { vm.closeFeatures() })
+                        // Settings-menu papercut fix: KEEP showSettings set when opening Appearance /
+                        // Features so their Back (which clears only their own flag) falls back to the
+                        // Settings menu — not all the way to Welcome. Appearance + vm.showFeatures both
+                        // take precedence over showSettings in this `when`, so the sub-screen shows on
+                        // top and closing it reveals the menu again.
                         showSettings -> SettingsMenuScreen(
-                            onAppearance = { showSettings = false; showAppearance = true },
-                            onFeatures = { showSettings = false; vm.openFeatures() },
+                            onAppearance = { showAppearance = true },
+                            onFeatures = { vm.openFeatures() },
                             onBack = { showSettings = false },
                         )
                         else -> {

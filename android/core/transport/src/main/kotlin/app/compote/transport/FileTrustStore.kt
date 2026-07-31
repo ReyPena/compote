@@ -1,6 +1,8 @@
 package app.compote.transport
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -39,6 +41,20 @@ class FileTrustStore(private val dir: File) : TrustStore {
         File(dir, "index.tsv").writeText(ids.entries.joinToString("\n") { "${it.key}\t${it.value}" })
     }
 
+    /** Write [bytes] to a sibling temp then atomically rename it over [target] (see [pin]). */
+    private fun writeAtomically(target: File, bytes: ByteArray) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeBytes(bytes)
+        runCatching {
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        }.onFailure {
+            // ATOMIC_MOVE can be unsupported on exotic filesystems — fall back to a best-effort
+            // replacing move, still never a partial in-place write of the target.
+            runCatching { Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING) }
+                .onFailure { tmp.delete() }
+        }
+    }
+
     @Synchronized
     override fun pin(deviceId: String, cert: X509Certificate) {
         // deviceId is peer-influenced; a tab/newline would corrupt the index.tsv TSV format and
@@ -47,7 +63,10 @@ class FileTrustStore(private val dir: File) : TrustStore {
             "deviceId must not contain control characters"
         }
         val key = fileKey(deviceId)
-        File(dir, "$key.der").writeBytes(cert.encoded)
+        // P2-11: write the DER to a temp file then atomically rename it over the pin, so a crash
+        // mid-write can never leave a half-written `.der` (which reload would skip as corrupt →
+        // forced re-pair). The rename is atomic within the same directory on POSIX/Android.
+        writeAtomically(File(dir, "$key.der"), cert.encoded)
         pins[deviceId] = cert; ids[key] = deviceId
         rewriteIndex()
     }
