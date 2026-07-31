@@ -1,6 +1,10 @@
 package app.compote.settings
 
+import app.compote.session.CapabilityRecovery
+import app.compote.session.CapabilityStatus
 import app.compote.session.ToggleableCapability
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,5 +34,24 @@ class FeaturesCopyTest {
         assertTrue(sub(ToggleableCapability.FILES).contains("file"))
         assertTrue(sub(ToggleableCapability.PHOTOS).contains("photo"))
         assertTrue(sub(ToggleableCapability.CLIPBOARD).contains("clipboard"))
+    }
+
+    /**
+     * Task §3 — a denied/revoked row surfaces an honest recovery button + note; healthy rows don't.
+     * Guards against a future edit dropping the recovery affordance back to a silently-stuck toggle.
+     */
+    @Test fun `denied and revoked rows carry a recovery label and honest note`() {
+        assertNotNull(recoveryLabel(CapabilityRecovery.GRANT))
+        assertNotNull(recoveryLabel(CapabilityRecovery.OPEN_SETTINGS))
+        assertNull(recoveryLabel(CapabilityRecovery.NONE))
+
+        val needs = recoveryNote(CapabilityStatus.NEEDS_PERMISSION)
+        val revoked = recoveryNote(CapabilityStatus.REVOKED)
+        assertNotNull(needs)
+        assertNotNull(revoked)
+        assertTrue("needs-permission note must be honest about the missing grant", needs!!.length >= 20)
+        assertTrue("revoked note must explain it stopped working", revoked!!.lowercase().contains("settings"))
+        assertNull("a healthy On row has no recovery note", recoveryNote(CapabilityStatus.ON))
+        assertNull("an Off row has no recovery note", recoveryNote(CapabilityStatus.OFF))
     }
 }
