@@ -174,6 +174,13 @@ private const val RECONNECT_DELAY_MS = 3_000L
 /** Bounded window to mDNS-discover a remembered peer on relaunch before surfacing "<name> · offline". */
 private const val KNOWN_DEVICE_DISCOVERY_MS = 12_000L
 
+/**
+ * Short connect timeout for the direct-dial fast path to a remembered peer's stored last-known
+ * address (task §3): a stale / unreachable stored IP fails fast (~2.5s) so the mDNS discovery
+ * fallback kicks in quickly instead of parking the reconnect on the full connect budget.
+ */
+private const val DIRECT_RECONNECT_CONNECT_TIMEOUT_MS = 2_500
+
 /** Bounded window to mDNS-resolve a QR `.local` endpoint to a numeric IP before falling back to DNS. */
 private const val QR_NSD_RESOLVE_MS = 6_000L
 
@@ -829,7 +836,8 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
             PairingScreen.PAIRED -> {
                 pairedWith = name
                 screen = PairingScreen.PAIRED
-                lastPeerDeviceId?.let { persistRoster(it, name) } // remember it for the next launch
+                // Remember it (incl. the address we just dialed) for the next launch's direct-dial.
+                lastPeerDeviceId?.let { rememberConnected(it, name, lastHost, lastPort) }
                 if (currentAttemptReal) {
                     startSession(name)
                 } else {
@@ -983,7 +991,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         val socket = dialer.detachSocket()
         dial = null
         if (socket == null) { coordinator.onDrop(); return }
-        buildSession(socket, negotiated, peerId, generation)
+        buildSession(socket, negotiated, peerId, generation, lastHost, lastPort)
     }
 
     /**
@@ -993,7 +1001,14 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
      * so a Disconnect (or a new attempt) that raced a drop-triggered reconnect is not silently
      * reverted: a stale session is torn down (socket closed, no battery receiver registered) instead.
      */
-    private fun buildSession(socket: SSLSocket, negotiated: Set<String>, peerId: String, gen: Int) {
+    private fun buildSession(
+        socket: SSLSocket,
+        negotiated: Set<String>,
+        peerId: String,
+        gen: Int,
+        host: String? = null,
+        port: Int = 0,
+    ) {
         io.execute {
             val channel = try {
                 SessionChannel(
@@ -1016,6 +1031,12 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                     channel.close() // disconnect / new attempt raced this reconnect — no revert, no leak
                 } else {
                     coordinator.connected(channel)
+                    // Single choke point where a session becomes live (task §2): record the address we
+                    // just connected to so the next launch can direct-dial it (self-heals on IP change).
+                    // A null host (USB-tether adopt) preserves the stored Wi-Fi address rather than it.
+                    if (host != null) {
+                        rememberConnected(peerId, rememberedDevice?.displayName ?: pairedWith ?: currentPeerName, host, port)
+                    }
                     if (Capabilities.BATTERY in negotiated) startBattery(channel)
                     // Adopt this channel as the notification mirror sink (subject to the bridge's
                     // capability+access gate); the listener service pushes through it.
@@ -1116,7 +1137,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val negotiated = dialer.negotiated ?: emptySet()
                 dial = null
-                buildSession(socket, negotiated, devId, gen)
+                buildSession(socket, negotiated, devId, gen, host, port)
             }
         }, RECONNECT_DELAY_MS)
     }
@@ -1134,20 +1155,47 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Remembered device: persistence + relaunch reconnect + Forget --------------------------
 
-    /** Writes/updates the roster off-main so the next launch shows this device immediately (task §2). */
-    private fun persistRoster(deviceId: String, name: String) {
-        val d = RememberedDevice(deviceId = deviceId, displayName = name, lastSeenEpochMs = System.currentTimeMillis())
+    /**
+     * Writes/updates the roster off-main so the next launch shows this device immediately AND can
+     * direct-dial it (task §2). Records the [host]:[port] we just connected to via
+     * [rememberedAfterConnect] (a blank host preserves any prior stored address, e.g. a USB adopt).
+     */
+    private fun rememberConnected(deviceId: String, name: String, host: String?, port: Int) {
+        val d = rememberedAfterConnect(rememberedDevice, deviceId, name, host, port, System.currentTimeMillis())
         rememberedDevice = d
         io.execute { runCatching { rememberedStore.save(d) } }
     }
 
     /**
+     * Re-dials an ALREADY-PINNED peer at [host]:[port] and, iff the transport evaluates it TRUSTED
+     * ([PeerDial.reconnect]'s `.ready` fast path — it NEVER re-pairs / TOFUs), hands back the live
+     * socket + negotiated caps; null on any failure OR an unknown/changed identity (so a stored IP
+     * that now answers with a different cert is rejected, exactly like discovery). [connectTimeoutMs]
+     * is short for the stored-address fast path, default for the discovery fallback. Publishes [dial]
+     * so an in-flight Disconnect/Forget can cancel the blocking dial from another thread.
+     */
+    private fun dialReconnect(host: String, port: Int, deviceId: String, connectTimeoutMs: Int): Pair<SSLSocket, Set<String>>? {
+        val dialer = PeerDial(identity(), productionStore, localIdentityProto(), connectTimeoutMs = connectTimeoutMs)
+        dial = dialer
+        val socket = runCatching { dialer.reconnect(host, port, deviceId) }.getOrNull()
+        if (socket == null) { dial = null; return null }
+        val negotiated = dialer.negotiated ?: emptySet()
+        dial = null
+        return socket to negotiated
+    }
+
+    /**
      * Relaunch / manual **Reconnect** (task §1/§3). We know the peer's [RememberedDevice.deviceId] +
-     * its pin, but NOT its current LAN address (that changes), so we mDNS-discover the peer with the
-     * matching `did` (bounded by [KNOWN_DEVICE_DISCOVERY_MS]) then [PeerDial.reconnect] it — which
-     * adopts it ONLY if the transport evaluates it `.ready`/TRUSTED (never re-pairs). Found + reachable
-     * → CONNECTED; not found / not reachable → PAIRED_OFFLINE ("<name> · offline" + Reconnect). Runs
-     * discovery + dial off-main; a [generation] fence + [userDisconnected] guard drop stale callbacks.
+     * its pin. FAST PATH: if we persisted the peer's last-known address, DIRECT-DIAL it first (short
+     * connect timeout, pinned-only via [dialReconnect]) — so a network that blocks mDNS multicast
+     * (6GHz/WPA3, where discovery resolves NOTHING) still reconnects. FALLBACK: mDNS-discover the peer
+     * with the matching `did` (bounded by [KNOWN_DEVICE_DISCOVERY_MS]) and dial its resolved IP — this
+     * also picks up an IP change (the direct dial to the stale IP fails fast, discovery finds the new
+     * one, and the adopt then RE-persists the new address: self-healing). Both dials are pinned-only:
+     * [PeerDial.reconnect] adopts ONLY a `.ready`/TRUSTED peer, so a stored IP now answering with an
+     * unknown/changed cert is rejected (never re-pairs). Adopted → CONNECTED; neither path connects →
+     * PAIRED_OFFLINE. Off-main; a [generation] fence + [userDisconnected] guard drop stale callbacks;
+     * [buildSession]'s adopt is idempotent-guarded so the two paths never double-adopt.
      */
     fun startKnownDeviceReconnect() {
         val remembered = rememberedDevice ?: return
@@ -1157,23 +1205,21 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         coordinator.connecting() // → CONNECTING ("Reconnecting")
         val gen = generation
         io.execute {
-            val peer = resolveViaNsd(remembered.deviceId, KNOWN_DEVICE_DISCOVERY_MS)
-            if (peer == null) {
-                onMainIfCurrent(gen) { coordinator.onDrop() } // not on this network → offline
-                return@execute
+            val result = resolveReconnect<Pair<SSLSocket, Set<String>>>(
+                remembered,
+                directDial = { h, p, id -> dialReconnect(h, p, id, DIRECT_RECONNECT_CONNECT_TIMEOUT_MS) },
+                discover = { id -> resolveViaNsd(id, KNOWN_DEVICE_DISCOVERY_MS)?.let { it.host to it.port } },
+                discoveredDial = { h, p, id -> dialReconnect(h, p, id, PeerDial.CONNECT_TIMEOUT_MS) },
+            )
+            when (result) {
+                is ReconnectResult.Adopted -> {
+                    val (socket, negotiated) = result.session
+                    onMainIfCurrent(gen) { lastHost = result.host; lastPort = result.port }
+                    buildSession(socket, negotiated, remembered.deviceId, gen, result.host, result.port)
+                }
+                ReconnectResult.Offline ->
+                    onMainIfCurrent(gen) { if (!userDisconnected && gen == generation) coordinator.onDrop() }
             }
-            onMainIfCurrent(gen) { lastHost = peer.host; lastPort = peer.port }
-            val dialer = PeerDial(identity(), productionStore, localIdentityProto())
-            dial = dialer
-            val socket = runCatching { dialer.reconnect(peer.host, peer.port, remembered.deviceId) }.getOrNull()
-            if (socket == null) {
-                dial = null
-                onMainIfCurrent(gen) { if (!userDisconnected && gen == generation) coordinator.onDrop() }
-                return@execute
-            }
-            val negotiated = dialer.negotiated ?: emptySet()
-            dial = null
-            buildSession(socket, negotiated, remembered.deviceId, gen)
         }
     }
 
