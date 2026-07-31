@@ -54,6 +54,19 @@ final class PhotoGalleryTests: XCTestCase {
         return jpeg
     }
 
+    /// A REAL, tiny solid-fill JPEG at the given pixel dimensions — used to synthesize both an
+    /// over-dimension "decompression bomb" (huge declared size, trivial bytes) and a normal large image.
+    private func solidJPEG(width: Int, height: Int) -> Data {
+        let image = NSImage(size: NSSize(width: width, height: height))
+        image.lockFocus()
+        NSColor.systemBlue.setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        image.unlockFocus()
+        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let jpeg = rep.representation(using: .jpeg, properties: [:]) else { return Data() }
+        return jpeg
+    }
+
     private func makeModel(_ fake: FakeRequester) -> PhotoGalleryModel {
         let g = PhotoGalleryModel(); g.attach(requester: fake); g.setEnabled(true); return g
     }
@@ -82,7 +95,7 @@ final class PhotoGalleryTests: XCTestCase {
         XCTAssertEqual(fake.libraryRequests.count, before, "empty next_cursor stops paging")
     }
 
-    func testThumbnailsBatchedDecodedNoRerequestAndOverBudgetDrop() {
+    func testThumbnailsBatchedDecodedNoRerequestAndOverBudgetDrop() async {
         let fake = FakeRequester(); let gallery = makeModel(fake)
         gallery.applyListing(listing(ids: ["a", "b", "c"], next: ""))
 
@@ -94,7 +107,8 @@ final class PhotoGalleryTests: XCTestCase {
         let jpeg = makeJPEG()
         XCTAssertFalse(jpeg.isEmpty)
         gallery.applyThumbnail(thumbnail(id: "a", jpeg: jpeg))
-        XCTAssertNotNil(gallery.thumbnails["a"])
+        let decodedA = await waitUntil { gallery.thumbnails["a"] != nil }
+        XCTAssertTrue(decodedA, "off-main decode caches the cell")
 
         gallery.noteVisible("a"); gallery.noteVisible("b")
         gallery.flushPendingThumbnails()
@@ -104,6 +118,51 @@ final class PhotoGalleryTests: XCTestCase {
         big.jpeg = Data(count: PhotoGalleryModel.maxThumbnailBytes + 1)
         gallery.applyThumbnail(big)
         XCTAssertNil(gallery.thumbnails["c"], "over-budget payload dropped")
+    }
+
+    /// M-P1-2 regression: a decompression-bomb thumbnail (tiny bytes, huge DECLARED dimensions) is
+    /// rejected without a full decode, while a normal large image decodes DOWNSCALED to the budget.
+    func testThumbnailDecompressionBombRejectedAndNormalDownscaled() async {
+        let fake = FakeRequester(); let gallery = makeModel(fake)
+        gallery.applyListing(listing(ids: ["bomb", "ok"], next: ""))
+
+        // A decompression bomb: tiny COMPRESSED bytes (fits the 64 KB thumbnail cap) but a huge DECLARED
+        // width — the compressed cap alone cannot catch it; the dimension gate must.
+        let bomb = solidJPEG(width: SafeImageDecode.maxSourcePixels + 1000, height: 8)
+        XCTAssertFalse(bomb.isEmpty)
+        XCTAssertLessThan(bomb.count, PhotoGalleryModel.maxThumbnailBytes,
+                          "bomb is small COMPRESSED — the compressed cap alone would not catch it")
+        gallery.applyThumbnail(thumbnail(id: "bomb", jpeg: bomb))
+
+        let normal = makeJPEG()   // a small, in-budget image that decodes fine
+        gallery.applyThumbnail(thumbnail(id: "ok", jpeg: normal))
+
+        let decodedOK = await waitUntil { gallery.thumbnails["ok"] != nil }
+        XCTAssertTrue(decodedOK, "normal image decodes")
+        XCTAssertNil(gallery.thumbnails["bomb"], "over-dimension bomb rejected (never decoded/cached)")
+        if let img = gallery.thumbnails["ok"] {
+            XCTAssertLessThanOrEqual(Int(img.size.width), SafeImageDecode.thumbnailMaxPixel)
+            XCTAssertLessThanOrEqual(Int(img.size.height), SafeImageDecode.thumbnailMaxPixel)
+        }
+    }
+
+    /// The pure dimension gate: over-dimension source rejected, normal source decoded + downscaled.
+    func testSafeImageDecodeDimensionGate() {
+        let bomb = solidJPEG(width: SafeImageDecode.maxSourcePixels + 1, height: 4)
+        XCTAssertNil(SafeImageDecode.downscaledImage(from: bomb, maxPixel: SafeImageDecode.thumbnailMaxPixel))
+        XCTAssertNil(SafeImageDecode.downscaledImage(from: Data(), maxPixel: 512))
+        XCTAssertNil(SafeImageDecode.downscaledImage(from: Data([0x00, 0x01, 0x02]), maxPixel: 512))
+
+        let ok = solidJPEG(width: 800, height: 800)
+        let img = SafeImageDecode.downscaledImage(from: ok, maxPixel: 96)
+        XCTAssertNotNil(img)
+        XCTAssertLessThanOrEqual(Int(img?.size.width ?? 9999), 96)
+
+        // A source larger than the thumbnail budget is decoded DOWNSCALED (not rejected).
+        let big = solidJPEG(width: 1024, height: 1024)
+        let scaled = SafeImageDecode.downscaledImage(from: big, maxPixel: 512)
+        XCTAssertNotNil(scaled)
+        XCTAssertLessThanOrEqual(Int(scaled?.size.width ?? 9999), 512)
     }
 
     func testDownloadEmitsRequestAndArmsHook() {

@@ -108,11 +108,11 @@ enum PhotoGallerySelfTest {
         check("thumb.one-batched-request", fake.thumbnailRequests.count == 1)
         check("thumb.batch-ids", Set(fake.thumbnailRequests.first ?? []) == ["a", "b", "c"])
 
-        // A real JPEG decodes into the cell cache.
+        // A real JPEG decodes (off-main, downscaled) into the cell cache.
         let jpeg = makeJPEG()
         check("thumb.jpeg-nonempty", !jpeg.isEmpty)
         gallery.applyThumbnail(thumbnail(id: "a", jpeg: jpeg))
-        check("thumb.decoded", gallery.thumbnails["a"] != nil)
+        check("thumb.decoded", await waitFor { gallery.thumbnails["a"] != nil })
 
         // An already-cached / already-requested id is never re-requested.
         gallery.noteVisible("a"); gallery.noteVisible("b")
@@ -124,6 +124,32 @@ enum PhotoGallerySelfTest {
         big.jpeg = Data(count: PhotoGalleryModel.maxThumbnailBytes + 1)
         gallery.applyThumbnail(big)
         check("thumb.over-budget-dropped", gallery.thumbnails["c"] == nil)
+
+        // M-P1-2: a decompression-bomb thumbnail (small bytes, huge declared dimensions) is REJECTED —
+        // its declared size is read first and no full bitmap is ever allocated.
+        let bomb = makeWideJPEG(width: SafeImageDecode.maxSourcePixels + 1000, height: 8)
+        check("thumb.bomb-jpeg-small", bomb.count < PhotoGalleryModel.maxThumbnailBytes)
+        gallery.applyThumbnail(thumbnail(id: "d", jpeg: bomb))
+        // Give any (non-)decode a chance to run; the id must never become cached.
+        var bombStayedOut = true
+        for _ in 0..<15 {
+            try? await Task.sleep(for: .milliseconds(20))
+            if gallery.thumbnails["d"] != nil { bombStayedOut = false; break }
+        }
+        check("thumb.bomb-rejected", bombStayedOut)
+
+        // A normal, in-budget image decodes; a larger-than-budget source is downscaled (proved directly
+        // via SafeImageDecode, which bypasses the 64 KB compressed-thumbnail cap).
+        gallery.applyThumbnail(thumbnail(id: "e", jpeg: makeJPEG()))
+        check("thumb.normal-decoded", await waitFor { gallery.thumbnails["e"] != nil })
+        if let img = SafeImageDecode.downscaledImage(from: makeWideJPEG(width: 1024, height: 1024),
+                                                     maxPixel: SafeImageDecode.thumbnailMaxPixel) {
+            check("thumb.downscaled",
+                  Int(img.size.width) <= SafeImageDecode.thumbnailMaxPixel
+                  && Int(img.size.height) <= SafeImageDecode.thumbnailMaxPixel)
+        } else {
+            check("thumb.downscaled", false)
+        }
     }
 
     // MARK: - C) Download: PhotoDownloadRequest emitted + FileOffer routes into the files receiver
@@ -318,6 +344,21 @@ enum PhotoGallerySelfTest {
         image.lockFocus()
         NSColor.systemTeal.setFill()
         NSRect(origin: .zero, size: size).fill()
+        image.unlockFocus()
+        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let jpeg = rep.representation(using: .jpeg, properties: [:]) else { return Data() }
+        return jpeg
+    }
+
+    /// A REAL, tiny JPEG at the given pixel dimensions — used to synthesize an over-dimension
+    /// "decompression bomb" (huge declared width, trivial byte count) and a normal large image, so the
+    /// dimension gate is exercised without allocating anything large.
+    private static func makeWideJPEG(width: Int, height: Int) -> Data {
+        // Solid fill ⇒ a tiny, deterministic JPEG regardless of the (possibly huge) declared dimensions.
+        let image = NSImage(size: NSSize(width: width, height: height))
+        image.lockFocus()
+        NSColor.systemBlue.setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
         image.unlockFocus()
         guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
               let jpeg = rep.representation(using: .jpeg, properties: [:]) else { return Data() }

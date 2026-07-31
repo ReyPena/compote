@@ -13,11 +13,35 @@ import CompoteTransport
 /// ad-hoc-signed (no team), `SecItemAdd` can fail with `errSecMissingEntitlement (-34018)`; in that
 /// case we fall back to a sandbox-container file (readable only by this app). Either way the
 /// identity is stable across launches. `lastBackend` records which path was used (for the selftest).
+///
+/// SECURITY (M-P2-3): the container-file fallback stores the raw P-256 private key as base64 JSON with
+/// only `.completeFileProtection` (largely inert on macOS without FileVault). This is acceptable ONLY
+/// for ad-hoc/dev builds, where the keychain legitimately rejects the write with -34018. A
+/// notarized / Developer-ID (team-signed) build MUST use the keychain, so we:
+///   • refuse to write the plaintext fallback under a real signing identity (`allowsPlaintextFallback`)
+///     — better to mint a fresh identity next launch than leak the long-lived pinning key to disk; and
+///   • expose `isReleaseBlocking` / `usingInsecureFallback` so CI and the identity self-test treat a
+///     team-signed build that landed on any non-keychain backend as a release blocker.
 enum IdentityStore {
     /// Backend actually used by the most recent `loadOrCreate()` (diagnostic; drives the selftest
     /// log). Written only on the single-threaded launch/selftest path, so `nonisolated(unsafe)` is
     /// safe here.
     nonisolated(unsafe) static private(set) var lastBackend: String = "none"
+
+    /// True when the identity landed on the insecure plaintext container file (the raw private key is
+    /// on disk). Legitimate for ad-hoc/dev; a release blocker for a team-signed build.
+    static var usingInsecureFallback: Bool { lastBackend == "file" }
+
+    /// Whether writing the plaintext container-file fallback is permitted. Only for non-team-signed
+    /// (ad-hoc/dev) builds; under a real signing identity the keychain is expected to work, so a
+    /// keychain failure must NOT silently degrade to a plaintext key on disk. Pure ⇒ unit-testable.
+    static func allowsPlaintextFallback(hasSigningTeam: Bool) -> Bool { !hasSigningTeam }
+
+    /// Release-blocker signal for CI / the identity self-test: a team-signed build that ended up on any
+    /// backend other than the keychain is misconfigured and must not ship. Pure ⇒ unit-testable.
+    static func isReleaseBlocking(lastBackend: String, hasSigningTeam: Bool) -> Bool {
+        hasSigningTeam && lastBackend != "keychain"
+    }
 
     private static let keychainService = "com.compote.macos.identity"
     private static let keychainAccount = "device-identity"
@@ -74,16 +98,43 @@ enum IdentityStore {
             lastBackend = "keychain"
             return
         }
-        // Keychain unavailable (e.g. -34018 under ad-hoc signing): persist to the sandbox container.
+        // Keychain unavailable (e.g. -34018 under ad-hoc signing). SECURITY (M-P2-3): only persist the
+        // plaintext container-file fallback for non-team-signed (ad-hoc/dev) builds. Under a real
+        // signing identity the keychain is expected to work, so we refuse to leak the raw private key
+        // to disk — the identity is simply re-minted next launch (and `isReleaseBlocking` flags it).
+        guard allowsPlaintextFallback(hasSigningTeam: currentSigningTeam() != nil) else {
+            NSLog("COMPOTE_IDENTITY SECURITY: keychain unavailable under a team-signed build; refusing "
+                  + "plaintext fallback (identity not persisted). This build must not ship.")
+            lastBackend = "none"
+            return
+        }
         do {
             let url = fileURL()
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true)
             try data.write(to: url, options: [.atomic, .completeFileProtection])
             lastBackend = "file"
+            NSLog("COMPOTE_IDENTITY SECURITY: identity persisted to the PLAINTEXT container file "
+                  + "(keychain unavailable). Acceptable for ad-hoc/dev only; release builds must use the keychain.")
         } catch {
             lastBackend = "none"
         }
+    }
+
+    /// The running app's signing team identifier, or `nil` for an ad-hoc/unsigned build. Used to decide
+    /// whether the plaintext fallback is permitted (team-signed ⇒ keychain is expected, so no fallback).
+    private static func currentSigningTeam() -> String? {
+        var codeRef: SecCode?
+        guard SecCodeCopySelf(SecCSFlags(), &codeRef) == errSecSuccess, let code = codeRef else { return nil }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, SecCSFlags(), &staticCode) == errSecSuccess,
+              let sc = staticCode else { return nil }
+        var infoRef: CFDictionary?
+        let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
+        guard SecCodeCopySigningInformation(sc, flags, &infoRef) == errSecSuccess,
+              let info = infoRef as? [String: Any] else { return nil }
+        let team = info[kSecCodeInfoTeamIdentifier as String] as? String
+        return (team?.isEmpty == false) ? team : nil
     }
 
     // MARK: - Keychain primitives (data-protection keychain, this app's access group)

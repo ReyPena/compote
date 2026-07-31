@@ -271,6 +271,11 @@ final class PhotoGalleryModel {
 
     /// One downscaled JPEG for a requested cell: decode into the in-memory-only cache (NEVER persisted
     /// to disk). Enforces the thumbnail size budget and drops undecodable / over-budget payloads.
+    ///
+    /// SECURITY (M-P1-2): the JPEG is peer-controlled. It is decoded OFF the main actor via
+    /// `SafeImageDecode`, which reads the DECLARED dimensions first and rejects a decompression bomb
+    /// (> `SafeImageDecode.maxSourcePixels`/side) before any bitmap is allocated, then decodes
+    /// DOWNSCALED to the thumbnail budget. The compressed-byte cap below is kept as a cheap first gate.
     func applyThumbnail(_ thumb: CompotePhotoThumbnail) {
         // Re-gate late frames: a thumbnail arriving after the capability dropped must not re-cache pixels.
         guard enabled else { return }
@@ -278,8 +283,22 @@ final class PhotoGalleryModel {
         requestedThumbnailIDs.insert(thumb.id)
         guard thumbnails[thumb.id] == nil else { return }
         guard !thumb.jpeg.isEmpty, thumb.jpeg.count <= Self.maxThumbnailBytes else { return }
-        guard let image = NSImage(data: thumb.jpeg) else { return }
-        thumbnails[thumb.id] = image
+        let id = thumb.id
+        let jpeg = thumb.jpeg
+        let maxPixel = SafeImageDecode.thumbnailMaxPixel
+        // Decode off the main actor; the bounded thumbnail hops back to store the result.
+        Task.detached(priority: .utility) { [weak self] in
+            guard let image = SafeImageDecode.downscaledImage(from: jpeg, maxPixel: maxPixel) else { return }
+            await self?.storeThumbnail(id: id, image: image)
+        }
+    }
+
+    /// Stores a decoded (already-downscaled, off-main) thumbnail. Re-gates on `enabled` so a decode that
+    /// finished after the capability dropped never re-caches pixels; keyed by id so out-of-order
+    /// completions are harmless.
+    private func storeThumbnail(id: String, image: NSImage) {
+        guard enabled, thumbnails[id] == nil else { return }
+        thumbnails[id] = image
     }
 
     // MARK: - internals

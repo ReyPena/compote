@@ -36,8 +36,47 @@ enum ContactsSelfTest {
         await searchDebounced()
         detailFields()
         gatedOff()
+        avatarSanitization()
         await liveRouting()
         NSLog("COMPOTE_CONTACTS_SELFTEST=DONE")
+    }
+
+    // MARK: - M-P1-2) Avatar decompression-bomb guard
+
+    /// A peer-controlled avatar is sanitized at ingestion: a decompression bomb (tiny bytes, huge
+    /// declared dimensions) is rejected to empty (monogram fallback), while a normal avatar survives —
+    /// downscaled and re-encoded so the view's later `NSImage(data:)` is safe.
+    @MainActor private static func avatarSanitization() {
+        let bomb = solidJPEG(width: SafeImageDecode.maxSourcePixels + 1000, height: 8)
+        check("avatar.bomb-jpeg-small", !bomb.isEmpty && bomb.count <= ContactRow.maxAvatarBytes)
+        check("avatar.bomb-rejected", ContactRow.sanitizedAvatar(bomb).isEmpty)
+
+        let normal = solidJPEG(width: 512, height: 512)
+        let safe = ContactRow.sanitizedAvatar(normal)
+        check("avatar.normal-kept", !safe.isEmpty)
+        // The sanitized bytes decode to a small, bounded image (largest side ≤ the avatar budget).
+        if let img = NSImage(data: safe) {
+            check("avatar.downscaled",
+                  Int(img.size.width) <= SafeImageDecode.avatarMaxPixel
+                  && Int(img.size.height) <= SafeImageDecode.avatarMaxPixel)
+        } else {
+            check("avatar.downscaled", false)
+        }
+
+        // The wire initializer applies the same sanitization: a bomb avatar lands as empty on the row.
+        var c = CompoteContact(); c.id = "cb"; c.displayName = "Bomb"; c.avatarThumb = bomb
+        check("avatar.wire-init-sanitized", ContactRow(c).avatarThumb.isEmpty)
+    }
+
+    private static func solidJPEG(width: Int, height: Int) -> Data {
+        let image = NSImage(size: NSSize(width: width, height: height))
+        image.lockFocus()
+        NSColor.systemIndigo.setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        image.unlockFocus()
+        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let jpeg = rep.representation(using: .jpeg, properties: [:]) else { return Data() }
+        return jpeg
     }
 
     // MARK: - A) List → sectioned model + paging

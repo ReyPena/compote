@@ -34,8 +34,9 @@ protocol NotificationPresenting: AnyObject {
 final class UserNotificationMirror: NSObject, NotificationPresenting, UNUserNotificationCenterDelegate,
                                     @unchecked Sendable {
     private let center = UNUserNotificationCenter.current()
-    /// Category with a custom dismiss action so a swipe-away is reported to the delegate.
-    private static let categoryID = "app.compote.mirror"
+    /// Category with a custom dismiss action so a swipe-away is reported to the delegate. Internal so
+    /// the prior-run purge selection (`mirroredIdentifiers`) is unit-testable.
+    static let categoryID = "app.compote.mirror"
 
     private let lock = NSLock()
     private var _onDismiss: (@Sendable (String) -> Void)?
@@ -91,9 +92,30 @@ final class UserNotificationMirror: NSObject, NotificationPresenting, UNUserNoti
         let keys = Array(postedKeys)
         postedKeys.removeAll()
         lock.unlock()
-        guard !keys.isEmpty else { return }
-        center.removeDeliveredNotifications(withIdentifiers: keys)
-        center.removePendingNotificationRequests(withIdentifiers: keys)
+        // Keys posted THIS run: remove immediately (covers pending, not-yet-delivered requests too).
+        if !keys.isEmpty {
+            center.removeDeliveredNotifications(withIdentifiers: keys)
+            center.removePendingNotificationRequests(withIdentifiers: keys)
+        }
+        // M-P2-2: after a relaunch `postedKeys` is empty, so the in-memory sweep above misses banners a
+        // PRIOR run left in Notification Center — leaving SMS/2FA previews visible and contradicting the
+        // "disable/forget purges mirrored content" invariant. Enumerate the delivered notifications and
+        // drop every one carrying OUR mirror category (scoped strictly to our identifier — never touches
+        // other apps' notifications).
+        center.getDeliveredNotifications { delivered in
+            let ids = Self.mirroredIdentifiers(in: delivered.map {
+                ($0.request.identifier, $0.request.content.categoryIdentifier)
+            })
+            guard !ids.isEmpty else { return }
+            self.center.removeDeliveredNotifications(withIdentifiers: ids)
+        }
+    }
+
+    /// Selects, from a list of `(identifier, categoryIdentifier)` pairs (as read off delivered
+    /// notifications), exactly the identifiers that belong to OUR mirror category. Pure + `static` so
+    /// the prior-run purge selection is unit-testable without a live `UNUserNotificationCenter`.
+    static func mirroredIdentifiers(in delivered: [(identifier: String, category: String)]) -> [String] {
+        delivered.filter { $0.category == categoryID }.map(\.identifier)
     }
 
     // MARK: - UNUserNotificationCenterDelegate (called off-main)
