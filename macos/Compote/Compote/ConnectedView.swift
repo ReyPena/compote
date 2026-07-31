@@ -361,18 +361,47 @@ private struct TransportBadge: View {
 
 // MARK: - Battery ring
 
+/// The battery ring's color *intent*, decoupled from SwiftUI so the self-test can assert that an
+/// offline link never resolves to the green "charging" tone. When the link isn't live the reading is
+/// last-known/away, so it forces `.offline` (gray) regardless of the reading — green reads as a live
+/// connection and must never appear in an offline/reconnecting view (matches the already-grayed
+/// reconnecting state).
+enum BatteryRingTone: Equatable {
+    case none       // no reading yet ("—") — gray
+    case offline    // last-known / not live — gray
+    case low        // amber low hint (live)
+    case charging   // green charging (live only)
+    case normal     // primary (live, on battery)
+
+    static func resolve(reading: BatteryReading?, live: Bool) -> BatteryRingTone {
+        guard let reading else { return .none }
+        guard live else { return .offline }       // offline/reconnecting → gray, never green
+        if reading.low { return .low }
+        if reading.charging { return .charging }
+        return .normal
+    }
+}
+
 /// A battery ring: fill proportional to level, a bolt when charging, an amber low hint. Shows "—"
-/// until the first report arrives, and dims when the session is offline (last-known reading).
+/// until the first report arrives, and grays + dims when the session is offline (last-known reading).
 private struct BatteryRingView: View {
     let reading: BatteryReading?
     let live: Bool
 
     private var fraction: Double { Double(reading?.level ?? 0) / 100.0 }
+    private var tone: BatteryRingTone { BatteryRingTone.resolve(reading: reading, live: live) }
     private var ringColor: Color {
-        guard let reading else { return Compote.Palette.statusOffline }
-        if reading.low { return Compote.Palette.statusAmber }
-        if reading.charging { return Compote.Palette.statusConnected }
-        return .primary
+        switch tone {
+        case .none, .offline: return Compote.Palette.statusOffline
+        case .low:            return Compote.Palette.statusAmber
+        case .charging:       return Compote.Palette.statusConnected
+        case .normal:         return .primary
+        }
+    }
+    /// The charging bolt's tint — green only while live+charging, else grayed to match the ring so no
+    /// green survives into an offline view.
+    private var boltColor: Color {
+        tone == .charging ? Compote.Palette.statusConnected : Compote.Palette.statusOffline
     }
 
     var body: some View {
@@ -387,7 +416,7 @@ private struct BatteryRingView: View {
                     if reading?.charging == true {
                         Image(systemName: "bolt.fill")
                             .font(.system(size: 13))
-                            .foregroundStyle(Compote.Palette.statusConnected)
+                            .foregroundStyle(boltColor)
                     }
                     Text(reading.map { "\($0.level)" } ?? "—")
                         .font(.system(size: 26, weight: .semibold, design: .rounded).monospacedDigit())

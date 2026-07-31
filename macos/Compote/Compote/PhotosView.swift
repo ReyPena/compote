@@ -156,12 +156,23 @@ struct PhotoGalleryView: View {
 
 }
 
-/// One gallery cell: the thumbnail plus a visible SAVE/download affordance (top-trailing, and
-/// emphasized on hover) so downloading isn't a hidden "tap the picture" gesture (P2 item 10). Tapping
-/// the thumbnail still downloads (the pre-existing path → ~/Downloads); the explicit button gives the
-/// action a name for discoverability + VoiceOver. Extracted to its own view so each cell owns its
-/// hover state. The offscreen snapshot draws the static styled cell (a real `.onHover`/`.plain` button
-/// needs a hosting window) — the save glyph still reads as an affordance in stills.
+/// Whether the per-tile save button is visually revealed. Hover-gated so the grid isn't busy with an
+/// always-on button on every tile, but ALWAYS revealed where hover isn't a usable interaction —
+/// keyboard focus, VoiceOver, and snapshot stills (which can't hover) — so the affordance stays
+/// discoverable and reachable (P2 item 10). Decoupled from SwiftUI so the self-test can assert it.
+enum PhotoSaveAffordance {
+    static func revealed(hovering: Bool, focused: Bool, voiceOver: Bool, snapshot: Bool) -> Bool {
+        hovering || focused || voiceOver || snapshot
+    }
+}
+
+/// One gallery cell: the thumbnail plus a SAVE/download affordance (top-trailing) that appears on
+/// hover — so the grid stays uncluttered — while remaining keyboard- and VoiceOver-reachable when
+/// hover isn't available (P2 item 10). Tapping the thumbnail still downloads (the pre-existing path →
+/// ~/Downloads); the explicit button gives the action a name for discoverability + VoiceOver. Extracted
+/// to its own view so each cell owns its hover/focus state. The offscreen snapshot draws the static
+/// styled cell with the save glyph always shown (a real `.onHover`/`.plain` button needs a hosting
+/// window, and stills can't hover) — the glyph still reads as an affordance in stills.
 private struct PhotoCell: View {
     let item: PhotoGridItem
     let thumbnail: NSImage?
@@ -170,6 +181,9 @@ private struct PhotoCell: View {
     let onSave: () -> Void
 
     @State private var hovering = false
+    @FocusState private var saveFocused: Bool
+    /// When VoiceOver is running, hover isn't a usable interaction — keep the save button always shown.
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverOn
 
     var body: some View {
         let base = thumbnailContent
@@ -194,22 +208,33 @@ private struct PhotoCell: View {
         }
     }
 
-    /// The save/download control — always faintly present (discoverable), brighter on hover. In the
-    /// live app it's a real button; in stills it's the static glyph.
+    /// Whether to reveal the save button — hover/focus/VoiceOver/snapshot (see `PhotoSaveAffordance`).
+    private var saveRevealed: Bool {
+        PhotoSaveAffordance.revealed(hovering: hovering, focused: saveFocused,
+                                     voiceOver: voiceOverOn, snapshot: snapshotMode)
+    }
+
+    /// The save/download control — hidden until hover (or keyboard focus / VoiceOver / a still), so the
+    /// grid isn't busy with a button on every tile. In the live app it's a real button whose opacity
+    /// (not removal) is gated, so it stays keyboard- and VoiceOver-reachable even while hidden; in
+    /// stills it's the static glyph, always shown (snapshots can't hover).
     @ViewBuilder private var saveAffordance: some View {
-        let prominent = hovering || snapshotMode
         let glyph = Image(systemName: "arrow.down.circle.fill")
             .font(.system(size: 20))
             .foregroundStyle(.white)
             .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
             .padding(6)
-            .opacity(prominent ? 1 : 0.7)
 
         if snapshotMode {
             glyph
         } else {
             Button(action: onSave) { glyph }
                 .buttonStyle(.plain)
+                .focused($saveFocused)
+                // Opacity-gated (not removed) so the button remains focusable + VoiceOver-reachable
+                // while hidden; focusing/VoiceOver flips `saveRevealed`, bringing it into view.
+                .opacity(saveRevealed ? 1 : 0)
+                .animation(.easeInOut(duration: 0.15), value: saveRevealed)
                 .accessibilityLabel(item.isVideo ? "Save video to your Mac" : "Save photo to your Mac")
         }
     }
