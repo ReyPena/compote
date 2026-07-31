@@ -13,8 +13,33 @@ import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Bound concurrent file transfers (P2-1): a flooding (authenticated-but-hostile/buggy) peer must not
+ * be able to spawn unbounded threads OR unbounded temp files. A small FIXED pool caps how many
+ * transfers run (and thus how many `.part`s exist) at once; a BOUNDED queue caps pending ones. Excess
+ * is declined (see [FileTransferController.startReceive]) rather than fanning out into new threads.
+ */
+internal const val FILE_TRANSFER_THREADS: Int = 4
+internal const val FILE_TRANSFER_QUEUE_CAPACITY: Int = 64
+
+private val fileTransferThreadSeq = AtomicInteger(0)
+
+/** The bounded default worker pool (fixed size + bounded queue). Exposed for tests to assert bounds. */
+internal fun defaultFileTransferExecutor(): ThreadPoolExecutor =
+    ThreadPoolExecutor(
+        FILE_TRANSFER_THREADS,
+        FILE_TRANSFER_THREADS,
+        60L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(FILE_TRANSFER_QUEUE_CAPACITY),
+    ) { r -> Thread(r, "file-transfer-${fileTransferThreadSeq.incrementAndGet()}").apply { isDaemon = true } }
+        .apply { allowCoreThreadTimeOut(true) }
 
 /**
  * The Android-free core of the phone's file feature: it drives the blocking `:core:transport` engine
@@ -36,9 +61,7 @@ public class FileTransferController(
     private val stagingDir: Path,
     private val store: FileStore,
     private val maxBytes: Long = FILE_MAX_BYTES,
-    private val executor: Executor = Executors.newCachedThreadPool { r ->
-        Thread(r, "file-transfer").apply { isDaemon = true }
-    },
+    private val executor: Executor = defaultFileTransferExecutor(),
     private val newTransferId: () -> String = { UUID.randomUUID().toString() },
     private val onUpdate: (List<FileTransferInfo>) -> Unit = {},
 ) {
@@ -107,17 +130,26 @@ public class FileTransferController(
         channel.enqueue(offerEnv) // seed: the engine reads the offer first
         val active = Active(channel, offer.mime)
         register(active, FileTransferInfo(id, FileName.sanitize(offer.name), FileDirection.INCOMING, 0, offer.size, FileStatus.ACTIVE))
-        executor.execute {
-            val result = runCatching {
-                FileReceiver.receive(
-                    channel = channel,
-                    destDir = stagingDir,
-                    tempDir = stagingDir,
-                    accept = { o -> fileOfferAcceptable(o.size, store.freeSpace(), maxBytes) },
-                    progress = progressFor(id),
-                )
-            }.getOrElse { TransferResult.Failed("receive error") }
-            finishReceive(id, active, result)
+        val submitted = runCatching {
+            executor.execute {
+                val result = runCatching {
+                    FileReceiver.receive(
+                        channel = channel,
+                        destDir = stagingDir,
+                        tempDir = stagingDir,
+                        accept = { o -> fileOfferAcceptable(o.size, store.freeSpace(), maxBytes) },
+                        progress = progressFor(id),
+                    )
+                }.getOrElse { TransferResult.Failed("receive error") }
+                finishReceive(id, active, result)
+            }
+        }.isSuccess
+        // P2-1: the bounded pool is saturated — decline rather than fan out. Nothing was written yet
+        // (the receiver never ran), so tell the peer to stop and drop the row cleanly.
+        if (!submitted) {
+            channels.remove(id)
+            update(id) { it.copy(status = FileStatus.FAILED) }
+            send.invoke(cancelEnvelope(id, "busy"))
         }
     }
 
@@ -126,10 +158,23 @@ public class FileTransferController(
         when (result) {
             is TransferResult.Completed -> {
                 val path = result.path
-                val published = path != null && runCatching {
-                    store.publishToDownloads(path, path.fileName.toString(), active.mime) != null
+                if (path == null) {
+                    update(id) { it.copy(status = FileStatus.FAILED) }
+                    return
+                }
+                // P2-3: the engine renamed the verified file to its plaintext final name in cache. Re-stage
+                // it under a `.part` name BEFORE publishing so ANY crash mid-publish (rename→publish→delete)
+                // leaves only a PartSweeper-cleanable carcass — never a decrypted file the sweeper ignores.
+                val displayName = path.fileName.toString()
+                val guarded = runCatching {
+                    val p = path.resolveSibling("$displayName.part")
+                    Files.move(path, p, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                    p
+                }.getOrDefault(path)
+                val published = runCatching {
+                    store.publishToDownloads(guarded, displayName, active.mime) != null
                 }.getOrDefault(false)
-                if (path != null) runCatching { Files.deleteIfExists(path) } // never leave content in cache
+                runCatching { Files.deleteIfExists(guarded) } // never leave content in cache
                 update(id) { it.copy(bytes = it.total, status = if (published) FileStatus.COMPLETED else FileStatus.FAILED) }
             }
             is TransferResult.Cancelled -> update(id) { it.copy(status = FileStatus.CANCELLED) }
@@ -159,38 +204,48 @@ public class FileTransferController(
         val send = sink
         if (send == null) return null
         if (requireCapability && !enabled) return null
-        if (source.size < 0 || source.size > maxBytes) return null
+        // P2-2: precheck free space (size + margin for the single staged copy) BEFORE staging so a huge
+        // original is declined up front — never half-copied into cache. Also enforces the size cap.
+        if (!outboundStageAcceptable(source.size, store.freeSpace(), maxBytes)) return null
         val id = newTransferId()
         val name = FileName.sanitize(source.displayName)
         val channel = QueueFrameChannel { env -> (sink ?: throw java.io.IOException("no session")).invoke(env) }
         val active = Active(channel, source.mime)
         register(active, FileTransferInfo(id, name, FileDirection.OUTGOING, 0, source.size, FileStatus.ACTIVE))
-        executor.execute {
-            val staged: Path = try {
-                stageOutbound(source)
-            } catch (_: Throwable) {
+        val submitted = runCatching {
+            executor.execute {
+                val staged: Path = try {
+                    stageOutbound(source)
+                } catch (_: Throwable) {
+                    channels.remove(id)
+                    update(id) { it.copy(status = FileStatus.FAILED) }
+                    return@execute
+                }
+                val result = runCatching {
+                    FileSender.send(
+                        channel = channel,
+                        source = staged,
+                        transferId = id,
+                        name = name,
+                        mime = source.mime,
+                        cancelled = { active.senderCancel.get() },
+                        progress = progressFor(id),
+                    )
+                }.getOrElse { TransferResult.Failed("send error") }
+                runCatching { Files.deleteIfExists(staged) }
                 channels.remove(id)
-                update(id) { it.copy(status = FileStatus.FAILED) }
-                return@execute
+                when (result) {
+                    is TransferResult.Completed -> update(id) { it.copy(bytes = it.total, status = FileStatus.COMPLETED) }
+                    is TransferResult.Cancelled -> update(id) { it.copy(status = FileStatus.CANCELLED) }
+                    else -> update(id) { it.copy(status = FileStatus.FAILED) }
+                }
             }
-            val result = runCatching {
-                FileSender.send(
-                    channel = channel,
-                    source = staged,
-                    transferId = id,
-                    name = name,
-                    mime = source.mime,
-                    cancelled = { active.senderCancel.get() },
-                    progress = progressFor(id),
-                )
-            }.getOrElse { TransferResult.Failed("send error") }
-            runCatching { Files.deleteIfExists(staged) }
+        }.isSuccess
+        // P2-1: the bounded pool is saturated — decline the send (nothing staged yet) rather than spawn.
+        if (!submitted) {
             channels.remove(id)
-            when (result) {
-                is TransferResult.Completed -> update(id) { it.copy(bytes = it.total, status = FileStatus.COMPLETED) }
-                is TransferResult.Cancelled -> update(id) { it.copy(status = FileStatus.CANCELLED) }
-                else -> update(id) { it.copy(status = FileStatus.FAILED) }
-            }
+            update(id) { it.copy(status = FileStatus.FAILED) }
+            return null
         }
         return id
     }

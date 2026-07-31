@@ -73,10 +73,23 @@ public interface FileSource {
 
 /**
  * Whether an inbound offer of [size] bytes may be accepted: within [maxBytes] AND the staging location
- * has room for it plus [FILE_FREE_SPACE_MARGIN]. Pure so the size-cap / free-space decline is testable
- * without a device. A negative/absurd size fails closed.
+ * has room for TWO copies plus [FILE_FREE_SPACE_MARGIN]. Two copies because the received file lands in
+ * cache (the staging `.part`) AND is then COPIED into Downloads during publish — both coexist at peak
+ * (P2-9). Pure so the size-cap / free-space decline is testable without a device. A negative/absurd
+ * size fails closed; [maxBytes] is checked first so `2 * size` can never overflow.
  */
 public fun fileOfferAcceptable(size: Long, freeSpace: Long, maxBytes: Long = FILE_MAX_BYTES): Boolean {
+    if (size < 0 || size > maxBytes) return false
+    return freeSpace >= 2 * size + FILE_FREE_SPACE_MARGIN
+}
+
+/**
+ * Whether an OUTBOUND send of [size] bytes may be staged: within [maxBytes] AND the staging (cache)
+ * location has room for a SINGLE staged copy plus [FILE_FREE_SPACE_MARGIN]. Only one copy — the staged
+ * temp is streamed straight to the peer and deleted, never republished locally (P2-2). Pure/testable;
+ * a negative/absurd size fails closed.
+ */
+public fun outboundStageAcceptable(size: Long, freeSpace: Long, maxBytes: Long = FILE_MAX_BYTES): Boolean {
     if (size < 0 || size > maxBytes) return false
     return freeSpace >= size + FILE_FREE_SPACE_MARGIN
 }
