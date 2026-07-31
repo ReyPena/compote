@@ -165,6 +165,10 @@ final class ListenerService {
     private let device: DeviceIdentity
     private let identity: CompoteIdentity
     private let trustStore: TrustStore
+    /// Persists the bound TCP port so it is STABLE across launches (architect H3): the phone's stored
+    /// `host:port` stays valid after a Mac restart even on an mDNS-blocked network. First launch picks
+    /// a port and saves it; every later launch reuses it. See `ListenerPortStore`.
+    private let portStore: ListenerPortStoring
     /// Human-readable Mac name advertised over Bonjour (TXT `n` + the service instance name).
     private let friendlyName: String
     /// Live one-time QR tokens (single-use + TTL); the show-code screen registers each new QR's
@@ -196,11 +200,18 @@ final class ListenerService {
     /// (the safe default for the direct-drive self-test / headless callers with no onboarding step).
     @ObservationIgnored var shouldBoundAccept: (() -> Bool)?
 
+    /// Non-zero once the current listener has been asked to bind a specific persisted port; used by the
+    /// address-in-use fallback to decide whether to rebind on a fresh ephemeral port. Zero means the
+    /// current attempt is already ephemeral (nothing to fall back to).
+    @ObservationIgnored private var attemptedPort: UInt16 = 0
+
     init(device: DeviceIdentity, identity: CompoteIdentity, trustStore: TrustStore,
-         friendlyName: String = Host.current().localizedName ?? "Mac") {
+         friendlyName: String = Host.current().localizedName ?? "Mac",
+         portStore: ListenerPortStoring = FileListenerPortStore.makeDefault()) {
         self.device = device
         self.identity = identity
         self.trustStore = trustStore
+        self.portStore = portStore
         self.friendlyName = friendlyName.isEmpty ? "Mac" : friendlyName
     }
 
@@ -210,11 +221,22 @@ final class ListenerService {
         tokenRegistry.register(token, expiresAt: expiresAt)
     }
 
-    /// Starts (idempotently) the real listener + Bonjour advertisement on an ephemeral port.
-    /// Advertising surfaces the macOS Local-Network prompt on first use.
+    /// Starts (idempotently) the real listener + Bonjour advertisement on the STABLE persisted port
+    /// (or an ephemeral port on first launch, whose value is then persisted). Advertising surfaces the
+    /// macOS Local-Network prompt on first use.
     func start() {
         guard listener == nil else { return }
         status = .starting
+        // Reuse the persisted port so the phone's stored host:port survives a Mac restart; 0 on first
+        // launch (ephemeral), whose actual bound value we persist once the listener advertises.
+        bind(on: portStore.load() ?? 0)
+    }
+
+    /// Binds the `NWListener` on `port` (0 = ephemeral) and starts advertising. Shared by `start()`
+    /// and the address-in-use fallback. Records `attemptedPort` so the fallback only fires for a
+    /// specific persisted port that was already taken.
+    private func bind(on port: UInt16) {
+        attemptedPort = port
 
         var txt = NWTXTRecord()
         txt[Self.txtDeviceIDKey] = device.deviceID   // stable pinning key
@@ -232,7 +254,7 @@ final class ListenerService {
             // Network.framework invokes them off-main). Each forwards to a `nonisolated` handler
             // that hops back to `@MainActor` before touching UI state.
             listener = try TlsEndpoint.listen(
-                identity: device, trustStore: trustStore, expectedDeviceID: nil, on: 0,
+                identity: device, trustStore: trustStore, expectedDeviceID: nil, on: port,
                 service: service, queue: queue,
                 stateHandler: { @Sendable [weak self] state in self?.handleListenerState(state) },
                 ready: { @Sendable [weak self] port in self?.publishAdvertising(port: port) },
@@ -254,6 +276,7 @@ final class ListenerService {
         session?.teardown()
         listener?.cancel()
         listener = nil
+        attemptedPort = 0
         status = .idle
     }
 
@@ -267,6 +290,11 @@ final class ListenerService {
             guard let self else { return }
             self.boundHost = host
             self.boundPort = port
+            // Persist the ACTUAL bound port so it is reused next launch (first launch: 0 → real port;
+            // fallback: the fresh port replaces the stale one). Advertised == bound == persisted, so
+            // the QR / pairing address and the value handed to the phone for direct-dial are stable.
+            self.portStore.save(port)
+            self.attemptedPort = port
             self.status = .advertising(host: host, port: port)
             self.onAdvertising?(host, port)
         }
@@ -275,9 +303,13 @@ final class ListenerService {
     private nonisolated func handleListenerState(_ state: NWListener.State) {
         switch state {
         case .waiting(let error):
-            // A Local-Network policy denial surfaces here (mDNS advertisement blocked) rather than
-            // as a hard bind failure. Treat a policy-shaped error as denied → MR1.
-            if ListenerService.isPolicyDenied(error) {
+            // A persisted port already held by another process surfaces here as EADDRINUSE (the
+            // listener parks in `.waiting`, retrying, rather than a hard `.failed`) — fall back to a
+            // fresh ephemeral port. A Local-Network policy denial (mDNS advertisement blocked) also
+            // surfaces here; treat a policy-shaped error as denied → MR1.
+            if ListenerService.isAddressInUse(error) {
+                Task { @MainActor [weak self] in self?.fallbackToEphemeralPortIfNeeded() }
+            } else if ListenerService.isPolicyDenied(error) {
                 Task { @MainActor [weak self] in
                     self?.status = .denied
                     self?.onDenied?()
@@ -286,13 +318,31 @@ final class ListenerService {
         case .failed(let error):
             let message = String(describing: error)
             let denied = ListenerService.isPolicyDenied(error)
+            let addressInUse = ListenerService.isAddressInUse(error)
             Task { @MainActor [weak self] in
-                if denied { self?.status = .denied; self?.onDenied?() }
-                else { self?.status = .failed(message) }
+                guard let self else { return }
+                if addressInUse, self.fallbackToEphemeralPortIfNeeded() { return }
+                if denied { self.status = .denied; self.onDenied?() }
+                else { self.status = .failed(message) }
             }
         default:
             break
         }
+    }
+
+    /// The persisted port was taken (another process holds it): fall back ONCE to a fresh ephemeral
+    /// port, which `publishAdvertising` then re-persists. The common case (same port every launch) is
+    /// unaffected; a paired phone whose stored port is now stale re-links via mDNS or the re-pair path.
+    /// Returns true if a fallback rebind was started (attempt was on a specific port); false if the
+    /// current attempt was already ephemeral (nothing to fall back to).
+    @discardableResult
+    private func fallbackToEphemeralPortIfNeeded() -> Bool {
+        guard attemptedPort != 0 else { return false }
+        listener?.cancel()
+        listener = nil
+        status = .starting
+        bind(on: 0)
+        return true
     }
 
     // MARK: - Inbound connections (runs on `queue`)
@@ -405,6 +455,13 @@ final class ListenerService {
         }
         result = fallback
         return result
+    }
+
+    /// Does this `NWError` mean the requested port is already bound (EADDRINUSE)? Drives the
+    /// stable-port fallback: a persisted port held by another process → rebind on a fresh ephemeral one.
+    nonisolated static func isAddressInUse(_ error: NWError) -> Bool {
+        if case .posix(let code) = error { return code == .EADDRINUSE }
+        return false
     }
 
     /// Heuristic: does this `NWError` look like a Local-Network privacy (TCC) denial?
