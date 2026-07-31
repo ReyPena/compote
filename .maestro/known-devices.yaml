@@ -1,0 +1,54 @@
+appId: app.compote
+tags:
+  - connected
+  - devices
+---
+# Known Devices — the on-demand list of the saved/paired Mac + its live state (this task). Mirrors the
+# Mac's always-visible connected-device view: reachable at any time, not just as the launch landing.
+#
+# Drivable on a bare emulator via the DEBUG in-process loopback (same choreography as connected-forget):
+# pair, open the Known Devices list FROM the connected screen (the on-demand "Devices" affordance),
+# assert the remembered Mac + its live "Connected" state render, then exercise the Forget-confirm flow
+# (Cancel keeps it; Forget unpins + clears the roster → back to onboarding).
+#
+# Loopback-scenario note (verified on emulator-5554): the loopback pins to an in-memory store, so the
+# live "Connected"/offline states shown here are the on-emulator scenario. The remembered-across-relaunch
+# offline path needs a real peer (see relaunch-reconnect.yaml, requires-real-peer).
+- launchApp:
+    clearState: true
+- assertVisible: "Connect your Mac."
+- tapOn: "Enter code instead"
+- assertVisible: "Looking for your Mac…"
+- extendedWaitUntil:
+    visible: "MacBook Pro"
+    timeout: 15000
+- tapOn: "MacBook Pro"
+- assertVisible: "Does this match the code on your Mac?"
+- tapOn: "Codes match — Confirm"
+- extendedWaitUntil:
+    visible: "Paired"
+    timeout: 30000
+- assertVisible: "Connected"
+
+# Open the on-demand Known Devices list from the connected screen.
+- scrollUntilVisible:
+    element:
+      text: "Devices"
+    direction: DOWN
+- tapOn: "Devices"
+- assertVisible: "Your devices"
+# The remembered Mac renders as a list row with its live state (same status system as the connected screen).
+- assertVisible: "MacBook Pro"
+- assertVisible: "Connected"
+
+# Forget-confirm flow: open the confirm, CANCEL it (the pin must survive a dismissed dialog) …
+- tapOn: "Forget this device"
+- assertVisible: "Forget MacBook Pro?"
+- tapOn: "Cancel"
+- assertVisible: "Your devices"
+- assertVisible: "MacBook Pro"
+# … then actually Forget → confirm → unpins + clears the roster → back to onboarding.
+- tapOn: "Forget this device"
+- assertVisible: "Forget MacBook Pro?"
+- tapOn: "Forget"
+- assertVisible: "Connect your Mac."

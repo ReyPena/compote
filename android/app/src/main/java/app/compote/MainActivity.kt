@@ -42,6 +42,7 @@ import app.compote.pairing.DiscoveringScreen
 import app.compote.pairing.ExpiredScreen
 import app.compote.pairing.IdentityChangedScreen
 import app.compote.pairing.KnownDeviceScreen
+import app.compote.pairing.KnownDevicesScreen
 import app.compote.pairing.MismatchScreen
 import app.compote.pairing.PairedScreen
 import app.compote.pairing.PairingFailedScreen
@@ -94,6 +95,14 @@ class MainActivity : ComponentActivity() {
                             current = themePref,
                             onSelect = { pref -> themePref = pref; store.save(pref) },
                             onBack = { showAppearance = false },
+                        )
+                        // Known Devices: the on-demand list of the saved/paired Mac(s) + live state,
+                        // reachable from Welcome (when remembered) and the connected / known-device
+                        // screen. Tapping a row opens the existing known-device detail (returns here).
+                        vm.showKnownDevices -> KnownDevicesScreen(
+                            vm,
+                            onBack = { vm.closeKnownDevices() },
+                            onOpenDevice = { vm.closeKnownDevices() },
                         )
                         // Features & Permissions: reachable from Settings, the Connected screen, and a
                         // Mac-triggered CapabilityRequest (vm.showFeatures). Back returns to origin.

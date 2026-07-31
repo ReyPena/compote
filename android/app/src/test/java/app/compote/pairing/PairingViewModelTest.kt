@@ -340,6 +340,56 @@ class PairingViewModelTest {
         }
     }
 
+    /**
+     * Known Devices list (this task) end-to-end off the VM's live state: a real pair surfaces exactly
+     * one row for the remembered Mac; while CONNECTED it maps to Connected + offers Disconnect (not
+     * Reconnect); after Disconnect it flips to a named-offline row offering Reconnect (not Disconnect);
+     * Forget empties the list AND unpins (proved by the launch routing returning to Welcome). The list
+     * overlay nav flag opens/closes independently of the underlying screen.
+     */
+    @Test
+    fun knownDevicesListReflectsLiveStateAndForgetEmptiesIt() {
+        val mac = TestMacResponder().start()
+        try {
+            val vm = newVm()
+            assertTrue("no roster yet → empty list", vm.knownDeviceRows.isEmpty())
+            vm.onDeviceTapped(FoundDevice("Rey's MacBook Pro", "on net", "127.0.0.1", mac.port, mac.deviceId))
+            await { vm.screen == PairingScreen.SAS_CONFIRM }
+            vm.onConfirm()
+            await { vm.connectionState == ConnectionState.CONNECTED }
+
+            // The overlay nav flag opens/closes independently of the underlying paired screen.
+            vm.openKnownDevices()
+            assertTrue(vm.showKnownDevices)
+
+            val live = vm.knownDeviceRows
+            assertEquals(1, live.size)
+            assertEquals("Rey's MacBook Pro", live[0].displayName)
+            assertEquals(StatusKind.CONNECTED, live[0].statusKind)
+            assertTrue(KnownDeviceAction.DISCONNECT in live[0].actions)
+            assertFalse(KnownDeviceAction.RECONNECT in live[0].actions)
+
+            vm.onDisconnect()
+            idle()
+            val offline = vm.knownDeviceRows
+            assertEquals(1, offline.size)
+            assertEquals(StatusKind.OFFLINE, offline[0].statusKind)
+            assertTrue(KnownDeviceAction.RECONNECT in offline[0].actions)
+            assertFalse(KnownDeviceAction.DISCONNECT in offline[0].actions)
+
+            vm.closeKnownDevices()
+            assertFalse(vm.showKnownDevices)
+
+            // Forget unpins + clears the roster → the list empties AND the next launch onboards.
+            vm.onForget()
+            idle()
+            assertTrue("Forget empties the Known Devices list", vm.knownDeviceRows.isEmpty())
+            assertEquals(PairingScreen.WELCOME, vm.screen)
+        } finally {
+            mac.close()
+        }
+    }
+
     @Test
     fun liveSessionCapabilityToggleSendsUpdate() {
         val mac = TestMacResponder().start()
