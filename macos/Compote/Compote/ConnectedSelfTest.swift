@@ -26,6 +26,7 @@ enum ConnectedSelfTest {
         capabilityUnit()
         sharesRowUnit()
         batteryRingToneUnit()
+        hubLayoutUnit()
         await liveLoop()
         await capabilityLoop()
         await teardownLoop()
@@ -55,6 +56,18 @@ enum ConnectedSelfTest {
 
         // No reading yet → the neutral "—" tone (gray), regardless of liveness.
         check("ring.none-when-unreported", BatteryRingTone.resolve(reading: nil, live: true) == .none)
+    }
+
+    // MARK: - Window layout regression (fix/macos-window-scroll): scroll-wrapped + width tracks window
+
+    /// Guards the on-device window bug: the tall Connected hub (~1700pt) must stay (a) scroll-wrapped so
+    /// it can never clip with no scrollbar on a normal display, and (b) width-tracking (no fixed cap) so
+    /// there's no dead horizontal margin. Both are centralised in `HubLayout`, which the view and this
+    /// test read together — dropping the ScrollView (flipping `scrollWrapped`) or re-pinning a fixed
+    /// width (`maxContentWidth != nil`) fails here, catching the regression before it ships.
+    @MainActor private static func hubLayoutUnit() {
+        check("hub.scroll-wrapped", HubLayout.scrollWrapped)
+        check("hub.width-tracks-window", HubLayout.maxContentWidth == nil)
     }
 
     // MARK: - A3) Shares-panel row classification (which active rows become tappable entry points)
