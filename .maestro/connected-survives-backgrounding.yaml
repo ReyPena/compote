@@ -1,0 +1,32 @@
+appId: app.compote
+---
+# P0-2 regression e2e: a live session must SURVIVE the app being backgrounded, now that
+# CompoteConnectionService runs as a foreground service for the lifetime of a real session.
+#
+# IMPORTANT — REAL PEER ONLY. Unlike connected-disconnect.yaml (which reaches a cosmetic "Connected"
+# against the in-process DEBUG loopback), this flow is meaningful only against a REAL paired Mac: the
+# foreground service is started solely for a REAL session (currentAttemptReal), so the loopback path
+# never exercises it. The e2e wave runs this against a device with a real Mac on the LAN (see
+# docs/superpowers/evidence/2026-07-29-real-peer-e2e). Pre-req: the device is already paired to a Mac
+# that is online (this flow relaunches into the known-device auto-reconnect rather than re-pairing).
+#
+# What it proves: after reconnect reaches "Connected", sending the app to the background (Home) and
+# leaving it there past the window where Android would otherwise kill/deprioritise a backgrounded
+# process, then returning, the session is STILL live ("Connected") — because the foreground service
+# held the process (and its pinned-mTLS socket + notification bridge) alive. Without the service the
+# link would drop to "Paired · offline" on return.
+- launchApp
+# Known-device landing → auto-reconnect to the remembered Mac.
+- extendedWaitUntil:
+    visible: "Connected"
+    timeout: 30000
+# Send the app to the background. The foreground-service notification ("Compote is connected to …")
+# is what keeps the process alive here; on a real device it is visible in the shade.
+- pressKey: Home
+# Stay backgrounded long enough to clear the transient-cached-process grace period.
+- waitForAnimationToEnd:
+    timeout: 20000
+# Return to the app. The session must NOT have dropped while we were away.
+- launchApp
+- assertVisible: "Connected"
+- assertNotVisible: "Paired · offline"

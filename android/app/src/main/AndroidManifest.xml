@@ -13,6 +13,14 @@
          Android 13+ only. LAN-only mirroring; never front-loaded before pairing (§7.3). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Foreground service keeping the live session alive while the app is backgrounded (P0-2). The
+         typed permission (Android 14+) matches the `connectedDevice` foregroundServiceType declared on
+         CompoteConnectionService; that type's prerequisite is satisfied by CHANGE_WIFI_MULTICAST_STATE
+         (already requested above), so NO new capability permission is introduced. Applies to BOTH
+         flavors (src/main); no SMS surface is touched. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+
     <!-- Per-capability toggles (Features & Permissions control center). Each is requested in-context
          ONLY when the user turns that capability ON; a capability is advertised to the Mac only once
          its permission is actually granted (no over-claim). NOTE: the SMS permissions
@@ -63,6 +71,15 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <!-- Foreground service that keeps the pinned-mTLS session + notification bridge alive when the
+             Activity is backgrounded/stopped (P0-2). Android 14 requires the foregroundServiceType;
+             `connectedDevice` fits a device-to-device link and its prerequisite is met by
+             CHANGE_WIFI_MULTICAST_STATE. Not exported — started only in-process by the VM. -->
+        <service
+            android:name=".session.CompoteConnectionService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
         <!-- Notification-mirroring listener: maps posted/removed notifications to the session and
              cancels on an inbound Mac DISMISS. Gated by notification-access + the notifications
