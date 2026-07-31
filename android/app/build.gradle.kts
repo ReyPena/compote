@@ -246,3 +246,32 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
 }
+
+// JaCoCo report for the app's fullDebug unit tests. The `jacoco` plugin (applied by the
+// root convention) attaches its coverage agent to the `testFullDebugUnitTest` JVM task and
+// writes build/jacoco/testFullDebugUnitTest.exec; this task turns that into XML + HTML.
+// fullDebug is chosen because the sideload/GitHub `full` flavor is the superset that includes
+// the SMS/Messages code — the play flavor is a strict subset.
+tasks.register<JacocoReport>("jacocoTestReport") {
+    group = "verification"
+    description = "Line/branch coverage for :app fullDebug unit tests."
+    dependsOn("testFullDebugUnitTest")
+
+    // AGP 9 redirects the unit-test JaCoCo agent output here (not build/jacoco/...).
+    executionData.setFrom(layout.buildDirectory.file("outputs/unit_test_code_coverage/fullDebugUnitTest/testFullDebugUnitTest.exec"))
+    sourceDirectories.setFrom(files("src/main/java", "src/main/kotlin", "src/full/java", "src/full/kotlin"))
+    classDirectories.setFrom(
+        files(
+            fileTree(layout.buildDirectory.dir("intermediates/built_in_kotlinc/fullDebug/compileFullDebugKotlin/classes")) {
+                setExcludes(listOf("**/gen/**", "**/BuildConfig.*", "**/R.class", "**/R\$*.class", "**/Manifest*.*"))
+            },
+            fileTree(layout.buildDirectory.dir("intermediates/javac/fullDebug/compileFullDebugJavaWithJavac/classes")) {
+                setExcludes(listOf("**/gen/**", "**/BuildConfig.*", "**/R.class", "**/R\$*.class", "**/Manifest*.*"))
+            },
+        ),
+    )
+    reports {
+        xml.required.set(true)
+        html.required.set(true)
+    }
+}

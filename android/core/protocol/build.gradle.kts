@@ -10,6 +10,10 @@ dependencies {
     testImplementation(platform("org.junit:junit-bom:5.11.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // JUnit 4 available for test authors too; the vintage engine runs JUnit 4 tests on the
+    // JUnit Platform alongside Jupiter (prefer JUnit 5 for new tests).
+    testImplementation("junit:junit:4.13.2")
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
 }
 sourceSets {
     named("main") {
