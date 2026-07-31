@@ -23,6 +23,7 @@ import app.compote.session.FilePlugin
 import app.compote.session.FileTransferBridge
 import app.compote.session.FileTransferInfo
 import app.compote.session.ConnectionCoordinator
+import app.compote.session.ConnectionServiceController
 import app.compote.session.NotificationBridge
 import app.compote.session.NotificationPlugin
 import app.compote.session.ContactsBridge
@@ -368,8 +369,29 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         smsSupport.registerInto(this)
     }
 
-    /** Drives [connectionState] + owns the live [SessionChannel]; never touches the trust store. */
-    private val coordinator = ConnectionCoordinator { st -> onMain { connectionState = st } }
+    /**
+     * Drives [connectionState] + owns the live [SessionChannel]; never touches the trust store. The
+     * callback ALSO keeps the [CompoteConnectionService] foreground service running for the lifetime of a
+     * real session (P0-2): it (re)starts it whenever the phone is CONNECTED/CONNECTING so the process
+     * survives backgrounding. It never STOPS it here — a stop would demote the process on a transient
+     * drop→reconnect and risk it being killed mid-reconnect; stops are issued explicitly at
+     * Disconnect / Forget / teardown / a reconnect that finally fails.
+     */
+    private val coordinator = ConnectionCoordinator { st ->
+        onMain {
+            connectionState = st
+            if (ConnectionServiceController.shouldRun(st, currentAttemptReal)) {
+                ConnectionServiceController.ensureRunning(appCtx, connectionServiceDeviceName())
+            }
+        }
+    }
+
+    /** Friendly peer name for the foreground-service notification; never blank (falls back downstream). */
+    private fun connectionServiceDeviceName(): String? =
+        pairedWith ?: rememberedDevice?.displayName ?: currentPeerName
+
+    /** Stop the session-keepalive foreground service (session ended / no reconnect pending). */
+    private fun stopConnectionService() = ConnectionServiceController.stop(appCtx)
 
     /** Live battery producer for the current session; unregistered on disconnect/drop/onCleared. */
     private var batteryReporter: BatteryReporter? = null
@@ -1092,6 +1114,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         ContactsBridge.setSession(null)
         smsSupport.setSession(null)
         coordinator.disconnect()
+        stopConnectionService() // user ended the session → drop the foreground keepalive
         stopTetherListener() // Fix 2: honor the "armed only while !userDisconnected" contract
         connectionState = ConnectionState.PAIRED_OFFLINE // also covers the DEBUG cosmetic-Connected case
         // Unblock a reconnect currently parked in dialer.reconnect(...) — close its socket from a
@@ -1112,16 +1135,22 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         ContactsBridge.setSession(null)
         smsSupport.setSession(null)
         coordinator.onDrop()
-        attemptReconnect()
+        // Keep the foreground keepalive up across a scheduled reconnect (so the process isn't demoted
+        // mid-reconnect); stop it only if no reconnect will be attempted (session truly ended).
+        if (!attemptReconnect()) stopConnectionService()
     }
 
-    /** Best-effort single reconnect to the last real endpoint. Only re-establishes a TRUSTED peer
-     *  ([PeerDial.reconnect] never re-pairs); a failure just stays paired-offline (no retry storm). */
-    private fun attemptReconnect() {
-        if (userDisconnected || !currentAttemptReal) return
-        val host = lastHost ?: return
-        val port = lastPort.takeIf { it > 0 } ?: return
-        val devId = lastPeerDeviceId ?: return
+    /**
+     * Best-effort single reconnect to the last real endpoint. Only re-establishes a TRUSTED peer
+     * ([PeerDial.reconnect] never re-pairs); a failure just stays paired-offline (no retry storm).
+     * Returns true iff a reconnect was actually scheduled (so a drop handler knows whether the session
+     * is still trying and the foreground keepalive must stay up).
+     */
+    private fun attemptReconnect(): Boolean {
+        if (userDisconnected || !currentAttemptReal) return false
+        val host = lastHost ?: return false
+        val port = lastPort.takeIf { it > 0 } ?: return false
+        val devId = lastPeerDeviceId ?: return false
         coordinator.connecting()
         val gen = generation
         main.postDelayed({
@@ -1132,7 +1161,12 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                 val socket = runCatching { dialer.reconnect(host, port, devId) }.getOrNull()
                 if (socket == null) {
                     dial = null
-                    onMain { if (!userDisconnected && gen == generation) coordinator.onDrop() }
+                    onMain {
+                        if (!userDisconnected && gen == generation) {
+                            coordinator.onDrop()
+                            stopConnectionService() // reconnect failed for good → drop the keepalive
+                        }
+                    }
                     return@execute
                 }
                 val negotiated = dialer.negotiated ?: emptySet()
@@ -1140,6 +1174,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                 buildSession(socket, negotiated, devId, gen, host, port)
             }
         }, RECONNECT_DELAY_MS)
+        return true
     }
 
     private fun teardownSession() {
@@ -1151,6 +1186,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         ContactsBridge.setSession(null)
         smsSupport.setSession(null)
         coordinator.disconnect()
+        stopConnectionService() // new pairing attempt / VM teardown ends any prior session
     }
 
     // ---- Remembered device: persistence + relaunch reconnect + Forget --------------------------
@@ -1218,7 +1254,12 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                     buildSession(socket, negotiated, remembered.deviceId, gen, result.host, result.port)
                 }
                 ReconnectResult.Offline ->
-                    onMainIfCurrent(gen) { if (!userDisconnected && gen == generation) coordinator.onDrop() }
+                    onMainIfCurrent(gen) {
+                        if (!userDisconnected && gen == generation) {
+                            coordinator.onDrop()
+                            stopConnectionService() // known-device reconnect found nothing → no keepalive
+                        }
+                    }
             }
         }
     }
@@ -1317,6 +1358,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         ContactsBridge.setSession(null)
         smsSupport.setSession(null)
         coordinator.disconnect()
+        stopConnectionService() // Forget ends the session → drop the foreground keepalive
         stopNsd()
         stopTetherListener() // no pinned peer left → stop accepting inbound USB dials
         rememberedDevice = null
