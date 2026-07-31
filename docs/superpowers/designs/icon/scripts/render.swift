@@ -4,10 +4,11 @@ import ImageIO
 import UniformTypeIdentifiers
 
 // MARK: - Compote icon renderer (CoreGraphics) — "Merge" mark
-// Two rounded forms fusing into one: a portrait PHONE in deeper teal overlapping
-// a landscape MAC (screen inset + slim base) in lighter cyan-teal, separated by a
-// light knockout so the overlap reads as two devices; a small camera cue on the
-// phone; a single soft gloss at large sizes. Frosted-neutral squircle tile.
+// Two rounded forms fusing into one: a portrait PHONE in deeper teal that penetrates
+// ~37% into a bare landscape MAC screen (no stand) in lighter cyan-teal, separated by
+// a tight ~8px light knockout seam so the interpenetration reads as two devices
+// becoming one; a small camera cue on the phone; a single soft gloss at large sizes.
+// Frosted-neutral squircle tile.
 // Geometry source of truth: docs/superpowers/designs/icon/concepts/merge-app.svg
 // (1024 viewBox, SVG top-down coords). Offline, CoreGraphics/ImageIO only.
 //
@@ -89,30 +90,29 @@ func drawMergeMark(_ c: CGContext, _ R: CGRect) {
     let macTop   = rgba(70, 210, 226, 1)   // #46D2E2
     let macBot   = rgba(23, 167, 186, 1)   // #17A7BA
 
-    // --- Mac (landscape), behind: screen + slim base ---
-    fillDiagGrad(c, RECT(470, 392, 392, 262), rad(40), macTop, macBot)   // screen
-    fillDiagGrad(c, RECT(556, 654, 220, 34), rad(16), macTop, macBot)    // base/deck
-    // screen inset (subtle white)
-    c.addPath(roundedRect(RECT(520, 430, 300, 150), rad(18)))
+    // --- Mac (bare landscape screen, no stand), behind ---
+    fillDiagGrad(c, RECT(302, 462, 500, 300), rad(46), macTop, macBot)   // screen
+    // screen inset (subtle white) in the visible lower-right of the Mac
+    c.addPath(roundedRect(RECT(456, 520, 306, 188), rad(22)))
     c.setFillColor(rgba(255, 255, 255, 0.16)); c.fillPath()
 
-    // --- Light knockout so the overlap reads as two devices ---
+    // --- Tight light knockout seam so the interpenetration reads as two devices ---
     // Matches the SVG's ground-filled ring; use the tile's neutral vertical grad.
-    fillVertGrad(c, RECT(316, 252, 248, 520), rad(66),
+    fillVertGrad(c, RECT(214, 254, 236, 486), rad(64),
                  rgba(241, 245, 246, 1), rgba(224, 231, 233, 1))
 
-    // --- Phone (portrait), in front, deeper teal ---
-    fillDiagGrad(c, RECT(332, 268, 216, 488), rad(58), phoneTop, phoneBot)
+    // --- Phone (portrait), in front, deeper teal; lower corner sinks into the Mac ---
+    fillDiagGrad(c, RECT(222, 262, 220, 470), rad(56), phoneTop, phoneBot)
     // camera cue
     let camR = rad(11)
-    c.addPath(CGPath(ellipseIn: CGRect(x: PX(440) - camR, y: PY(306) - camR,
+    c.addPath(CGPath(ellipseIn: CGRect(x: PX(332) - camR, y: PY(302) - camR,
                                        width: camR * 2, height: camR * 2), transform: nil))
     c.setFillColor(rgba(143, 233, 242, 0.85)); c.fillPath()
 
     // --- Single soft gloss (large sizes only) ---
     if R.width >= 128 {
-        let gR = rad(70)
-        c.addPath(CGPath(ellipseIn: CGRect(x: PX(392) - gR, y: PY(330) - gR,
+        let gR = rad(72)
+        c.addPath(CGPath(ellipseIn: CGRect(x: PX(280) - gR, y: PY(330) - gR,
                                            width: gR * 2, height: gR * 2), transform: nil))
         c.setFillColor(rgba(255, 255, 255, 0.10)); c.fillPath()
     }
@@ -267,14 +267,16 @@ func drawPreview() -> CGContext {
     return c
 }
 write(drawPreview(), "\(OUT)/preview/compote-icon-preview.png")
-// a clean 512 app-icon preview for the design review
-write(drawAppIcon(512), "\(OUT)/preview/compote-icon-512.png")
+// clean app-icon previews for the design review: 512 (store), 128 + 64 (mid-size legibility)
+write(drawAppIcon(512), "\(OUT)/preview/compote-merge-512.png")
+write(drawAppIcon(128), "\(OUT)/preview/compote-merge-128.png")
+write(drawAppIcon(64),  "\(OUT)/preview/compote-merge-64.png")
 // 44px menu-bar preview (chosen glyph)
 writeImage(upscale(drawMenuBar(44), 176), "\(OUT)/preview/menubar-44.png")
 writeImage(upscale(drawMenuBar(16), 176), "\(OUT)/preview/menubar-16.png")
 
 // MARK: - Android adaptive vector paths (108 viewport; mark in the 66dp safe zone)
-// SVG mark bounding box (1024 space): x[316..862], y[252..772] -> 546 x 520.
+// SVG mark bounding box incl. seam (1024 space): x[214..802], y[254..762] -> 588 x 508.
 func rrPath(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ r: Double) -> String {
     let x2 = x + w, y2 = y + h
     func f(_ v: Double) -> String { String(format: "%.3f", v) }
@@ -283,21 +285,20 @@ func rrPath(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ r: Double) -> 
          + "H\(f(x + r)) A\(f(r)),\(f(r)) 0 0 1 \(f(x)),\(f(y2 - r)) "
          + "V\(f(y + r)) A\(f(r)),\(f(r)) 0 0 1 \(f(x + r)),\(f(y)) Z"
 }
-let aScale = 66.0 / 546.0
-let cxS = 589.0, cyS = 512.0
+let aScale = 66.0 / 588.0
+let cxS = 508.0, cyS = 508.0
 func aX(_ sx: Double) -> Double { 54 + (sx - cxS) * aScale }
 func aY(_ sy: Double) -> Double { 54 + (sy - cyS) * aScale }   // Android is top-down too
 func aRR(_ sx: Double, _ sy: Double, _ sw: Double, _ sh: Double, _ r: Double) -> String {
     rrPath(aX(sx), aY(sy), sw * aScale, sh * aScale, r * aScale)
 }
 var out = ""
-out += "PHONE=\(aRR(332, 268, 216, 488, 58))\n"
-out += "MAC_SCREEN=\(aRR(470, 392, 392, 262, 40))\n"
-out += "MAC_BASE=\(aRR(556, 654, 220, 34, 16))\n"
-out += "MAC_INSET=\(aRR(520, 430, 300, 150, 18))\n"
-out += "KNOCKOUT=\(aRR(316, 252, 248, 520, 66))\n"
-// camera: circle center (440,306) r11 -> rounded square r=w/2
-out += "CAMERA=\(aRR(440 - 11, 306 - 11, 22, 22, 11))\n"
+out += "PHONE=\(aRR(222, 262, 220, 470, 56))\n"
+out += "MAC_SCREEN=\(aRR(302, 462, 500, 300, 46))\n"
+out += "MAC_INSET=\(aRR(456, 520, 306, 188, 22))\n"
+out += "KNOCKOUT=\(aRR(214, 254, 236, 486, 64))\n"
+// camera: circle center (332,302) r11 -> rounded square r=w/2
+out += "CAMERA=\(aRR(332 - 11, 302 - 11, 22, 22, 11))\n"
 try? out.write(toFile: "\(OUT)/android-paths.txt", atomically: true, encoding: .utf8)
 
 print("done -> \(OUT)  (menubar=\(MENUBAR))")

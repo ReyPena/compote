@@ -119,6 +119,26 @@ public fun capabilityStatus(
 }
 
 /**
+ * The recovery affordance a Features row offers when its permission is missing (task §3). A
+ * denied/revoked capability must never be a silently-stuck toggle: [GRANT] re-runs the grant flow
+ * (the runtime ask, or the notification-listener settings deep link) for a first-time denial;
+ * [OPEN_SETTINGS] deep-links to the app's system settings for a REVOKED grant, where an in-app
+ * re-request would be auto-denied so the honest path is the OS settings page. [NONE] for a healthy
+ * On/Off row.
+ */
+public enum class CapabilityRecovery { NONE, GRANT, OPEN_SETTINGS }
+
+/**
+ * Maps a row's live [CapabilityStatus] to its recovery affordance (task §3). Pure so the routing —
+ * re-request vs open-settings — is unit-testable without a device.
+ */
+public fun capabilityRecovery(status: CapabilityStatus): CapabilityRecovery = when (status) {
+    CapabilityStatus.NEEDS_PERMISSION -> CapabilityRecovery.GRANT
+    CapabilityStatus.REVOKED -> CapabilityRecovery.OPEN_SETTINGS
+    CapabilityStatus.OFF, CapabilityStatus.ON -> CapabilityRecovery.NONE
+}
+
+/**
  * Builds the [CapabilityUpdate] [Envelope] carrying the FULL current enabled set (not a delta,
  * §8.3), sorted for a stable wire order. Pure/Android-free.
  */

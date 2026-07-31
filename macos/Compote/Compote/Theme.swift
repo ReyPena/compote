@@ -51,6 +51,11 @@ enum Compote {
         static let statusAmber = Color("StatusAmber")
         /// Status — real errors only (pairing failure, identity changed).
         static let statusError = Color("StatusError")
+
+        /// Warm amber notification-attention accent — a small unread pip ONLY (never a primary,
+        /// never a fill). `#D9762E` light / `#E8934A` dark. Deliberately distinct from `statusAmber`
+        /// (connecting/degraded): this is the "one new thing to look at" glint, per the locked palette.
+        static let attention = Color("AttentionAmber")
     }
 }
 

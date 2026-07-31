@@ -25,9 +25,35 @@ enum ConnectedSelfTest {
         routeUnit()
         capabilityUnit()
         sharesRowUnit()
+        batteryRingToneUnit()
         await liveLoop()
         await capabilityLoop()
         NSLog("COMPOTE_CONNECTED_SELFTEST=DONE")
+    }
+
+    // MARK: - A4) Battery ring tone: green ONLY while live; offline/reconnecting resolves gray
+
+    /// The battery ring must never show green in an offline view — a stale/last-known reading reads as
+    /// "connected" otherwise. `BatteryRingTone.resolve` forces `.offline` (gray) whenever `live == false`
+    /// (offline OR reconnecting, both non-live), and only yields `.charging` (green) on a live link.
+    @MainActor private static func batteryRingToneUnit() {
+        let charging = BatteryReading(level: 82, charging: true, low: false)
+        let low = BatteryReading(level: 8, charging: false, low: true)
+        let onBattery = BatteryReading(level: 60, charging: false, low: false)
+
+        // Live: the real tones come through (green charging / amber low / primary on-battery).
+        check("ring.live-charging-green", BatteryRingTone.resolve(reading: charging, live: true) == .charging)
+        check("ring.live-low-amber", BatteryRingTone.resolve(reading: low, live: true) == .low)
+        check("ring.live-onbattery-normal", BatteryRingTone.resolve(reading: onBattery, live: true) == .normal)
+
+        // Not live (offline / reconnecting — both drive `live == false`): ALWAYS gray, never green/amber.
+        check("ring.offline-charging-gray", BatteryRingTone.resolve(reading: charging, live: false) == .offline)
+        check("ring.offline-low-gray", BatteryRingTone.resolve(reading: low, live: false) == .offline)
+        check("ring.offline-onbattery-gray", BatteryRingTone.resolve(reading: onBattery, live: false) == .offline)
+        check("ring.offline-never-green", BatteryRingTone.resolve(reading: charging, live: false) != .charging)
+
+        // No reading yet → the neutral "—" tone (gray), regardless of liveness.
+        check("ring.none-when-unreported", BatteryRingTone.resolve(reading: nil, live: true) == .none)
     }
 
     // MARK: - A3) Shares-panel row classification (which active rows become tappable entry points)

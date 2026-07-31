@@ -76,6 +76,9 @@ struct ConnectedView: View {
 
     private var peerName: String { model.device?.name ?? model.pairedDeviceName ?? "your phone" }
     private var isLive: Bool { model.connectionState == .connected }
+    /// Live vs reconnecting vs offline — drives the stale-data banner + dimming so a non-technical
+    /// user never trusts mirrored data as current while the link isn't live (P1 item 9 / item 2).
+    private var freshness: LinkFreshness { LinkFreshness(model.connectionState) }
     /// Auto-reconnect in flight (launch resume / manual re-check): show "Reconnecting…" rather than an
     /// idle Reconnect button while the pinned peer's re-dial is still awaited.
     private var isReconnecting: Bool { model.connectionState == .connecting }
@@ -86,6 +89,11 @@ struct ConnectedView: View {
     var body: some View {
         VStack(spacing: 24) {
             header
+            // Live vs reconnecting vs offline: a subtle amber/gray banner whenever the link isn't live,
+            // so mirrored data below is never silently trusted as current (P1 item 9 / item 2).
+            if freshness.showsBanner {
+                LinkStatusBanner(freshness: freshness, peerName: peerName)
+            }
             if batteryNegotiated { BatteryRingView(reading: model.battery, live: isLive) }
             SharesPanel(peerName: peerName,
                         confirmed: model.confirmedCapabilities,
@@ -127,6 +135,8 @@ struct ConnectedView: View {
             // Only surface mirrored notifications when the phone currently shares them.
             if model.notificationsEnabled {
                 RecentNotificationsPanel(notifications: model.recentNotifications,
+                                         stale: freshness.isStale,
+                                         peerName: peerName,
                                          onDismiss: onDismissNotification)
             }
             footer
@@ -134,6 +144,8 @@ struct ConnectedView: View {
         .padding(36)
         .frame(maxWidth: 560)
         .compoteGlass(cornerRadius: 28)
+        // Viewing the hub clears the "new" attention pips (kept in stills so the pip is visible).
+        .onAppear { if !snapshotMode { model.markNotificationsRead() } }
         .confirmationDialog("Disconnect from \(peerName)?",
                             isPresented: $confirmDisconnect, titleVisibility: .visible) {
             Button("Disconnect", role: .destructive, action: onDisconnect)
@@ -349,18 +361,47 @@ private struct TransportBadge: View {
 
 // MARK: - Battery ring
 
+/// The battery ring's color *intent*, decoupled from SwiftUI so the self-test can assert that an
+/// offline link never resolves to the green "charging" tone. When the link isn't live the reading is
+/// last-known/away, so it forces `.offline` (gray) regardless of the reading — green reads as a live
+/// connection and must never appear in an offline/reconnecting view (matches the already-grayed
+/// reconnecting state).
+enum BatteryRingTone: Equatable {
+    case none       // no reading yet ("—") — gray
+    case offline    // last-known / not live — gray
+    case low        // amber low hint (live)
+    case charging   // green charging (live only)
+    case normal     // primary (live, on battery)
+
+    static func resolve(reading: BatteryReading?, live: Bool) -> BatteryRingTone {
+        guard let reading else { return .none }
+        guard live else { return .offline }       // offline/reconnecting → gray, never green
+        if reading.low { return .low }
+        if reading.charging { return .charging }
+        return .normal
+    }
+}
+
 /// A battery ring: fill proportional to level, a bolt when charging, an amber low hint. Shows "—"
-/// until the first report arrives, and dims when the session is offline (last-known reading).
+/// until the first report arrives, and grays + dims when the session is offline (last-known reading).
 private struct BatteryRingView: View {
     let reading: BatteryReading?
     let live: Bool
 
     private var fraction: Double { Double(reading?.level ?? 0) / 100.0 }
+    private var tone: BatteryRingTone { BatteryRingTone.resolve(reading: reading, live: live) }
     private var ringColor: Color {
-        guard let reading else { return Compote.Palette.statusOffline }
-        if reading.low { return Compote.Palette.statusAmber }
-        if reading.charging { return Compote.Palette.statusConnected }
-        return .primary
+        switch tone {
+        case .none, .offline: return Compote.Palette.statusOffline
+        case .low:            return Compote.Palette.statusAmber
+        case .charging:       return Compote.Palette.statusConnected
+        case .normal:         return .primary
+        }
+    }
+    /// The charging bolt's tint — green only while live+charging, else grayed to match the ring so no
+    /// green survives into an offline view.
+    private var boltColor: Color {
+        tone == .charging ? Compote.Palette.statusConnected : Compote.Palette.statusOffline
     }
 
     var body: some View {
@@ -375,7 +416,7 @@ private struct BatteryRingView: View {
                     if reading?.charging == true {
                         Image(systemName: "bolt.fill")
                             .font(.system(size: 13))
-                            .foregroundStyle(Compote.Palette.statusConnected)
+                            .foregroundStyle(boltColor)
                     }
                     Text(reading.map { "\($0.level)" } ?? "—")
                         .font(.system(size: 26, weight: .semibold, design: .rounded).monospacedDigit())
@@ -654,13 +695,27 @@ private struct SharesPanel: View {
 /// Shown only while the `notifications` capability is live (gated by the caller).
 private struct RecentNotificationsPanel: View {
     let notifications: [MirroredNotification]
+    /// The link isn't live — dim the list + add a "last synced" note so mirrored notifications aren't
+    /// mistaken for current (P1 item 9).
+    var stale: Bool = false
+    var peerName: String = "your phone"
     let onDismiss: (String) -> Void
 
     @Environment(\.compoteSnapshotMode) private var snapshotMode
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Recent notifications").font(.headline)
+            HStack(spacing: 8) {
+                Text("Recent notifications").font(.headline)
+                Spacer(minLength: 0)
+                if stale {
+                    Text("Last synced")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .padding(.horizontal, 8).padding(.vertical, 2)
+                        .background(.quaternary.opacity(0.5), in: .capsule)
+                        .accessibilityLabel("Showing the last synced notifications from \(peerName)")
+                }
+            }
             if notifications.isEmpty {
                 Text("Notifications from your phone will appear here.")
                     .font(.callout)
@@ -677,6 +732,8 @@ private struct RecentNotificationsPanel: View {
                 }
                 .padding(4)
                 .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 16))
+                // Stale link → dim the mirrored list so it doesn't read as live.
+                .opacity(stale ? 0.6 : 1)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -688,6 +745,17 @@ private struct RecentNotificationsPanel: View {
                 .font(.system(size: 14))
                 .frame(width: 24)
                 .foregroundStyle(.tint)
+                // A small warm-amber attention pip for a new/unread notification only (P2 item 5) —
+                // subtle, never a primary. The bell + text already carry the content; this is a glint.
+                .overlay(alignment: .topTrailing) {
+                    if notification.unread {
+                        Circle()
+                            .fill(Compote.Palette.attention)
+                            .frame(width: 7, height: 7)
+                            .offset(x: 2, y: -1)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -737,7 +805,39 @@ private struct RecentNotificationsPanel: View {
 
     private func accessibility(_ notification: MirroredNotification) -> String {
         let app = notification.app.isEmpty ? "Phone" : notification.app
-        return "\(app) notification. \(notification.title). \(notification.text)"
+        let new = notification.unread ? "New " : ""
+        return "\(new)\(app) notification. \(notification.title). \(notification.text)"
+    }
+}
+
+// MARK: - Link freshness banner
+
+/// A subtle top-of-hub banner shown whenever the link isn't a clean live session: amber "Reconnecting…"
+/// / "Connection degraded", gray "Offline". Reassures a non-technical user that the mirrored info below
+/// is the LAST SYNCED snapshot, not live (P1 item 9 / item 2). Icon + label, never color-alone (§3).
+private struct LinkStatusBanner: View {
+    let freshness: LinkFreshness
+    let peerName: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: freshness.symbolName)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(freshness.tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(freshness.bannerTitle).font(.callout.weight(.semibold))
+                Text(freshness.bannerDetail(peerName: peerName))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(freshness.tint.opacity(0.10), in: .rect(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(freshness.tint.opacity(0.30)))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(freshness.bannerTitle). \(freshness.bannerDetail(peerName: peerName))")
     }
 }
 

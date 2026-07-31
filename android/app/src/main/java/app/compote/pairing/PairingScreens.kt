@@ -20,6 +20,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -71,6 +73,7 @@ import app.compote.session.ConnectionState
 import app.compote.session.FileDirection
 import app.compote.session.FileStatus
 import app.compote.session.FileTransferInfo
+import app.compote.ui.theme.CompoteContentMaxWidth
 import app.compote.ui.theme.CompoteSasCodeStyle
 import app.compote.ui.theme.CompoteTheme
 import app.compote.ui.theme.compotePrimaryButtonColors
@@ -79,42 +82,48 @@ import java.net.Inet4Address
 /** A1 — Welcome / pairing entry (pair before permission asks, §7.3). */
 @Composable
 fun WelcomeScreen(vm: PairingViewModel, onOpenSettings: () -> Unit = {}) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            "Connect your Mac.",
-            style = MaterialTheme.typography.headlineMedium,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.semantics { heading() },
-        )
-        Text(
-            "Point your phone at the code on your Mac to pair. Everything stays on your " +
-                "local network — no account, no cloud.",
-            style = MaterialTheme.typography.bodyLarge,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.heightIn(min = 8.dp))
-        Button(
-            onClick = vm::onScanQr,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            colors = compotePrimaryButtonColors(),
+    // Task §1 — a lone-control screen on a tall phone: vertically center a width-constrained column so
+    // it reads intentional instead of a stranded control floating in a sea of whitespace. The Box
+    // centers the column horizontally on wide screens (foldables/tablets); the column's own
+    // CenterVertically keeps it balanced top-to-bottom on a tall phone.
+    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(
+            modifier = Modifier.fillMaxWidth().widthIn(max = CompoteContentMaxWidth),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("Scan QR code")
-        }
-        TextButton(onClick = vm::onEnterCodeInstead, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Enter code instead")
-        }
-        TextButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Settings")
-        }
-        // Developer affordances ship in DEBUG builds only (loopback + dev scenarios are DEBUG-gated).
-        if (BuildConfig.DEBUG) {
-            Spacer(Modifier.heightIn(min = 24.dp))
-            TextButton(onClick = vm::onOpenSelfTest) { Text("Developer self-tests") }
-            TextButton(onClick = vm::onOpenScenarios) { Text("Developer: pairing scenarios") }
+            Text(
+                "Connect your Mac.",
+                style = MaterialTheme.typography.headlineMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                "Point your phone at the code on your Mac to pair. Everything stays on your " +
+                    "local network — no account, no cloud.",
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.heightIn(min = 8.dp))
+            Button(
+                onClick = vm::onScanQr,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                colors = compotePrimaryButtonColors(),
+            ) {
+                Text("Scan QR code")
+            }
+            TextButton(onClick = vm::onEnterCodeInstead, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Enter code instead")
+            }
+            TextButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Settings")
+            }
+            // Developer affordances ship in DEBUG builds only (loopback + dev scenarios are DEBUG-gated).
+            if (BuildConfig.DEBUG) {
+                Spacer(Modifier.heightIn(min = 24.dp))
+                TextButton(onClick = vm::onOpenSelfTest) { Text("Developer self-tests") }
+                TextButton(onClick = vm::onOpenScenarios) { Text("Developer: pairing scenarios") }
+            }
         }
     }
 }
@@ -630,16 +639,24 @@ private fun ConnectedDeviceScreen(vm: PairingViewModel, showContinue: Boolean) {
     ) {
         Text("Paired", style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.semantics { heading() })
-        when {
-            connected -> StatusIndicator(kind = StatusKind.CONNECTED, label = "Connected")
-            connecting -> StatusIndicator(kind = StatusKind.CONNECTING, label = "Reconnecting")
+        // The locked status system (task §2): green CONNECTED, amber CONNECTING/reconnecting, gray
+        // OFFLINE — via [StatusIndicator]'s glyph + color + text label (never color-alone).
+        val kind = when {
+            connected -> StatusKind.CONNECTED
+            connecting -> StatusKind.CONNECTING
+            else -> StatusKind.OFFLINE
+        }
+        val statusLabel = when {
+            connected -> "Connected"
+            connecting -> "Reconnecting"
             // Post-pair keeps the generic "Paired · offline"; the relaunch known-device screen names
             // the remembered device ("<name> · offline", task §1). Both mean paired-but-not-connected.
-            showContinue -> StatusIndicator(kind = StatusKind.OFFLINE, label = "Paired · offline")
-            else -> StatusIndicator(kind = StatusKind.OFFLINE, label = "$peer · offline")
+            showContinue -> "Paired · offline"
+            else -> "$peer · offline"
         }
-        Text("Paired with $peer. From now on they'll reconnect " +
-            "automatically — you won't have to do this again.", textAlign = TextAlign.Center)
+        StatusIndicator(kind = kind, label = statusLabel)
+        // State-aware body copy so a non-technical user understands each state (task §2).
+        Text(connectedBodyCopy(kind, peer), textAlign = TextAlign.Center)
         if (showContinue) {
             Button(
                 onClick = vm::onContinueFromPaired,
@@ -842,6 +859,24 @@ private fun SasCodeCard(code: String, digitByDigit: String) {
 
 /** The connection/pairing status states (design "DECISION" §3). Each ships a distinct glyph. */
 enum class StatusKind { CONNECTED, OFFLINE, CONNECTING, DEGRADED, ERROR }
+
+/**
+ * State-aware body copy for the connected / known-device screen (task §2). The status glyph + color
+ * (green connected / amber reconnecting / gray offline) carry the state visually; this gives each
+ * state a distinct, honest sentence a non-technical user can read — connected reassures it stays
+ * automatic, reconnecting names the attempt, and offline is honest and points at the Reconnect
+ * button. Pure so the per-state copy is unit-lockable.
+ */
+internal fun connectedBodyCopy(kind: StatusKind, peer: String): String = when (kind) {
+    StatusKind.CONNECTED ->
+        "Paired with $peer. From now on they'll reconnect automatically — you won't have to do this again."
+    StatusKind.CONNECTING ->
+        "Reconnecting to $peer…"
+    StatusKind.OFFLINE ->
+        "Right now $peer is offline. Compote reconnects automatically when it's back — or tap Reconnect to try now."
+    StatusKind.DEGRADED, StatusKind.ERROR ->
+        "Paired with $peer."
+}
 
 /**
  * A status indicator in the fully-neutral glass language: a distinct **glyph** (shape) + a colored

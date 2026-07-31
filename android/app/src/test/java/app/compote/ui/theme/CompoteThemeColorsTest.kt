@@ -95,6 +95,45 @@ class CompoteThemeColorsTest {
             LightStatusColorsForTest.connected.green > LightStatusColorsForTest.connected.blue,
         )
     }
+
+    // ---- Permission-denied chip is AMBER (matches macOS), never red -----------------------------
+
+    @Test fun `amber warn chip label is AA on its fill in both modes`() {
+        assertAA(
+            LightStatusColorsForTest.amberOnContainer,
+            LightStatusColorsForTest.amberContainer,
+            "light amber label on amber fill",
+        )
+        assertAA(
+            DarkStatusColorsForTest.amberOnContainer,
+            DarkStatusColorsForTest.amberContainer,
+            "dark amber label on amber fill",
+        )
+    }
+
+    @Test fun `amber warn text is AA on the card surface in both modes`() {
+        // The recovery-note text sits on a filled Card (surfaceContainerHighest) — must stay AA.
+        assertAA(
+            LightStatusColorsForTest.amberOnContainer,
+            CompoteLightColorScheme.surfaceContainerHighest,
+            "light amber note on card surface",
+        )
+        assertAA(
+            DarkStatusColorsForTest.amberOnContainer,
+            CompoteDarkColorScheme.surfaceContainerHighest,
+            "dark amber note on card surface",
+        )
+    }
+
+    @Test fun `permission-denied warn is amber, not the error red`() {
+        // Amber warn must be a distinct hue from the M3 error role (red is error/destructive only).
+        assertNotEquals(CompoteLightColorScheme.error, LightStatusColorsForTest.amberOnContainer)
+        assertNotEquals(CompoteDarkColorScheme.error, DarkStatusColorsForTest.amberOnContainer)
+        assertTrue(
+            "light amber warn must read amber (red channel dominant, green strong, blue weak)",
+            LightStatusColorsForTest.amberOnContainer.green > LightStatusColorsForTest.amberOnContainer.blue,
+        )
+    }
 }
 
 /** Mirror of the private light status palette so the test can assert green is preserved. */
@@ -107,4 +146,20 @@ private val LightStatusColorsForTest = CompoteStatusColors(
     offlineDot = Color(0xFF8B95A1),
     amberDot = Color(0xFFC77A08),
     errorDot = Color(0xFFD64535),
+    amberContainer = Color(0xFFFAE7C4),
+    amberOnContainer = Color(0xFF8A5A12),
+)
+
+/** Mirror of the private dark status palette for the amber-warn AA assertions. */
+private val DarkStatusColorsForTest = CompoteStatusColors(
+    connected = Color(0xFF5FD98A),
+    offline = Color(0xFF9BA4B0),
+    amber = Color(0xFFF5C451),
+    error = Color(0xFFFF8A7D),
+    connectedDot = Color(0xFF4ECB7C),
+    offlineDot = Color(0xFF7D8896),
+    amberDot = Color(0xFFE7B23C),
+    errorDot = Color(0xFFF5695A),
+    amberContainer = Color(0xFF5A3A00),
+    amberOnContainer = Color(0xFFF5C451),
 )

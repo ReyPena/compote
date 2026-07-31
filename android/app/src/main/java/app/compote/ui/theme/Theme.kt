@@ -32,6 +32,12 @@ data class CompoteStatusColors(
     val offlineDot: Color,
     val amberDot: Color,
     val errorDot: Color,
+    // Amber "needs attention / warn" chip fill + its label ink — the SAME amber warn language as
+    // connecting/degraded, reused for the permission-denied (NEEDS_PERMISSION / REVOKED) row so it
+    // matches macOS's amber denied state (red stays reserved for true error/destructive). The ink is
+    // AA both on this fill AND on the card surface, so it doubles as the recovery-note text color.
+    val amberContainer: Color,
+    val amberOnContainer: Color,
 )
 
 private val LightStatusColors = CompoteStatusColors(
@@ -43,6 +49,8 @@ private val LightStatusColors = CompoteStatusColors(
     offlineDot = Color(0xFF8B95A1),
     amberDot = Color(0xFFC77A08),
     errorDot = Color(0xFFD64535),
+    amberContainer = Color(0xFFFAE7C4), // pale amber warn fill
+    amberOnContainer = Color(0xFF8A5A12), // 4.87:1 on the fill, 4.76:1 on the card surface — AA
 )
 
 private val DarkStatusColors = CompoteStatusColors(
@@ -54,6 +62,8 @@ private val DarkStatusColors = CompoteStatusColors(
     offlineDot = Color(0xFF7D8896),
     amberDot = Color(0xFFE7B23C),
     errorDot = Color(0xFFF5695A),
+    amberContainer = Color(0xFF5A3A00), // deep amber warn fill
+    amberOnContainer = Color(0xFFF5C451), // 6.32:1 on the fill, 7.86:1 on the card surface — AA
 )
 
 private val LocalCompoteStatusColors = staticCompositionLocalOf { LightStatusColors }

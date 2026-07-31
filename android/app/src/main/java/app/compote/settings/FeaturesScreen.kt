@@ -1,6 +1,7 @@
 package app.compote.settings
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -19,6 +20,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -42,11 +44,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.shape.RoundedCornerShape
 import app.compote.pairing.PairingViewModel
+import app.compote.session.CapabilityRecovery
 import app.compote.session.CapabilityStatus
 import app.compote.session.MESSAGES_SUPPORTED_IN_BUILD
 import app.compote.session.ToggleableCapability
+import app.compote.session.capabilityRecovery
 import app.compote.session.capabilityStatus
 import app.compote.session.runtimePermissionsFor
+import app.compote.ui.theme.CompoteTheme
 
 /**
  * Features & Permissions control center (Task 2 §1). One row per capability with an independent
@@ -98,6 +103,16 @@ fun FeaturesScreen(vm: PairingViewModel, onBack: () -> Unit) {
         if (on && cap.requiresPermission && cap !in vm.capabilityGranted) requestGrant(cap)
     }
 
+    // Recovery for a denied/revoked row (task §3): re-run the grant flow for a first-time denial, or
+    // deep-link to the app's system settings for a REVOKED grant (an in-app re-request auto-denies).
+    fun recover(cap: ToggleableCapability, recovery: CapabilityRecovery) {
+        when (recovery) {
+            CapabilityRecovery.GRANT -> requestGrant(cap)
+            CapabilityRecovery.OPEN_SETTINGS -> openAppDetailsSettings(context)
+            CapabilityRecovery.NONE -> Unit
+        }
+    }
+
     // A Mac `CapabilityRequest` (§8.4) is advisory: it ONLY brings us here and highlights the row
     // below — it NEVER sets intent or launches a grant (that would enable gate-less caps like
     // clipboard with no consent). The user must toggle it themselves.
@@ -141,6 +156,7 @@ fun FeaturesScreen(vm: PairingViewModel, onBack: () -> Unit) {
                 append(if (available) meta.subtitle else meta.subtitle + " " + PLAY_NOTE)
                 if (requested && status != CapabilityStatus.ON) append(" ").append(MAC_ASK_NOTE)
             }
+            val recovery = capabilityRecovery(status)
             CapabilityRow(
                 title = meta.title,
                 subtitle = subtitle,
@@ -148,7 +164,9 @@ fun FeaturesScreen(vm: PairingViewModel, onBack: () -> Unit) {
                 enabled = available,
                 requested = requested,
                 status = status,
+                recovery = recovery,
                 onToggle = { on -> onToggle(cap, on) },
+                onRecover = { recover(cap, recovery) },
             )
         }
 
@@ -195,14 +213,45 @@ private fun statusLabel(status: CapabilityStatus): String = when (status) {
     CapabilityStatus.REVOKED -> "Revoked"
 }
 
+/** The recovery button label for a denied/revoked row (task §3); null when there's nothing to recover. */
+internal fun recoveryLabel(recovery: CapabilityRecovery): String? = when (recovery) {
+    CapabilityRecovery.GRANT -> "Grant permission"
+    CapabilityRecovery.OPEN_SETTINGS -> "Open settings"
+    CapabilityRecovery.NONE -> null
+}
+
+/**
+ * The honest one-line explanation shown above the recovery button (task §3) so the user knows WHY the
+ * row isn't working and what re-enables it — never a silently-stuck toggle. Null for healthy rows.
+ */
+internal fun recoveryNote(status: CapabilityStatus): String? = when (status) {
+    CapabilityStatus.NEEDS_PERMISSION ->
+        "It's on, but Android hasn't granted the permission yet — it won't work until you allow it."
+    CapabilityStatus.REVOKED ->
+        "The permission was turned off in Settings, so this stopped working. Re-allow it to continue."
+    CapabilityStatus.OFF, CapabilityStatus.ON -> null
+}
+
+/** Opens this app's system settings page so a REVOKED permission can be re-allowed (task §3). */
+private fun openAppDetailsSettings(context: android.content.Context) {
+    runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+        )
+    }
+}
+
 /** A text-labeled status chip (never color-alone, §7.9): the label itself carries the meaning. */
 @Composable
 private fun CapabilityStatusChip(status: CapabilityStatus) {
     val scheme = MaterialTheme.colorScheme
+    val statusColors = CompoteTheme.status
     val (bg, fg) = when (status) {
         CapabilityStatus.ON -> scheme.primaryContainer to scheme.onPrimaryContainer
+        // Permission-denied = amber "needs attention" (matches macOS), NOT red — red is reserved for
+        // true error/destructive. The label still carries the meaning (§7.9), amber ink AA on the fill.
         CapabilityStatus.REVOKED, CapabilityStatus.NEEDS_PERMISSION ->
-            scheme.errorContainer to scheme.onErrorContainer
+            statusColors.amberContainer to statusColors.amberOnContainer
         CapabilityStatus.OFF -> scheme.surfaceVariant to scheme.onSurfaceVariant
     }
     Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(50)) {
@@ -227,7 +276,9 @@ private fun CapabilityRow(
     enabled: Boolean,
     requested: Boolean,
     status: CapabilityStatus,
+    recovery: CapabilityRecovery,
     onToggle: (Boolean) -> Unit,
+    onRecover: () -> Unit,
 ) {
     // A Mac-requested row gets an emphasized outline so the user can see which one to enable.
     val highlight = if (requested) {
@@ -238,34 +289,45 @@ private fun CapabilityRow(
     } else {
         Modifier
     }
-    Card(
-        Modifier
-            .fillMaxWidth()
-            .then(highlight)
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                onValueChange = onToggle,
-            )
-            .clearAndSetSemantics {
-                contentDescription = "$title, ${statusLabel(status)}"
-                role = Role.Switch
-                toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
-            },
-    ) {
+    Card(Modifier.fillMaxWidth().then(highlight)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Only the title/chip/switch header is the toggle target + single a11y node, so the
+            // recovery button below stays independently reachable (never swallowed by the toggle).
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = checked,
+                        enabled = enabled,
+                        role = Role.Switch,
+                        onValueChange = onToggle,
+                    )
+                    .clearAndSetSemantics {
+                        contentDescription = "$title, ${statusLabel(status)}"
+                        role = Role.Switch
+                        toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+                    },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 CapabilityStatusChip(status)
-                // null onCheckedChange: the whole card is the toggle target (single a11y node).
+                // null onCheckedChange: the header row is the toggle target (single a11y node).
                 Switch(checked = checked, onCheckedChange = null, enabled = enabled)
             }
             Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+            // Task §3 — a denied/revoked row is never silently stuck: an honest note + a recovery
+            // action (re-request, or a deep link to system settings). Teal-outlined (brand accent).
+            val label = recoveryLabel(recovery)
+            if (label != null) {
+                recoveryNote(status)?.let {
+                    // Amber warn text (matches macOS + the chip), AA on the card surface — not red.
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = CompoteTheme.status.amberOnContainer)
+                }
+                OutlinedButton(onClick = onRecover, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(label)
+                }
+            }
         }
     }
 }

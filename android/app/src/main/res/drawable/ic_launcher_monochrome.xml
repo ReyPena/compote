@@ -1,20 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Compote themed-icon monochrome layer: single-color "Merge" silhouette. The Mac
-     is drawn as an outlined display (bezel) and the phone as a solid form on top, so
-     the two devices stay distinct when the launcher tints this for themed icons.
-     Mirrors the Merge mark geometry. -->
+<!-- Compote themed-icon monochrome layer: single-color "Merge" silhouette. The Mac is
+     an outlined landscape display (no stand) and the phone a solid form whose lower
+     corner overlaps it, so the two devices stay distinct when the launcher tints this
+     for themed icons. Mirrors the revised Merge mark geometry. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <!-- Mac display, drawn as an outline so it reads distinct from the solid phone -->
-    <path android:pathData="M44.451,39.495 H82.165 A4.835,4.835 0 0 1 87.000,44.330 V66.330 A4.835,4.835 0 0 1 82.165,71.165 H44.451 A4.835,4.835 0 0 1 39.615,66.330 V44.330 A4.835,4.835 0 0 1 44.451,39.495 Z"
+    <path android:pathData="M36.041,48.837 H81.837 A5.163,5.163 0 0 1 87.000,54.000 V77.347 A5.163,5.163 0 0 1 81.837,82.510 H36.041 A5.163,5.163 0 0 1 30.878,77.347 V54.000 A5.163,5.163 0 0 1 36.041,48.837 Z"
         android:strokeColor="#000000" android:strokeWidth="4.6" android:strokeLineJoin="round" />
-    <!-- Mac base / deck -->
-    <path android:pathData="M51.945,71.165 H74.670 A1.934,1.934 0 0 1 76.604,73.099 V73.341 A1.934,1.934 0 0 1 74.670,75.275 H51.945 A1.934,1.934 0 0 1 50.011,73.341 V73.099 A1.934,1.934 0 0 1 51.945,71.165 Z"
-        android:fillColor="#000000" />
     <!-- Phone, solid, in front -->
-    <path android:pathData="M29.945,24.505 H42.033 A7.011,7.011 0 0 1 49.044,31.516 V76.484 A7.011,7.011 0 0 1 42.033,83.495 H29.945 A7.011,7.011 0 0 1 22.934,76.484 V31.516 A7.011,7.011 0 0 1 29.945,24.505 Z"
+    <path android:pathData="M28.184,26.388 H40.306 A6.286,6.286 0 0 1 46.592,32.673 V72.857 A6.286,6.286 0 0 1 40.306,79.143 H28.184 A6.286,6.286 0 0 1 21.898,72.857 V32.673 A6.286,6.286 0 0 1 28.184,26.388 Z"
         android:fillColor="#000000" />
 </vector>

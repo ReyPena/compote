@@ -36,7 +36,31 @@ enum PhotoGallerySelfTest {
         await photosOnlyCorrelation()
         gatedOff()
         await liveRouting()
+        saveAffordanceRevealUnit()
         NSLog("COMPOTE_PHOTOS_SELFTEST=DONE")
+    }
+
+    // MARK: - F) Per-tile save button is hover-gated but stays reachable (keyboard / VoiceOver / stills)
+
+    /// The save/download button is revealed on hover so the grid isn't busy with an always-on button on
+    /// every tile — but it must stay present/reachable where hover isn't a usable interaction: keyboard
+    /// focus, VoiceOver, and snapshot stills (which can't hover). Asserts `PhotoSaveAffordance.revealed`.
+    @MainActor private static func saveAffordanceRevealUnit() {
+        // Idle (no hover, no focus, no VoiceOver, live app): hidden — the decluttered default.
+        check("save.hidden-when-idle",
+              !PhotoSaveAffordance.revealed(hovering: false, focused: false, voiceOver: false, snapshot: false))
+        // Revealed on hover.
+        check("save.revealed-on-hover",
+              PhotoSaveAffordance.revealed(hovering: true, focused: false, voiceOver: false, snapshot: false))
+        // Revealed on keyboard focus (reachable without a pointer).
+        check("save.revealed-on-focus",
+              PhotoSaveAffordance.revealed(hovering: false, focused: true, voiceOver: false, snapshot: false))
+        // Always shown while VoiceOver is running (hover isn't a usable interaction there).
+        check("save.revealed-under-voiceover",
+              PhotoSaveAffordance.revealed(hovering: false, focused: false, voiceOver: true, snapshot: false))
+        // Always shown in stills — snapshots can't hover, so the affordance is still visible for review.
+        check("save.revealed-in-snapshot",
+              PhotoSaveAffordance.revealed(hovering: false, focused: false, voiceOver: false, snapshot: true))
     }
 
     // MARK: - A) Browse: first page → grid; paging requests next_cursor; empty cursor stops
