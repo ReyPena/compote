@@ -1,0 +1,25 @@
+appId: app.compote
+tags:
+  - pairing
+  - error
+---
+# QR ERROR PATH (§5.3 fail-closed): a scanned code whose `fp` does NOT match the presented leaf must
+# fail closed — the transport returns FINGERPRINT_MISMATCH and pins NOTHING. Driven by the DEBUG
+# "QR fingerprint mismatch" scenario, which builds a valid compote://pair?... but with a WRONG `fp`
+# and feeds it to the SAME parse→PeerDial.qr path a real scan uses. Asserts the hard-fail UI (FR)
+# with NO silent re-TOFU and NO raw TLS error, then a clean retry back to Welcome.
+- launchApp:
+    clearState: true
+- assertVisible: "Connect your Mac."
+- tapOn: "Developer: pairing scenarios"
+- assertVisible: "Developer: pairing scenarios"
+- tapOn: "Scenario: QR fingerprint mismatch"
+# The QR path never shows a digit compare (§5.3) — even on the failure route.
+- assertNotVisible: "Does this match the code on your Mac?"
+# FR — codes/identity didn't match; fail-closed copy, not a crash.
+- extendedWaitUntil:
+    visible: "The codes didn't match."
+    timeout: 30000
+- assertVisible: "Try again"
+- tapOn: "Try again"
+- assertVisible: "Connect your Mac."

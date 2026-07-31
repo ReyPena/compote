@@ -1,0 +1,23 @@
+appId: app.compote
+tags:
+  - pairing
+  - error
+---
+# "No camera → Enter code instead" (§7.3 — never a wall). From the A2 camera-priming screen the user
+# can bail to the SAS path WITHOUT ever granting the camera. This is the deterministic sibling of
+# pairing-camera-denied.yaml (which exercises the OS-denied recovery): here the user simply chooses
+# the code path from A2. Asserts A2 renders and its "Enter code instead" lands on D1 discovery.
+- launchApp:
+    clearState: true
+- assertVisible: "Connect your Mac."
+- tapOn: "Scan QR code"
+# A2 Camera permission priming — the in-context rationale before any OS prompt.
+- assertVisible: "Scan the code on your Mac"
+- assertVisible: "Enter code instead"
+# Bail to the code path — no camera grant needed.
+- tapOn: "Enter code instead"
+# D1 Discovering — the loopback peer appears; proves the code path is reachable with no camera.
+- assertVisible: "Looking for your Mac…"
+- extendedWaitUntil:
+    visible: "MacBook Pro"
+    timeout: 15000

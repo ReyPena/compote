@@ -1,0 +1,29 @@
+appId: app.compote
+tags:
+  - pairing
+  - error
+---
+# SAS ERROR PATH — the USER rejects on S1 (distinct from pairing-reject.yaml, where the PEER rejects
+# after the user confirms). Tapping "Don't match — Reject" must fail closed to FR with no pin written
+# on either side, then offer a clean retry. Uses the in-process loopback (the stand-in Mac).
+- launchApp:
+    clearState: true
+- assertVisible: "Connect your Mac."
+- tapOn: "Enter code instead"
+- assertVisible: "Looking for your Mac…"
+- extendedWaitUntil:
+    visible: "MacBook Pro"
+    timeout: 15000
+- tapOn: "MacBook Pro"
+# S1 SAS confirm — real derived grouped code + equal-weight actions.
+- assertVisible: "Does this match the code on your Mac?"
+- assertVisible:
+    text: "\\d{3} \\d{3}"
+# The user says the codes DON'T match → reject.
+- tapOn: "Don't match — Reject"
+# FR — rejected locally; no pin. Honest fail-closed copy.
+- extendedWaitUntil:
+    visible: "The codes didn't match."
+    timeout: 15000
+- tapOn: "Try again"
+- assertVisible: "Connect your Mac."

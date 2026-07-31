@@ -1,0 +1,27 @@
+appId: app.compote
+tags:
+  - pairing
+  - error
+---
+# T (device-not-found troubleshooter) via the DEBUG "no peer" scenario: discovery finds nothing, so
+# after a short window D1 surfaces the "Can't see your Mac?" entry, which opens the progressive
+# troubleshooter ladder. Asserts the ladder renders (same-Wi-Fi rung + the always-available add-by-
+# address last rung) and that Back returns to Welcome — no crash on an empty-discovery dead-end.
+- launchApp:
+    clearState: true
+- assertVisible: "Connect your Mac."
+- tapOn: "Developer: pairing scenarios"
+- assertVisible: "Developer: pairing scenarios"
+- tapOn: "Scenario: no peer (T)"
+# D1 Discovering — no responder is started, so discovery stays empty.
+- assertVisible: "Looking for your Mac…"
+# After the (short, injected) discovery window the troubleshooter entry surfaces.
+- extendedWaitUntil:
+    visible: "Can't see your Mac?"
+    timeout: 15000
+- tapOn: "Can't see your Mac?"
+# T — the troubleshooter ladder renders its rungs (a unique rung proves we left D1).
+- assertVisible: "Same Wi-Fi network"
+- assertVisible: "Still stuck? Add by address"
+- tapOn: "Back"
+- assertVisible: "Connect your Mac."

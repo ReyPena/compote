@@ -1,4 +1,6 @@
 appId: app.compote
+tags:
+  - permissions
 ---
 # Features & Permissions control center — per-capability toggles. Reachable from Welcome › Settings.
 # Verifies the screen renders, Clipboard (no OS permission) flips On toggle-only, and turning on
@@ -18,11 +20,24 @@ appId: app.compote
 - tapOn: "Features & Permissions"
 # The control center renders with a row per capability. Each row is one merged a11y node labeled
 # "<title>, <status>" (so a screen reader announces it as a single switch), hence the comma labels.
+# Assert the FULL capability set renders (Notifications / Messages / Contacts / Files / Photos /
+# Clipboard) so a dropped/renamed row is caught. Messages carries a Play-policy suffix in the play
+# flavor, so match it by prefix.
 - assertVisible: "Features & Permissions"
+- assertVisible: "Notifications, Off"
+- assertVisible:
+    text: "Messages.*"
 - assertVisible: "Contacts, Off"
-- assertVisible: "Clipboard, Off"
+- assertVisible: "Files, Off"
 - assertVisible: "Photos, Off"
-# Clipboard is toggle-only (no OS permission): turning it on flips its status to On immediately.
+- assertVisible: "Clipboard, Off"
+# Clipboard is toggle-only (no OS permission): turning it on flips its status to On immediately,
+# and turning it back off flips it to Off — a full on→off round trip with no permission dialog.
+- tapOn: "Clipboard, Off"
+- assertVisible: "Clipboard, On"
+- tapOn: "Clipboard, On"
+- assertVisible: "Clipboard, Off"
+# Turn it on once more so the rest of the flow starts from a known On state.
 - tapOn: "Clipboard, Off"
 - assertVisible: "Clipboard, On"
 # Turning on Contacts requests ONLY the Contacts permission → the OS dialog appears. Best-effort grant.
@@ -36,5 +51,11 @@ appId: app.compote
 # If the grant was denied/dismissed the row reads "Needs permission" — either proves the toggle→ask
 # wiring; assert the intent-on state is reflected (row is no longer "Off").
 - assertNotVisible: "Contacts, Off"
+# The Features list scrolls; Back is the last item — scroll it into view before tapping. Back closes
+# the Features overlay; when opened from Settings it lands on Welcome (its Settings button is present).
+- scrollUntilVisible:
+    element:
+      text: "Back"
+    direction: DOWN
 - tapOn: "Back"
-- assertVisible: "Settings"
+- assertVisible: "Connect your Mac."

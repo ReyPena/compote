@@ -1,4 +1,7 @@
 appId: app.compote
+tags:
+  - settings
+  - appearance
 ---
 # Appearance preference (Light / Dark / System) — reachable from Welcome, applies immediately.
 - launchApp:
@@ -18,6 +21,16 @@ appId: app.compote
 - tapOn: "Dark"
 - assertVisible:
     text: "Dark"
+    checked: true
+# Switch to Light — the selection moves (single-select radio group).
+- tapOn: "Light"
+- assertVisible:
+    text: "Light"
+    checked: true
+# Back to System default — returns to the original selection, applies immediately.
+- tapOn: "System default"
+- assertVisible:
+    text: "System default"
     checked: true
 # Back returns to Welcome with the theme applied.
 - tapOn: "Back"

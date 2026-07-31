@@ -1,0 +1,34 @@
+appId: app.compote
+tags:
+  - connected
+  - error
+---
+# Forget (unpair) from the connected hub — the destructive last resort, distinct from Disconnect
+# (connected-disconnect.yaml keeps the pin; Forget removes it). Reaches loopback-Connected, taps
+# "Forget this device", asserts the confirm dialog, confirms, and asserts the app returns to onboarding
+# (Welcome) with the roster + pin cleared. Also exercises the dialog's Cancel (dismiss) first.
+- launchApp:
+    clearState: true
+- assertVisible: "Connect your Mac."
+- tapOn: "Enter code instead"
+- assertVisible: "Looking for your Mac…"
+- extendedWaitUntil:
+    visible: "MacBook Pro"
+    timeout: 15000
+- tapOn: "MacBook Pro"
+- assertVisible: "Does this match the code on your Mac?"
+- tapOn: "Codes match — Confirm"
+- extendedWaitUntil:
+    visible: "Paired"
+    timeout: 30000
+- assertVisible: "Connected"
+# Open the Forget confirm, then CANCEL it — the pin must survive a dismissed dialog.
+- tapOn: "Forget this device"
+- assertVisible: "Forget MacBook Pro?"
+- tapOn: "Cancel"
+- assertVisible: "Connected"
+# Now actually Forget → confirm → back to onboarding (unpinned + roster cleared).
+- tapOn: "Forget this device"
+- assertVisible: "Forget MacBook Pro?"
+- tapOn: "Forget"
+- assertVisible: "Connect your Mac."

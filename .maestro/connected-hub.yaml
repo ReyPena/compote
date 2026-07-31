@@ -1,0 +1,58 @@
+appId: app.compote
+tags:
+  - connected
+  - navigation
+---
+# Connected hub + navigation, driven by the in-process DEBUG loopback (the stand-in Mac). On Android
+# Compote is the DATA PROVIDER — there are no browsable Messages/Photos/Contacts/Files viewers on the
+# phone (those screens live on the Mac). The phone-side "plugin entries" are the per-capability rows in
+# Features & Permissions plus the Continue→permission-hub landing. This flow reaches loopback-Connected
+# then exercises every hub navigation the phone offers, asserting each screen renders and never crashes.
+- launchApp:
+    clearState: true
+- assertVisible: "Connect your Mac."
+- tapOn: "Enter code instead"
+- assertVisible: "Looking for your Mac…"
+- extendedWaitUntil:
+    visible: "MacBook Pro"
+    timeout: 15000
+- tapOn: "MacBook Pro"
+- assertVisible: "Does this match the code on your Mac?"
+- tapOn: "Codes match — Confirm"
+- extendedWaitUntil:
+    visible: "Paired"
+    timeout: 30000
+# Loopback drives connectionState → CONNECTED (cosmetic): the hub shows the live status + affordances.
+- assertVisible: "Connected"
+- assertVisible: "Continue"
+- assertVisible: "Disconnect"
+- assertVisible: "Features & Permissions"
+- assertVisible: "Forget this device"
+
+# 1) Features & Permissions — the per-capability control center (the phone-side "plugins"). Assert
+#    every capability row renders, then return to the connected hub.
+- tapOn: "Features & Permissions"
+- assertVisible: "Features & Permissions"
+- assertVisible: "Notifications, Off"
+- assertVisible:
+    text: "Messages.*"
+- assertVisible: "Contacts, Off"
+- assertVisible: "Files, Off"
+- assertVisible: "Photos, Off"
+- assertVisible: "Clipboard, Off"
+# Back is the last (scrolling) item; scroll it into view. Opened from the connected hub, Back closes
+# the Features overlay and returns to the (still-live) connected screen.
+- scrollUntilVisible:
+    element:
+      text: "Back"
+    direction: DOWN
+- tapOn: "Back"
+- assertVisible: "Connected"
+
+# 2) Continue → A8 permission hub (the post-pair landing). Renders the connected heading + skippable
+#    "Done for now"; the always-granted Battery & ping row proves the live-status wiring.
+- tapOn: "Continue"
+- assertVisible: "You're connected"
+- assertVisible: "Battery & ping"
+- assertVisible: "Granted"
+- assertVisible: "Done for now"
