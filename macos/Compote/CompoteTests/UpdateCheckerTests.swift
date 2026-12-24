@@ -91,4 +91,12 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertNotNil(UpdateError.unreadableLatestVersion("x").errorDescription)
         XCTAssertNotNil(UpdateError.unknownCurrentVersion.errorDescription)
     }
+
+    func testOnlyAGitHubWebPageIsOpened() {
+        XCTAssertNotNil(GitHubReleaseFetcher.trustedPage("https://github.com/o/r/releases/tag/v1"))
+        for bad in [nil, "", "file:///etc/passwd", "x-app://run", "http://github.com/o/r",
+                    "https://github.com.example.com/o", "https://github.com@example.com/o"] {
+            XCTAssertNil(GitHubReleaseFetcher.trustedPage(bad), bad ?? "nil")
+        }
+    }
 }

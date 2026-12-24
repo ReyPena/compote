@@ -141,8 +141,16 @@ struct GitHubReleaseFetcher: ReleaseFetching {
             throw UpdateError.badStatus(http.statusCode)
         }
         let payload = try JSONDecoder().decode(Payload.self, from: data)
-        let web = payload.html_url.flatMap(URL.init(string:)) ?? fallbackWebURL
-        return ReleaseInfo(tagName: payload.tag_name, webURL: web)
+        return ReleaseInfo(tagName: payload.tag_name,
+                           webURL: Self.trustedPage(payload.html_url) ?? fallbackWebURL)
+    }
+
+    /// The page is handed to the system to open, so only a GitHub web page is accepted: any other
+    /// scheme in the response could launch another app.
+    static func trustedPage(_ raw: String?) -> URL? {
+        guard let url = raw.flatMap(URL.init(string:)), url.scheme == "https", url.host() == "github.com",
+              url.user() == nil else { return nil }
+        return url
     }
 }
 
