@@ -351,6 +351,28 @@ class FileTransferControllerTest {
         )
     }
 
+    // ---- Peer cancels while we are streaming ----------------------------------------------------
+
+    @Test
+    fun peerCancelMidSendStopsTheStreamAndReportsCancelled() {
+        val c = controller(FakeStore(), staging())
+        val chunks = AtomicLong(0)
+        c.setCapabilityEnabled(true)
+        c.setSession { env ->
+            when {
+                env.hasFileOffer() -> c.onInboundFrame(acceptEnv(env.fileOffer.transferId))
+                env.hasFileChunk() -> if (chunks.incrementAndGet() == 2L) {
+                    c.onInboundFrame(cancelEnv(env.fileChunk.transferId))
+                }
+            }
+        }
+
+        val id = c.sendFile(FakeSource("big.bin", "application/octet-stream", ByteArray(2_000_000)))!!
+
+        awaitStatus(c, id, FileStatus.CANCELLED)
+        assertEquals("nothing more may be streamed after the peer cancelled", 2L, chunks.get())
+    }
+
     // ---- helpers -------------------------------------------------------------------------------
 
     private fun firstPart(dir: Path): Path? =
@@ -363,6 +385,14 @@ class FileTransferControllerTest {
                 app.compote.protocol.gen.FileOffer.newBuilder().setTransferId(id).setName(name).setSize(size)
                     .setSha256(com.google.protobuf.ByteString.copyFrom(ByteArray(32))),
             ).build()
+
+    private fun acceptEnv(id: String): Envelope =
+        Envelope.newBuilder().setProtocolVersion(1)
+            .setFileAccept(app.compote.protocol.gen.FileAccept.newBuilder().setTransferId(id)).build()
+
+    private fun cancelEnv(id: String): Envelope =
+        Envelope.newBuilder().setProtocolVersion(1)
+            .setFileCancel(app.compote.protocol.gen.FileCancel.newBuilder().setTransferId(id)).build()
 
     private fun chunkEnv(id: String, offset: Long, buf: ByteArray, len: Int): Envelope =
         Envelope.newBuilder().setProtocolVersion(1)

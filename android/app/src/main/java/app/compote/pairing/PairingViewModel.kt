@@ -1105,7 +1105,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                     ClipboardBridge.setSession { env -> channel.send(env) }
                     // Adopt this channel for file transfer (subject to the bridge's capability gate);
                     // inbound Mac offers + in-flight transfer frames route through it.
-                    FileTransferBridge.setSession { env -> channel.send(env) }
+                    FileTransferBridge.setSession(channel::sendFileFrame)
                     // Photos share the same session: library/thumbnail replies + served originals ride it.
                     PhotoBridge.setSession { env -> channel.send(env) }
                     // Contacts share the same session: browse/search + detail replies ride it, gated on `contacts`.

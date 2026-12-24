@@ -3,11 +3,13 @@ package app.compote.session
 import app.compote.protocol.gen.Envelope
 import app.compote.protocol.gen.Ping
 import app.compote.transport.FrameStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -66,6 +68,9 @@ class SessionChannel(
      */
     private val outbox = LinkedBlockingQueue<Envelope>(OUTBOX_CAPACITY)
 
+    /** Room for file chunks in [outbox]: taken by [sendFileFrame], given back once a chunk is written. */
+    private val chunkSlots = Semaphore(MAX_QUEUED_CHUNKS)
+
     private val context = object : PluginContext {
         override val deviceId: String = peerDeviceId
         override fun send(envelope: Envelope) = this@SessionChannel.send(envelope)
@@ -123,6 +128,24 @@ class SessionChannel(
     }
 
     /**
+     * [send] for the file engine. A disk is faster than Wi-Fi, so a `FileChunk` WAITS here until the
+     * writer has room for it; without that a large file overflows [outbox] and a healthy session is
+     * dropped as stalled. Only chunks wait (they come from a transfer worker thread); every other frame
+     * returns at once and keeps its place in the same FIFO. Throws once the channel is closed, so an
+     * unsent file is never reported as sent; a late `FileCancel` is just dropped.
+     */
+    fun sendFileFrame(envelope: Envelope) {
+        val chunk = envelope.hasFileChunk()
+        if (chunk) chunkSlots.acquire()
+        if (closed.get()) {
+            if (chunk) chunkSlots.release() // pass the wake-up from closeInternal() on to the next waiter
+            if (envelope.hasFileCancel()) return
+            throw IOException("session closed")
+        }
+        send(envelope)
+    }
+
+    /**
      * Single-owner writer loop: drains [outbox] and serializes frames onto [output]. Each blocking
      * socket write is guarded by a [writeDeadlineMs] watchdog (P1-1): a write that stalls past the
      * deadline — a stuck half-open send whose TCP window never opens — triggers a [drop], which closes
@@ -140,6 +163,7 @@ class SessionChannel(
                     FrameStream.write(output, env)
                 } finally {
                     guard?.cancel(false)
+                    if (env.hasFileChunk()) chunkSlots.release()
                 }
             }
         } catch (_: InterruptedException) {
@@ -172,6 +196,7 @@ class SessionChannel(
     private fun closeInternal() {
         if (!closed.compareAndSet(false, true)) return
         runCatching { scheduler.shutdownNow() } // stop the heartbeat + any armed write watchdog
+        chunkSlots.release() // wake a sendFileFrame() waiting for room; it sees closed and gives up
         runCatching { onClose() } // closes the socket → unblocks a parked reader / an in-flight write
         val self = Thread.currentThread()
         // Interrupt unblocks the writer parked on an empty outbox.take(); a closed socket already
@@ -194,6 +219,9 @@ class SessionChannel(
     private companion object {
         /** Outbound queue depth; ample for control frames, small enough to surface a stalled peer fast. */
         const val OUTBOX_CAPACITY = 256
+
+        /** File chunks (~64 KiB each) queued at once: about 2 MiB, leaving the rest of the outbox free. */
+        const val MAX_QUEUED_CHUNKS = 32
 
         /** Keepalive `Ping` cadence (P1-2), matching the Mac's 25 s heartbeat in both directions. */
         const val HEARTBEAT_INTERVAL_MS = 25_000L
