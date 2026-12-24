@@ -72,7 +72,9 @@ that enforce it, and the residual risks we consciously accept for v1.
 - **Two-sided pinning.** A side pins only when its own decision is ACCEPT *and* it received the
   peer's `PairingConfirm{ACCEPT}`. Any reject/timeout/drop/commit-failure → no pin.
 - **Abuse bounds.** `PAIRING_RATE_LIMIT` (per device_id and per source IP), `PAIRING_TIMEOUT`
-  (120 s), `UNPAIRED_IDLE_TIMEOUT`, single-use QR token.
+  (120 s), `UNPAIRED_IDLE_TIMEOUT`, single-use QR token. The Mac, which is the pairing responder,
+  enforces the rate limit in `PairingRateLimiter`; it counts connections that send a
+  `PairingRequest` and is kept in memory, so it resets when the app restarts.
 
 ### 3.3 Reconnect & steady state (A1, A2, A3)
 - **Identity-changed = hard reject, never a silent re-TOFU.** A pinned `device_id` presenting a
@@ -102,10 +104,11 @@ The phone's only inbound socket. Hardened on four axes, all verified:
 4. **Bounded lifecycle** — daemon accept thread, idempotent `close()` that unblocks `accept()` and
    joins the thread, so no socket/thread accumulates across USB up/down cycles.
 
-The Mac's Wi-Fi listener (`ListenerService`) is pairing-capable but guarded: one pairing in flight
-at a time (extra inbound dropped), an accept watchdog that force-tears-down a stalled stray inbound
-in reconnect/steady-state (so a stranger cannot park the slot), and the same TLS pinning verify
-block on every accept.
+The Mac's Wi-Fi listener (`ListenerService`) is pairing-capable but guarded: a connection that does
+not finish its TLS handshake within 30 s is closed, one pairing is in flight at a time (extra inbound
+dropped), an accept watchdog tears down a stalled inbound (after 30 s in reconnect/steady-state, or
+150 s while a pairing code is on screen, so a stranger cannot park the slot), and the same TLS
+pinning verify block runs on every accept.
 
 ### 3.5 Frame / parser hardening (A1, A2, A3)
 - **`MAX_FRAME_BYTES` = 16 MiB enforced before allocation** on both stacks (`FrameStream.read`,
@@ -161,11 +164,10 @@ block on every accept.
 
 1. **No relay / remote access.** Compote is LAN + USB only by design; off-network reachability is a
    deferred feature, not a v1 gap.
-2. **Orphaned `.part` staging files have no TTL/GC** and are not purged on Forget (both stacks). A
-   mid-transfer disconnect intentionally retains the partial (for resume), but nothing sweeps it,
-   so partial received file/photo bytes can persist at rest in app-private/container storage. This
-   is app-sandboxed (not world-readable) and only reachable under device compromise (A4). Accepted
-   for v1 but recommended for pre-GA (see findings SF-1) — at minimum a purge on Forget.
+2. **Partial `.part` staging files are kept for a while.** A mid-transfer disconnect intentionally
+   retains the partial (for resume), so partial received file/photo bytes can persist at rest in
+   app-private/container storage. They are purged on Forget, and the Mac also deletes those older
+   than 24 h at launch (findings SF-1). App-sandboxed, only reachable under device compromise (A4).
 3. **Clipboard loop-guard retention.** The last sent/applied clipboard value is held in memory (for
    echo suppression) until session stop/overwrite. In-memory only, never persisted/logged, and the
    live OS pasteboard already holds the same value — no added exposure.
