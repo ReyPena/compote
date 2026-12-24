@@ -236,4 +236,20 @@ class ClipboardControllerTest {
         assertFalse(c.sendCurrentClipboard())
         assertTrue(sender.sent.isEmpty())
     }
+
+    /** The last values are often one-time codes: they must not outlive the session that carried them. */
+    @Test
+    fun disconnectForgetsTheEchoGuardValues() {
+        val access = FakeClipboard()
+        val sent = ArrayList<Envelope>()
+        val c = ClipboardController(access) { 1L }
+        c.setEnabled(true)
+        c.setSession { sent.add(it) }
+        c.onForeground()
+        c.onInbound(clipboardEnvelope("123456", 1L))
+        assertFalse("still guarded within the session", c.sendCurrentClipboard())
+        c.setSession(null)
+        c.setSession { sent.add(it) }
+        assertTrue(c.sendCurrentClipboard())
+    }
 }

@@ -96,7 +96,7 @@ macos/
 tools/interop/             JVM↔Swift cross-language acceptance rig (Phases A–G)
 tools/coverage/            JaCoCo + Swift coverage report
 .maestro/                  Android e2e flows
-docs/                      RELEASE.md, MANUAL-TEST-PLAN.md, superpowers/ (SECURITY.md, design docs)
+docs/                      RELEASE.md, MANUAL-TEST-PLAN.md; superpowers/ has SECURITY.md, design docs, screenshots
 ```
 
 ## Building

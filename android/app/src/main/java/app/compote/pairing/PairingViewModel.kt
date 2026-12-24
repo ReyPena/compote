@@ -891,6 +891,9 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     /** Terminal mapping for a completed result. Only PINNED keeps the peer through to A7. */
     private fun resolveResult(result: PairingResult, name: String) {
         cancelPairingWatchdog()
+        // The pin is stored under the id the peer presented, so remember / Forget must use that one: a
+        // manual address has no id up front, and an advertised one is only a hint.
+        if (currentAttemptReal) dial?.peerIdentity?.deviceId?.let { lastPeerDeviceId = it }
         when (val target = screenForResult(result)) {
             PairingScreen.PAIRED -> {
                 pairedWith = name
@@ -943,19 +946,29 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Cancels / navigation ------------------------------------------------------------------
 
-    /** Cancel from D1 / S2 / QR scanner / troubleshooter: tear down after any in-flight work drains. */
+    /** Cancel from D1 / S2 / QR scanner / troubleshooter: drops the peer, ending any in-flight work. */
     fun onBackToWelcome() {
         cancelPairingWatchdog()
         cancelDiscoveryWatchdog()
         stopNsd()
+        dropActivePeer()
+        generation++
+        resetStateToWelcome()
+    }
+
+    /**
+     * Forget the current peer and close its sockets on a SEPARATE thread: the io thread may be blocked
+     * on them (a dial, or [onConfirm] waiting up to two minutes for the Mac's answer), and closing them
+     * is what unblocks it.
+     */
+    private fun dropActivePeer() {
         val h = loopback
         val d = dial
         loopback = null
         dial = null
         pending = null
-        generation++
-        resetStateToWelcome()
-        io.execute {
+        if (h == null && d == null) return
+        thread(name = "pairing-teardown", isDaemon = true) {
             runCatching { h?.close() }
             runCatching { d?.cancel() }
         }
@@ -997,23 +1010,13 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         stopNsd()
         teardownSession() // a new pairing attempt ends any prior live session (stays paired)
         userDisconnected = false
-        val priorLoop = loopback
-        val priorDial = dial
-        loopback = null
-        dial = null
-        pending = null
+        dropActivePeer()
         generation++
         sasCode = null
         pairedWith = null
         foundDevices = emptyList()
         showTroubleshooterEntry = false
         qrError = null
-        if (priorLoop != null || priorDial != null) {
-            thread(name = "pairing-teardown", isDaemon = true) {
-                runCatching { priorLoop?.close() }
-                runCatching { priorDial?.cancel() }
-            }
-        }
     }
 
     private fun teardownActivePeer() {
@@ -1068,16 +1071,21 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         host: String? = null,
         port: Int = 0,
     ) {
+        if (io.isShutdown) { // a reconnect that finished after onCleared
+            runCatching { socket.close() }
+            return
+        }
         io.execute {
-            val channel = try {
-                SessionChannel(
+            lateinit var channel: SessionChannel
+            try {
+                channel = SessionChannel(
                     input = socket.inputStream,
                     output = socket.outputStream,
                     negotiated = negotiated,
                     registry = registry,
                     peerDeviceId = peerId,
                     onClose = { runCatching { socket.close() } },
-                    onDropped = { onMain { onSessionDropped() } },
+                    onDropped = { onMain { onSessionDropped(channel) } },
                 )
             } catch (t: Throwable) {
                 runCatching { socket.close() }
@@ -1088,6 +1096,8 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
             onMain {
                 if (sessionIsStale(userDisconnected, gen, generation)) {
                     channel.close() // disconnect / new attempt raced this reconnect — no revert, no leak
+                } else if (!channel.isOpen) {
+                    endDroppedSession() // it died before we got here: never show it as connected
                 } else {
                     coordinator.connected(channel)
                     // Single choke point where a session becomes live (task §2): record the address we
@@ -1105,7 +1115,7 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
                     ClipboardBridge.setSession { env -> channel.send(env) }
                     // Adopt this channel for file transfer (subject to the bridge's capability gate);
                     // inbound Mac offers + in-flight transfer frames route through it.
-                    FileTransferBridge.setSession { env -> channel.send(env) }
+                    FileTransferBridge.setSession(channel::sendFileFrame)
                     // Photos share the same session: library/thumbnail replies + served originals ride it.
                     PhotoBridge.setSession { env -> channel.send(env) }
                     // Contacts share the same session: browse/search + detail replies ride it, gated on `contacts`.
@@ -1162,8 +1172,13 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Liveness (task §5): the session dropped (socket EOF/error) → paired-offline, then try once to
-     *  reconnect if the peer is reachable again. Stays paired throughout. */
-    private fun onSessionDropped() {
+     *  reconnect if the peer is reachable again. Stays paired throughout. Ignored for a [channel] that
+     *  is no longer the live one, so a late report cannot take down the session that replaced it. */
+    private fun onSessionDropped(channel: SessionChannel) {
+        if (coordinator.channel === channel) endDroppedSession()
+    }
+
+    private fun endDroppedSession() {
         stopBattery()
         NotificationBridge.setSession(null) // no channel to mirror through until the reconnect adopts one
         ClipboardBridge.setSession(null)
@@ -1589,23 +1604,12 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun onPairingTimeout() {
         // The attempt stalled past PAIRING_TIMEOUT → F1. Fence the in-flight io callback and tear the
-        // peer down on a SEPARATE thread (the io thread may be blocked in the dial; closing the
-        // socket/harness from here is what unblocks it). Leaves the store UNPINNED.
-        val h = loopback
-        val d = dial
-        loopback = null
-        dial = null
-        pending = null
+        // peer down. Leaves the store UNPINNED.
+        dropActivePeer()
         generation++
         sasCode = null
         foundDevices = emptyList()
         screen = PairingScreen.FAILED_EXPIRED
-        if (h != null || d != null) {
-            thread(name = "pairing-timeout-close", isDaemon = true) {
-                runCatching { h?.close() }
-                runCatching { d?.cancel() }
-            }
-        }
     }
 
     private fun armDiscoveryWatchdog(gen: Int) {
@@ -1631,19 +1635,8 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
         stopTetherListener() // close the inbound USB listener + join its accept thread
         FileTransferBridge.setListener(null) // stop mirroring transfer snapshots into this (dying) VM
         teardownSession() // close the live control channel + unregister the battery receiver
-        val h = loopback
-        val d = dial
-        loopback = null
-        dial = null
-        pending = null
+        dropActivePeer() // unblocks the io thread
         generation++
-        // Drain any in-flight pairing work, then close, then stop the executor.
-        io.execute {
-            runCatching { h?.close() }
-            runCatching { d?.cancel() }
-        }
-        io.shutdown()
-        runCatching { io.awaitTermination(3, TimeUnit.SECONDS) }
-        io.shutdownNow()
+        io.shutdown() // no new work; what is queued (a roster save) still runs, without main waiting
     }
 }

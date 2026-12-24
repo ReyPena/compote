@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import app.compote.session.FileSource
 import app.compote.session.FileTransferBridge
 import java.io.Closeable
+import java.io.IOException
 import java.io.InputStream
 
 /**
@@ -112,8 +113,12 @@ class ShareReceiverActivity : ComponentActivity() {
          * returned [EagerFileSource] hands back that single open stream, so the background streamer works
          * after this activity finishes and the grant is gone; [EagerFileSource.close] closes the stream
          * if it was never handed off (the null-send path).
+         *
+         * Only `content://` is accepted: a `file://` URI is opened with this app's own access, so the
+         * sharing app could name one of our private files.
          */
         internal fun eagerSource(resolver: ContentResolver, uri: Uri): EagerFileSource {
+            if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw IOException("not a content URI")
             var name = uri.lastPathSegment ?: "file"
             var sz = -1L
             runCatching {
@@ -127,7 +132,7 @@ class ShareReceiverActivity : ComponentActivity() {
                 }
             }
             val mimeType = resolver.getType(uri) ?: ""
-            val stream: InputStream = resolver.openInputStream(uri) ?: throw java.io.IOException("cannot open $uri")
+            val stream: InputStream = resolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
             return EagerFileSource(name, mimeType, sz, stream)
         }
     }

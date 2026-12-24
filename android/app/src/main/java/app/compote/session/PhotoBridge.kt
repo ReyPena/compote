@@ -107,9 +107,10 @@ public class MediaStorePhotoSource(
             MediaStore.Files.FileColumns.MEDIA_TYPE,
         )
         // Canonical newest-first sort key: capture time if known, else the add time (both in ms). The
-        // SAME expression backs the sort, the reported taken_at_ms, and the opaque paging cursor.
+        // SAME expression backs the sort, the reported taken_at_ms, and the opaque paging cursor, so a
+        // 0 capture time counts as unknown here exactly as it does for the rows below.
         val sortKey =
-            "COALESCE(${MediaStore.Files.FileColumns.DATE_TAKEN}, ${MediaStore.Files.FileColumns.DATE_ADDED}*1000)"
+            "COALESCE(NULLIF(${MediaStore.Files.FileColumns.DATE_TAKEN}, 0), ${MediaStore.Files.FileColumns.DATE_ADDED}*1000)"
         // Scope the query to the media types the user ACTUALLY granted (defense-in-depth over the
         // capability gate): images always; video only when READ_MEDIA_VIDEO is held.
         val where = StringBuilder(mediaTypeSelection(includeVideo = videoGranted()))
@@ -158,8 +159,20 @@ public class MediaStorePhotoSource(
         return rows
     }
 
+    /**
+     * The URI behind an [id] the Mac sent back, or null unless it is exactly one that [page] hands out.
+     * Opening it as is would let a hostile paired Mac read any provider we can (contacts, for example)
+     * with that capability switched off.
+     */
+    private fun itemUri(id: String): Uri? {
+        val rowId = id.substringAfterLast('/').toLongOrNull() ?: return null
+        return listOf(imagesUri, videoUri)
+            .map { ContentUris.withAppendedId(it, rowId) }
+            .firstOrNull { it.toString() == id }
+    }
+
     override fun thumbnail(id: String, maxEdge: Int, maxBytes: Int): PhotoThumbnailData? {
-        val uri = runCatching { Uri.parse(id) }.getOrNull() ?: return null
+        val uri = itemUri(id) ?: return null
         val bitmap = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 context.contentResolver.loadThumbnail(uri, Size(maxEdge, maxEdge), null)
@@ -175,7 +188,7 @@ public class MediaStorePhotoSource(
     }
 
     override fun original(id: String): FileSource? {
-        val uri = runCatching { Uri.parse(id) }.getOrNull() ?: return null
+        val uri = itemUri(id) ?: return null
         val resolver = context.contentResolver
         var name = uri.lastPathSegment ?: "photo"
         var sz = -1L

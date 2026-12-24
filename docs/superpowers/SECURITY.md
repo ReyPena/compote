@@ -164,10 +164,10 @@ pinning verify block runs on every accept.
 
 1. **No relay / remote access.** Compote is LAN + USB only by design; off-network reachability is a
    deferred feature, not a v1 gap.
-2. **Partial `.part` staging files are kept for a while.** A mid-transfer disconnect intentionally
-   retains the partial (for resume), so partial received file/photo bytes can persist at rest in
-   app-private/container storage. They are purged on Forget, and the Mac also deletes those older
-   than 24 h at launch (findings SF-1). App-sandboxed, only reachable under device compromise (A4).
+2. **`.part` staging files outlive a dropped transfer.** A mid-transfer disconnect intentionally
+   retains the partial (for resume). Android sweeps it at the next launch; the Mac sweeps
+   parts older than 24 hours at launch; both purge on Forget (SF-1). Until then partial received
+   bytes stay in app-private/container storage, only reachable under device compromise (A4).
 3. **Clipboard loop-guard retention.** The last sent/applied clipboard value is held in memory (for
    echo suppression) until session stop/overwrite. In-memory only, never persisted/logged, and the
    live OS pasteboard already holds the same value — no added exposure.
@@ -208,11 +208,11 @@ pinning verify block runs on every accept.
   (`MessageDigest.isEqual`).
 - **At-rest sealing:** Android AES-256-GCM via a non-exportable Android-Keystore key; Mac
   data-protection Keychain + `.completeFileProtection`.
-- **Libraries:** BouncyCastle `bcprov/bcpkix-jdk18on:1.78.1` (cert generation, Android), JDK JSSE
+- **Libraries:** BouncyCastle `bcprov/bcpkix-jdk18on:1.81` (cert generation, Android), JDK JSSE
   (TLS); Apple `swift-crypto` 3.x, `swift-certificates` 1.x, `swift-asn1` 1.x, and
   Security/Network.framework (Mac). protobuf-javalite 4.35.1 / swift-protobuf 1.x. All permissive
   (Apache-2.0 / BSD-3 / MIT-style) — **no GPL/copyleft in shipped code**, and the tree is clean-room
-  (no KDE Connect source). BouncyCastle 1.78.1 is stale (~2024); bump recommended (findings SF-6).
+  (no KDE Connect source).
 
 ---
 

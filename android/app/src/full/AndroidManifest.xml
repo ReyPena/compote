@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- The SMS permissions imply this feature; without it a tablet could not install the app. -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <application>
         <!--

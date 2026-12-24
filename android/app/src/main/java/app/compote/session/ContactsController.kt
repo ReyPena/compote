@@ -47,11 +47,13 @@ public class ContactsController(
     /** The `contacts` capability is enabled (toggle on AND READ_CONTACTS granted). */
     public fun setCapabilityEnabled(on: Boolean) {
         enabled = on
+        if (!on) source.clear()
     }
 
     /** Adopt the live session's send on connect, or clear it (null) on disconnect/drop/teardown. */
     public fun setSession(send: ((Envelope) -> Unit)?) {
         sink = send
+        if (send == null) source.clear()
     }
 
     /** True iff the phone may serve now (capability enabled AND a live session). */
@@ -75,6 +77,7 @@ public class ContactsController(
             val send = sink ?: return@execute
             if (!enabled) return@execute // re-check: a live toggle-off mustn't leak a page
             val rows = runCatching { source.page(ContactQuery(limit, query, after)) }.getOrElse { emptyList() }
+            if (!isActive) return@execute source.clear() // ended during the scan, which just refilled it
             val items = rows.map { contactOf(it) }
             send(contactsListEnvelope(items, nextContactCursor(rows, limit)))
         }

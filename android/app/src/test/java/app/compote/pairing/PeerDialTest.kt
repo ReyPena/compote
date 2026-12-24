@@ -5,6 +5,7 @@ import app.compote.transport.InMemoryTrustStore
 import app.compote.transport.PairingResult
 import app.compote.transport.QrToken
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -83,6 +84,28 @@ class PeerDialTest {
             assertNull("a fingerprint mismatch must NEVER pin over the real socket", store.pinned(token.deviceId))
         } finally {
             responder.close()
+        }
+    }
+
+    /** Pairing by code with a Mac that is already pinned goes straight to a session over this socket. */
+    @Test
+    fun sasDialToAnAlreadyPinnedMacKeepsTheSocketForTheSession() {
+        val phone = phone()
+        val store = InMemoryTrustStore()
+        val mac = TestMacResponder().start()
+        try {
+            val first = PeerDial(phone, store)
+            (first.sas("127.0.0.1", mac.port) as ConnectOutcome.NeedsConfirm).pending.confirm()
+            first.cancel()
+
+            val again = PeerDial(phone, store)
+            assertEquals(ConnectOutcome.Resolved(PairingResult.PINNED), again.sas("127.0.0.1", mac.port))
+            val socket = again.detachSocket()!!
+            assertFalse("the session needs a live socket", socket.isClosed)
+            socket.soTimeout = 100
+            socket.close()
+        } finally {
+            mac.close()
         }
     }
 

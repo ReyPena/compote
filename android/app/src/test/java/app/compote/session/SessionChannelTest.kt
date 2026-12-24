@@ -1,7 +1,9 @@
 package app.compote.session
 
 import app.compote.protocol.gen.Envelope
+import app.compote.protocol.gen.FileChunk
 import app.compote.transport.FrameStream
+import com.google.protobuf.ByteString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -9,11 +11,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /** A plugin that records the last inbound `Battery` envelope it was routed. */
@@ -179,5 +183,71 @@ class SessionChannelTest {
         } finally {
             channel.close(); client.close(); accepted.close()
         }
+    }
+
+    // ---- File chunks: a fast disk must wait for a slow network, not overflow the outbox ---------
+
+    private fun chunk(offset: Long): Envelope = Envelope.newBuilder().setProtocolVersion(1)
+        .setFileChunk(
+            FileChunk.newBuilder().setTransferId("t").setOffset(offset)
+                .setData(ByteString.copyFrom(ByteArray(CHUNK))),
+        ).build()
+
+    private fun fileChannel(socket: Socket, dropped: AtomicBoolean) = SessionChannel(
+        input = socket.getInputStream(),
+        output = socket.getOutputStream(),
+        negotiated = emptySet(),
+        registry = PluginRegistry(),
+        peerDeviceId = "mac-1",
+        onClose = { runCatching { socket.close() } },
+        onDropped = { dropped.set(true) },
+    )
+
+    @Test
+    fun largeFileToASlowPeerDoesNotDropTheSession() {
+        val (client, accepted) = socketPair()
+        val dropped = AtomicBoolean(false)
+        val channel = fileChannel(client, dropped)
+        channel.start()
+        val total = 600
+        val sender = Thread {
+            runCatching { for (i in 0 until total) channel.sendFileFrame(chunk(i * CHUNK.toLong())) }
+        }.apply { isDaemon = true; start() }
+        try {
+            Thread.sleep(500) // the peer reads nothing yet; the sender must wait instead of overflowing
+            assertFalse("a slow peer is not a dead peer", dropped.get())
+            for (i in 0 until total) {
+                assertEquals(i * CHUNK.toLong(), FrameStream.read(accepted.getInputStream())!!.fileChunk.offset)
+            }
+            assertTrue(channel.isOpen)
+        } finally {
+            channel.close(); sender.join(2_000); client.close(); accepted.close()
+        }
+    }
+
+    @Test
+    fun closeWakesAFileSenderWaitingForRoom() {
+        val (client, accepted) = socketPair()
+        val dropped = AtomicBoolean(false)
+        val channel = fileChannel(client, dropped)
+        channel.start()
+        val failures = CountDownLatch(2)
+        repeat(2) {
+            Thread {
+                try {
+                    while (true) channel.sendFileFrame(chunk(0))
+                } catch (_: IOException) {
+                    failures.countDown()
+                }
+            }.apply { isDaemon = true; start() }
+        }
+        Thread.sleep(500) // both senders are parked by now: nobody reads the other end
+        channel.close()
+        assertTrue("every waiting sender must fail, not hang", failures.await(5, TimeUnit.SECONDS))
+        client.close(); accepted.close()
+    }
+
+    private companion object {
+        const val CHUNK = 64 * 1024
     }
 }

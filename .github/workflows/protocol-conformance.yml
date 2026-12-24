@@ -27,6 +27,22 @@ jobs:
       - name: Run JVM conformance
         run: cd android && ./gradlew :core:protocol:test
 
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Unit tests, lint and the no-SMS gate for both flavors
+        run: |
+          cd android && ./gradlew --continue \
+            :core:session:test :core:transport:test \
+            :app:testFullDebugUnitTest :app:testPlayDebugUnitTest \
+            :app:lintFullDebug :app:lintPlayDebug \
+            :app:verifyPlayDebugHasNoSms
+
   swift:
     runs-on: macos-15
     steps:

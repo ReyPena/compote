@@ -2,6 +2,10 @@ package app.compote.pairing
 
 import android.app.Application
 import android.os.Looper
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ApplicationProvider
 import app.compote.session.ClipboardBridge
 import app.compote.session.ConnectionState
@@ -11,6 +15,7 @@ import app.compote.session.NotificationBridge
 import app.compote.session.PhotoBridge
 import app.compote.session.ToggleableCapability
 import app.compote.transport.DeviceIdentity
+import app.compote.transport.FileTrustStore
 import app.compote.transport.QrToken
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -23,6 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import java.io.File
 import java.time.Duration
 
 /**
@@ -286,6 +292,105 @@ class PairingViewModelTest {
             assertEquals(ConnectionState.PAIRED_OFFLINE, vm.connectionState)
         } finally {
             mac.close()
+        }
+    }
+
+    @Test
+    fun macPairedByAddressIsRememberedReconnectsAndIsUnpinnedByForget() {
+        val mac = TestMacResponder().start()
+        try {
+            val vm = newVm()
+            vm.onConnectByAddress("127.0.0.1:${mac.port}")
+            await { vm.screen == PairingScreen.SAS_CONFIRM }
+            vm.onConfirm()
+            await { vm.connectionState == ConnectionState.CONNECTED }
+            assertEquals("the Mac must be remembered", 1, vm.knownDeviceRows.size)
+
+            vm.onDisconnect()
+            idle()
+            vm.onReconnect()
+            await { vm.connectionState == ConnectionState.CONNECTED }
+            assertEquals(ConnectionState.CONNECTED, vm.connectionState)
+
+            val pins = FileTrustStore(File(app().filesDir, "trust"))
+            assertNotNull(pins.pinned(mac.deviceId))
+            vm.onForget()
+            await { FileTrustStore(File(app().filesDir, "trust")).pinned(mac.deviceId) == null }
+            assertNull(
+                "Forget must remove the pin",
+                FileTrustStore(File(app().filesDir, "trust")).pinned(mac.deviceId),
+            )
+        } finally {
+            mac.close()
+        }
+    }
+
+    @Test
+    fun cancelWhileWaitingForTheMacLetsTheNextPairingStart() {
+        val silent = TestMacResponder(autoConfirm = false).start()
+        val mac = TestMacResponder().start()
+        try {
+            val vm = newVm()
+            vm.onDeviceTapped(FoundDevice("Silent", "on net", "127.0.0.1", silent.port, silent.deviceId))
+            await { vm.screen == PairingScreen.SAS_CONFIRM }
+            vm.onConfirm()
+            assertEquals(PairingScreen.WAITING, vm.screen)
+            Thread.sleep(200) // the io thread is now blocked reading the Mac's answer
+            vm.onBackToWelcome()
+
+            vm.onDeviceTapped(FoundDevice("Mac", "on net", "127.0.0.1", mac.port, mac.deviceId))
+            await(5_000) { vm.screen == PairingScreen.SAS_CONFIRM }
+            assertEquals(PairingScreen.SAS_CONFIRM, vm.screen)
+            vm.onBackToWelcome()
+        } finally {
+            silent.close(); mac.close()
+        }
+    }
+
+    @Test
+    fun dropOfAnOldSessionDoesNotDisturbTheNewOne() {
+        val mac = TestMacResponder().start()
+        try {
+            val vm = newVm()
+            vm.onDeviceTapped(FoundDevice("Mac", "on net", "127.0.0.1", mac.port, mac.deviceId))
+            await { vm.screen == PairingScreen.SAS_CONFIRM }
+            vm.onConfirm()
+            await { vm.connectionState == ConnectionState.CONNECTED }
+
+            // The drop is reported to a busy main thread, which first handles Disconnect + Reconnect.
+            mac.dropConnections()
+            Thread.sleep(500)
+            vm.onDisconnect()
+            vm.onReconnect()
+            await { vm.connectionState == ConnectionState.CONNECTED }
+            assertEquals(2, mac.acceptedCount)
+
+            advance(3_100) // where the stale drop would have fired its own reconnect
+            Thread.sleep(500)
+            assertEquals("the old drop must not dial again", 2, mac.acceptedCount)
+        } finally {
+            mac.close()
+        }
+    }
+
+    @Test
+    fun clearingTheViewModelDoesNotBlockTheMainThread() {
+        val silent = TestMacResponder(autoConfirm = false).start()
+        try {
+            val vm = newVm()
+            val owner = ViewModelStore()
+            ViewModelProvider(owner, viewModelFactory { initializer { vm } })[PairingViewModel::class.java]
+            vm.onDeviceTapped(FoundDevice("Silent", "on net", "127.0.0.1", silent.port, silent.deviceId))
+            await { vm.screen == PairingScreen.SAS_CONFIRM }
+            vm.onConfirm()
+            Thread.sleep(200) // the io thread is now blocked reading the Mac's answer
+
+            val start = System.nanoTime()
+            owner.clear()
+            val elapsedMs = (System.nanoTime() - start) / 1_000_000
+            assertTrue("onCleared runs on main and must not wait for io (was $elapsedMs ms)", elapsedMs < 1_000)
+        } finally {
+            silent.close()
         }
     }
 

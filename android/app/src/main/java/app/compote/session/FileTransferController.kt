@@ -110,7 +110,11 @@ public class FileTransferController(
         if (id.isEmpty()) return
         val active = channels[id]
         when {
-            active != null -> active.channel.enqueue(env)
+            active != null -> {
+                // A FileSender stops reading once its offer is accepted, so it polls this flag instead.
+                if (env.hasFileCancel()) active.senderCancel.set(true)
+                active.channel.enqueue(env)
+            }
             env.hasFileOffer() -> startReceive(env)
             else -> Unit // a stray frame for an unknown/finished transfer — ignore (forward-compatible)
         }
@@ -130,6 +134,7 @@ public class FileTransferController(
         channel.enqueue(offerEnv) // seed: the engine reads the offer first
         val active = Active(channel, offer.mime)
         register(active, FileTransferInfo(id, FileName.sanitize(offer.name), FileDirection.INCOMING, 0, offer.size, FileStatus.ACTIVE))
+        if (sink !== send) channel.poison() // the session ended before setSession() could see this one
         val submitted = runCatching {
             executor.execute {
                 val result = runCatching {
@@ -153,8 +158,14 @@ public class FileTransferController(
         }
     }
 
-    private fun finishReceive(id: String, active: Active, result: TransferResult) {
+    /** The engine is done with [id]: forget it, and release a reader still waiting to hand it a frame. */
+    private fun retire(id: String, active: Active) {
         channels.remove(id)
+        active.channel.poison()
+    }
+
+    private fun finishReceive(id: String, active: Active, result: TransferResult) {
+        retire(id, active)
         when (result) {
             is TransferResult.Completed -> {
                 val path = result.path
@@ -212,6 +223,7 @@ public class FileTransferController(
         val channel = QueueFrameChannel { env -> (sink ?: throw java.io.IOException("no session")).invoke(env) }
         val active = Active(channel, source.mime)
         register(active, FileTransferInfo(id, name, FileDirection.OUTGOING, 0, source.size, FileStatus.ACTIVE))
+        if (sink !== send) channel.poison() // the session ended before setSession() could see this one
         val submitted = runCatching {
             executor.execute {
                 val staged: Path = try {
@@ -233,7 +245,7 @@ public class FileTransferController(
                     )
                 }.getOrElse { TransferResult.Failed("send error") }
                 runCatching { Files.deleteIfExists(staged) }
-                channels.remove(id)
+                retire(id, active)
                 when (result) {
                     is TransferResult.Completed -> update(id) { it.copy(bytes = it.total, status = FileStatus.COMPLETED) }
                     is TransferResult.Cancelled -> update(id) { it.copy(status = FileStatus.CANCELLED) }
@@ -268,7 +280,7 @@ public class FileTransferController(
         val active = channels[id] ?: return
         sink?.invoke(cancelEnvelope(id, "cancelled by user"))
         active.senderCancel.set(true)
-        active.channel.enqueue(cancelEnvelope(id, "cancelled locally"))
+        active.channel.cancelWith(cancelEnvelope(id, "cancelled locally"))
     }
 
     // ---- snapshot / progress plumbing ----------------------------------------------------------

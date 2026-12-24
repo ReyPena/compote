@@ -39,6 +39,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:theme="@style/Theme.Compote">
         <activity
             android:name=".MainActivity"
@@ -52,13 +53,15 @@
 
         <!-- Share target (Files capability): another app's Share sheet → send the shared file(s) to
              the paired Mac over the live session. UI-less; brings MainActivity forward for progress.
-             Gated at runtime on files-enabled + connected (ShareReceiverActivity / FileTransferBridge). -->
+             Gated at runtime on files-enabled + connected (ShareReceiverActivity / FileTransferBridge).
+             Translucent, not Theme.NoDisplay: Android crashes a NoDisplay activity that is still open
+             after onResume, and this one stays open while it reads the shared files. -->
         <activity
             android:name=".ShareReceiverActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"
-            android:theme="@android:style/Theme.NoDisplay"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:label="Send to Mac (Compote)">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

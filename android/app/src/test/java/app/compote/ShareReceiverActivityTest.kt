@@ -1,14 +1,19 @@
 package app.compote
 
+import android.content.Context
 import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
 import app.compote.session.FileSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -74,5 +79,27 @@ class ShareReceiverActivityTest {
         // close() after hand-off is a no-op — the streamer owns the descriptor now.
         src.close()
         assertFalse("close must not touch a handed-off stream", closed.get())
+    }
+
+    /**
+     * Android kills a `Theme.NoDisplay` activity that is still running after onResume with an
+     * IllegalStateException, and this one stays up while it opens the shared files.
+     */
+    @Test
+    fun shareActivityDoesNotUseTheNoDisplayTheme() {
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        val activity = manifest.substringAfter("android:name=\".ShareReceiverActivity\"").substringBefore(">")
+        assertTrue(activity.contains("android:theme="))
+        assertFalse(activity.contains("Theme.NoDisplay"))
+    }
+
+    /** A `file://` URI would be opened with OUR access, so another app could name our private files. */
+    @Test
+    fun onlyContentUrisAreOpened() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val secret = File(context.filesDir, "secret").apply { writeText("private") }
+        assertThrows(IOException::class.java) {
+            ShareReceiverActivity.eagerSource(context.contentResolver, Uri.fromFile(secret)).close()
+        }
     }
 }

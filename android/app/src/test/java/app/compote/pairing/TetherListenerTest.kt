@@ -109,9 +109,11 @@ class TetherListenerTest {
         val phoneStore = InMemoryTrustStore().apply { pin(mac.deviceId, mac.certificate) }
         val macStore = InMemoryTrustStore().apply { pin(phone.deviceId, phone.certificate) }
         val adopted = CompletableFuture<Session>()
+        val readTimeout = CompletableFuture<Int>()
 
         val listener = TetherListener(phone, phoneStore, phoneId, bindAddress = "127.0.0.1",
             port = 0) { s, session ->
+            readTimeout.complete(s.soTimeout)
             adopted.complete(session)
             runCatching { s.close() }
         }
@@ -125,6 +127,8 @@ class TetherListenerTest {
 
             val session = adopted.get(5, TimeUnit.SECONDS)
             assertEquals(mac.deviceId, session.peer.deviceId)
+            // An endless read would keep showing "Connected" after the Mac goes away without a close.
+            assertEquals(PeerDial.SESSION_READ_IDLE_MS, readTimeout.get())
             // Capabilities are negotiated by the SAME Handshake as Wi-Fi — identical result.
             assertTrue("battery must negotiate", "compote.battery" in session.negotiated)
             assertTrue("pairing control must negotiate", "compote.pairing" in session.negotiated)
