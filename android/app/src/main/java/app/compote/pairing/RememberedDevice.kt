@@ -3,6 +3,8 @@ package app.compote.pairing
 import android.content.Context
 import app.compote.session.ConnectionState
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * A remembered (paired) peer, persisted so a relaunch can show the device immediately — its friendly
@@ -153,7 +155,10 @@ class RememberedDeviceStore(private val file: File) {
     @Synchronized
     fun save(device: RememberedDevice) {
         file.parentFile?.mkdirs()
-        file.writeText(encodeRememberedDevice(device))
+        // Replace the file in one step: a crash mid-write would forget the Mac.
+        val tmp = File(file.path + ".tmp")
+        tmp.writeText(encodeRememberedDevice(device))
+        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
 
     @Synchronized

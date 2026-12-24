@@ -9,6 +9,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Steady-state / remembered-device proofs (task §1–3). The launch-routing decision, the offline
@@ -137,5 +138,20 @@ class RememberedDeviceStoreTest {
         assertTrue(showReconnect(ConnectionState.OFFLINE))
         assertFalse(showReconnect(ConnectionState.CONNECTED))
         assertFalse(showReconnect(ConnectionState.CONNECTING))
+    }
+
+    /** A crash while saving must leave the previous record, so the file is replaced, not rewritten. */
+    @Test fun saveReplacesTheFileInsteadOfRewritingIt() {
+        val dir = tmp.newFolder("atomic")
+        val store = RememberedDeviceStore(File(dir, "remembered_device"))
+        store.save(remembered)
+        val link = Files.createLink(tmp.root.toPath().resolve("old"), File(dir, "remembered_device").toPath())
+        val before = link.toFile().readText()
+
+        store.save(remembered.copy(displayName = "Renamed"))
+
+        assertEquals(before, link.toFile().readText())
+        assertEquals("Renamed", store.load()!!.displayName)
+        assertEquals(listOf("remembered_device"), dir.list()!!.toList())
     }
 }
