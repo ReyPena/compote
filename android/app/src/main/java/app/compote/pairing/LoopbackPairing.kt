@@ -231,10 +231,16 @@ class LoopbackPairing(
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         responderThread?.interrupt()
-        runCatching { initiatorSocket?.close() }
-        runCatching { acceptedSocket?.close() }
+        closeQuietly(initiatorSocket)
+        closeQuietly(acceptedSocket)
         runCatching { serverSocket?.close() }
         responderThread?.let { t -> runCatching { t.join(2000) } }
         responderThread = null
+    }
+
+    /** A TLS close waits for the peer's `close_notify` up to `soTimeout` (120 s here): bound it first. */
+    private fun closeQuietly(socket: SSLSocket?) {
+        runCatching { socket?.soTimeout = PeerDial.CLOSE_TIMEOUT_MS }
+        runCatching { socket?.close() }
     }
 }
