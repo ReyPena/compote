@@ -15,6 +15,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Cross-language file-transfer engine (JVM side) — see PROTOCOL.md §8.7. Byte-for-byte
@@ -72,7 +73,10 @@ fun interface TransferProgress {
  * empty / dot-only names. The result is never a path — always a single path segment.
  */
 object FileName {
-    /** Basename cap: keeps name + the `.<sha16>.part` suffix well under NAME_MAX (255) on all targets. */
+    /**
+     * Basename cap in UTF-8 BYTES (what NAME_MAX counts, not chars): keeps name + the `.<sha16>.part`
+     * suffix well under NAME_MAX (255) on all targets.
+     */
     private const val MAX_BASENAME = 200
 
     fun sanitize(raw: String): String {
@@ -84,17 +88,33 @@ object FileName {
         return capLength(name, MAX_BASENAME)
     }
 
-    /** Bounds an over-long basename to [max] chars, truncating the stem and preserving the extension. */
+    /** Bounds an over-long basename to [max] bytes, truncating the stem and preserving the extension. */
     private fun capLength(name: String, max: Int): String {
-        if (name.length <= max) return name
+        if (utf8Size(name) <= max) return name
         val dot = name.lastIndexOf('.')
         // Only treat a trailing dot as an extension if it is real (present, not leading) and short enough
         // to leave room for at least one stem char.
         if (dot > 0) {
             val ext = name.substring(dot) // includes the dot
-            if (ext.length < max) return name.substring(0, max - ext.length) + ext
+            val extSize = utf8Size(ext)
+            if (extSize < max) return takeUtf8(name.substring(0, dot), max - extSize) + ext
         }
-        return name.substring(0, max)
+        return takeUtf8(name, max)
+    }
+
+    private fun utf8Size(s: String): Int = s.toByteArray(Charsets.UTF_8).size
+
+    /** The longest prefix of [s] that encodes to at most [max] bytes, never splitting a surrogate pair. */
+    private fun takeUtf8(s: String, max: Int): String {
+        var end = 0
+        var bytes = 0
+        while (end < s.length) {
+            val next = end + Character.charCount(s.codePointAt(end))
+            bytes += utf8Size(s.substring(end, next))
+            if (bytes > max) break
+            end = next
+        }
+        return s.substring(0, end)
     }
 }
 
@@ -175,7 +195,11 @@ object FileSender {
                     }
                     val toRead = minOf(chunkSize.toLong(), size - offset).toInt()
                     val n = raf.read(buf, 0, toRead)
-                    if (n <= 0) break
+                    if (n <= 0) {
+                        // The source shrank after we hashed it: the peer can never verify this file.
+                        channel.send(cancelEnv(transferId, "source changed"))
+                        return TransferResult.Failed("source truncated at $offset of $size")
+                    }
                     channel.send(
                         env {
                             setFileChunk(
@@ -200,6 +224,9 @@ object FileSender {
 
 /** Receives one file into [destDir] via a temp part + atomic rename; SHA-256 verified end-to-end. */
 object FileReceiver {
+    /** Parts being written right now, so two receives of the same file never share one. */
+    private val partsInUse: MutableSet<Path> = ConcurrentHashMap.newKeySet()
+
     /**
      * Blocks driving the whole receive over [channel]. [accept] gates the incoming offer (return
      * false to decline -> sends FileCancel). Writes into `tempDir/<name>.<sha[:16]>.part`, resumes
@@ -228,8 +255,36 @@ object FileReceiver {
         val sha = offer.sha256.toByteArray()
         Files.createDirectories(tempDir)
         Files.createDirectories(destDir)
-        val part = tempDir.resolve("$safeName.${sha.toHex().take(16)}.part")
+        val partStem = "$safeName.${sha.toHex().take(16)}."
+        val resumable = tempDir.resolve("${partStem}part")
+        if (!partsInUse.add(resumable)) {
+            // The same file is already arriving: give this copy its own part. It cannot be found again
+            // for a resume, so it never outlives this call.
+            val own = Files.createTempFile(tempDir, partStem, ".part")
+            try {
+                return receiveInto(own, channel, offer, safeName, sha, destDir, progress)
+            } finally {
+                Files.deleteIfExists(own)
+            }
+        }
+        try {
+            return receiveInto(resumable, channel, offer, safeName, sha, destDir, progress)
+        } finally {
+            partsInUse.remove(resumable)
+        }
+    }
 
+    /** The receive itself, once the offer is accepted and [part] is exclusively ours. */
+    private fun receiveInto(
+        part: Path,
+        channel: FrameChannel,
+        offer: FileOffer,
+        safeName: String,
+        sha: ByteArray,
+        destDir: Path,
+        progress: TransferProgress,
+    ): TransferResult {
+        val transferId = offer.transferId
         // Resume offset: the length of a matching part (same name + same sha), 0..size; else fresh.
         var resumeOffset = 0L
         if (Files.exists(part)) {

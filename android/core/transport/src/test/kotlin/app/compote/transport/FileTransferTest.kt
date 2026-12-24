@@ -1,7 +1,9 @@
 package app.compote.transport
 
 import app.compote.protocol.gen.Envelope
+import app.compote.protocol.gen.FileAccept
 import app.compote.protocol.gen.FileChunk
+import app.compote.protocol.gen.FileComplete
 import app.compote.protocol.gen.FileOffer
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -17,6 +19,7 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
@@ -60,6 +63,97 @@ class FileTransferTest {
         // No-extension over-long name is still bounded.
         val noExt = FileName.sanitize("b".repeat(400))
         assertTrue(noExt.length <= 200, "no-ext name must be bounded, was ${noExt.length}")
+    }
+
+    @Test
+    fun sanitizeCapsMultiByteNamesByEncodedLength() {
+        // NAME_MAX counts UTF-8 BYTES: 120 CJK chars are 360 bytes, which no filesystem accepts.
+        for (raw in listOf("\u5199".repeat(120) + ".jpg", "\uD83D\uDE00".repeat(80) + ".jpg", "\u5199".repeat(120))) {
+            val result = FileName.sanitize(raw)
+            val onDisk = "$result.0123456789abcdef.part".toByteArray(Charsets.UTF_8)
+            assertTrue(onDisk.size <= 255, "part name must fit NAME_MAX, was ${onDisk.size}")
+            assertEquals(raw.endsWith(".jpg"), result.endsWith(".jpg"))
+            // A cut in the middle of a surrogate pair would not survive an encode/decode round trip.
+            assertEquals(result, String(result.toByteArray(Charsets.UTF_8), Charsets.UTF_8))
+        }
+    }
+
+    // ---- Source shrinks after the offer: never report a truncated send as complete -------------
+
+    @Test
+    fun sourceTruncatedAfterOfferFailsAndCancels(@TempDir tmp: Path) {
+        val src = tmp.resolve("src.bin")
+        Files.write(src, Random(21).nextBytes(200 * 1024))
+        val sent = ArrayList<Envelope>()
+        val channel = object : FrameChannel {
+            override fun send(env: Envelope) { sent.add(env) }
+            override fun receive(): Envelope {
+                Files.write(src, ByteArray(70 * 1024)) // shrinks between the offer and the stream
+                return Envelope.newBuilder().setFileAccept(FileAccept.newBuilder().setTransferId("t")).build()
+            }
+        }
+
+        val result = FileSender.send(channel, src, transferId = "t")
+
+        assertInstanceOf(TransferResult.Failed::class.java, result)
+        assertTrue(sent.last().hasFileCancel(), "the peer must be told to drop its part")
+        assertFalse(sent.any { it.hasFileComplete() })
+    }
+
+    // ---- The same file offered twice at once: the two receives must not share a part -----------
+
+    @Test
+    fun concurrentReceivesOfTheSameFileDoNotCorruptEachOther(@TempDir tmp: Path) {
+        val chunk = 64 * 1024
+        val payload = Random(22).nextBytes(3 * chunk)
+        val offer = offerEnv("a", "same.bin", payload.size.toLong(), sha256(payload))
+        val destDir = tmp.resolve("dest")
+        val tempDir = tmp.resolve("scratch")
+        val exec = Executors.newFixedThreadPool(2)
+        try {
+            val aIn = LinkedBlockingQueue<Envelope>()
+            val aProgress = LinkedBlockingQueue<Long>()
+            fun awaitA(bytes: Long) { while (aProgress.poll(5, TimeUnit.SECONDS)!! < bytes) Unit }
+            val a = exec.submit<TransferResult> {
+                FileReceiver.receive(queueChannel(aIn), destDir, tempDir, progress = { b, _ -> aProgress.put(b) })
+            }
+            aIn.put(offer)
+            aIn.put(chunkEnv("a", 0, payload, 0, chunk))
+            awaitA(chunk.toLong())
+
+            // B starts while A is mid-file, and A advances between B's resume decision and B's first write.
+            val bIn = LinkedBlockingQueue<Envelope>()
+            val bAccepted = CompletableFuture<Long>()
+            val b = exec.submit<TransferResult> {
+                FileReceiver.receive(
+                    queueChannel(bIn) { env ->
+                        if (env.hasFileAccept()) {
+                            aIn.put(chunkEnv("a", chunk.toLong(), payload, chunk, chunk))
+                            awaitA(2L * chunk)
+                            bAccepted.complete(env.fileAccept.resumeOffset)
+                        }
+                    },
+                    destDir, tempDir,
+                )
+            }
+            bIn.put(offer)
+            var off = bAccepted.get(10, TimeUnit.SECONDS)
+            aIn.put(chunkEnv("a", 2L * chunk, payload, 2 * chunk, chunk))
+            aIn.put(Envelope.newBuilder().setFileComplete(FileComplete.newBuilder().setTransferId("a")).build())
+            val first = assertInstanceOf(TransferResult.Completed::class.java, a.get(10, TimeUnit.SECONDS))
+            assertArrayEquals(payload, Files.readAllBytes(first.path!!))
+
+            while (off < payload.size) {
+                bIn.put(chunkEnv("a", off, payload, off.toInt(), chunk))
+                off += chunk
+            }
+            bIn.put(Envelope.newBuilder().setFileComplete(FileComplete.newBuilder().setTransferId("a")).build())
+            val second = assertInstanceOf(TransferResult.Completed::class.java, b.get(10, TimeUnit.SECONDS))
+            assertArrayEquals(payload, Files.readAllBytes(second.path!!))
+            assertEquals(0, Files.list(tempDir).use { it.count() }, "no part may be left behind")
+        } finally {
+            exec.shutdownNow()
+        }
     }
 
     // ---- Overflow: chunks summing past the offered size must fail + delete the part -------------
@@ -309,6 +403,12 @@ class FileTransferTest {
     }
 
     private fun asyncReceive(destDir: Path, tempDir: Path) = DeferredReceive(destDir, tempDir)
+
+    private fun queueChannel(inbound: LinkedBlockingQueue<Envelope>, onSend: (Envelope) -> Unit = {}) =
+        object : FrameChannel {
+            override fun send(env: Envelope) = onSend(env)
+            override fun receive(): Envelope? = inbound.take()
+        }
 
     /** A [FrameChannel] backed by piped streams; closeOut() simulates a connection drop. */
     private class PipeChannel(private val inp: PipedInputStream, private val out: PipedOutputStream) : FrameChannel {
