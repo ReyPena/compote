@@ -28,6 +28,10 @@ class FakeCursorProvider : ContentProvider() {
     var queryCount: Int = 0
         private set
 
+    /** The sort of the latest [query]; the real provider would apply it, this fake only records it. */
+    var lastSortOrder: String? = null
+        private set
+
     fun put(uri: Uri, cursor: Cursor) = apply { byUri[uri.toString()] = { cursor } }
 
     /** Register a FRESH cursor per query (needed when a reader re-queries the same URI, e.g. SMS unread). */
@@ -44,6 +48,7 @@ class FakeCursorProvider : ContentProvider() {
         sortOrder: String?,
     ): Cursor? {
         queryCount++
+        lastSortOrder = sortOrder
         return (byUri[uri.toString()] ?: fallback)?.invoke()
     }
 
