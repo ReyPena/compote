@@ -103,6 +103,8 @@ final class OnboardingModel {
     /// here so a Disconnect / Forget / reconnect can tear it down and rebuild it. `@ObservationIgnored`:
     /// it is imperative session plumbing, not observable UI state.
     @ObservationIgnored private var liveSession: LiveSession?
+    /// Changes whenever `liveSession` does, so callbacks still queued by an old session are dropped.
+    @ObservationIgnored private var sessionGeneration = 0
 
     /// The link the current live session is running over (Wi-Fi = the inbound responder path; USB = a
     /// pinned dial to the tether gateway). Tracked so a Wi-Fi session can prefer/switch to USB and so
@@ -201,6 +203,9 @@ final class OnboardingModel {
     @ObservationIgnored
     private(set) lazy var loopback = LoopbackController(
         appDevice: identity ?? ((try? DeviceIdentity.generate()) ?? loopbackFallbackIdentity()))
+
+    /// The current pairing attempt is the loopback demo, not a real phone.
+    @ObservationIgnored private var usingLoopback = false
 
     private func loopbackFallbackIdentity() -> DeviceIdentity {
         // Unreachable in practice (generate never fails on a supported OS); keeps `lazy` total.
@@ -327,6 +332,9 @@ final class OnboardingModel {
             let reconnecting = self.step == .connected && !self.userDisconnected
             guard self.step == .showCode || reconnecting else { session.teardown(); return }
             if self.step == .showCode { self.step = .pairing }   // reconnect stays on the Connected screen
+            #if DEBUG
+            self.usingLoopback = false
+            #endif
             self.pairing.start(session)
         }
     }
@@ -373,67 +381,44 @@ final class OnboardingModel {
     }
 
     private func startLiveSession(_ channel: LiveChannel?) {
-        liveSession?.end()
-        liveSession = nil
-        clipboardSync.stop()   // no clipboard sync until a fresh CapabilityUpdate re-enables it.
-        fileTransfers.detach()   // and no file transfers until a session + the files capability.
-        photoGallery.detach()    // and no gallery browsing until a session + the photos capability.
-        messages.detach()        // and no messaging until a session + the messages capability.
-        contacts.detach()        // and no contacts browsing until a session + the contacts capability.
+        endLiveSession()   // the plugins stay off until the new session's CapabilityUpdate.
         guard let channel else { return }   // loopback / channel-less reconnect: connected, no live loop.
+        let generation = sessionGeneration
+        // Every callback reaches the model through here: in arrival order, and only while its session
+        // is still the current one. A frame or drop of a replaced session must not touch the new one.
+        let onMain: @Sendable (@escaping @MainActor @Sendable (OnboardingModel) -> Void) -> Void = { [weak self] body in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.sessionGeneration == generation else { return }
+                    body(self)
+                }
+            }
+        }
         let session = LiveSession(
             channel: channel,
-            onBattery: { [weak self] reading in
-                Task { @MainActor in self?.appState?.updateBattery(reading) }
-            },
-            onCapabilities: { [weak self] caps in
-                Task { @MainActor in self?.applyCapabilities(caps) }
-            },
-            onNotification: { [weak self] notification in
-                Task { @MainActor in self?.handleMirroredNotification(notification) }
-            },
-            onNotificationRemoved: { [weak self] key in
-                Task { @MainActor in self?.handleNotificationRemoved(key: key) }
-            },
-            onClipboard: { [weak self] text, _ in
-                Task { @MainActor in self?.handleInboundClipboard(text: text) }
-            },
+            onBattery: { reading in onMain { $0.appState?.updateBattery(reading) } },
+            onCapabilities: { caps in onMain { $0.applyCapabilities(caps) } },
+            onNotification: { notification in onMain { $0.handleMirroredNotification(notification) } },
+            onNotificationRemoved: { key in onMain { $0.handleNotificationRemoved(key: key) } },
+            onClipboard: { text, _ in onMain { $0.handleInboundClipboard(text: text) } },
             // File frames route straight into the service off-main, in order (never a per-chunk main
             // hop, which could reorder). Gating + destination/size policy live in the service. A photo
             // download's answering `FileOffer` (§8.8) rides this same receiver — no separate path.
             onFileFrame: { [fileTransfers] env in fileTransfers.handleInboundFrame(env) },
             // Photos frames (§8.8) feed the gallery grid on the main actor. Names/ids are never logged.
-            onPhotoListing: { [weak self] listing in
-                Task { @MainActor in self?.photoGallery.applyListing(listing) }
-            },
-            onPhotoThumbnail: { [weak self] thumb in
-                Task { @MainActor in self?.photoGallery.applyThumbnail(thumb) }
-            },
+            onPhotoListing: { listing in onMain { $0.photoGallery.applyListing(listing) } },
+            onPhotoThumbnail: { thumb in onMain { $0.photoGallery.applyThumbnail(thumb) } },
             // Messages frames (§8.9) feed the messages model on the main actor. Bodies/addresses are
             // never logged; held in memory only.
-            onSmsConversationList: { [weak self] list in
-                Task { @MainActor in self?.messages.applyConversationList(list) }
-            },
-            onSmsThread: { [weak self] thread in
-                Task { @MainActor in self?.messages.applyThread(thread) }
-            },
-            onSmsSendResult: { [weak self] result in
-                Task { @MainActor in self?.messages.applySendResult(result) }
-            },
-            onSmsIncoming: { [weak self] incoming in
-                Task { @MainActor in self?.messages.applyIncoming(incoming) }
-            },
+            onSmsConversationList: { list in onMain { $0.messages.applyConversationList(list) } },
+            onSmsThread: { thread in onMain { $0.messages.applyThread(thread) } },
+            onSmsSendResult: { result in onMain { $0.messages.applySendResult(result) } },
+            onSmsIncoming: { incoming in onMain { $0.messages.applyIncoming(incoming) } },
             // Contacts frames (§8.10) feed the contacts model on the main actor. Names/numbers/emails
             // are never logged; held in memory only.
-            onContactsList: { [weak self] list in
-                Task { @MainActor in self?.contacts.applyContactsList(list) }
-            },
-            onContactDetail: { [weak self] detail in
-                Task { @MainActor in self?.contacts.applyContactDetail(detail) }
-            },
-            onDrop: { [weak self] in
-                Task { @MainActor in self?.sessionDropped() }
-            })
+            onContactsList: { list in onMain { $0.contacts.applyContactsList(list) } },
+            onContactDetail: { detail in onMain { $0.contacts.applyContactDetail(detail) } },
+            onDrop: { onMain { $0.sessionDropped() } })
         liveSession = session
         fileTransfers.attach(sender: session)   // bind the outbound seam; `files` gate applied on update.
         photoGallery.attach(requester: session)   // bind the photos seam; `photos` gate applied on update.
@@ -556,25 +541,10 @@ final class OnboardingModel {
     /// Whether a file can be sent right now (live session + `files` capability enabled).
     var canSendFiles: Bool { appState?.filesEnabled == true && liveSession != nil }
 
-    /// A liveness drop (transport failed / idle timeout / EOF): flip to paired-offline but keep the
-    /// pin + device info. Auto-reconnect stays enabled, so the phone reappearing re-links.
-    private func sessionDropped() {
-        liveSession = nil
-        activeTransport = nil   // no live session → the coordinator may dial USB again on the next link event.
-        clipboardSync.stop()
-        fileTransfers.detach()   // any in-flight transfer unwinds as interrupted (part retained for resume).
-        photoGallery.detach()    // drop the in-memory listing/thumbnails (privacy).
-        messages.detach()        // drop the in-memory conversations/threads/bodies (privacy).
-        contacts.detach()        // drop the in-memory contact book (privacy).
-        appState?.peerWentOffline()
-    }
-
-    /// **Disconnect** (from the Connected screen's confirm dialog): end the live session and stay
-    /// paired-offline; suppress auto-reconnect until the user asks. Does NOT unpair.
-    func disconnect() {
-        userDisconnected = true
-        usbConnectivity.cancelInFlight()   // an in-flight USB dial must NOT resurrect this Disconnect.
-        activeTransport = nil
+    /// Ends the live session, if any, and everything bound to it. The gallery, messages and contacts
+    /// models drop their in-memory content (privacy); a running file transfer ends as interrupted.
+    private func endLiveSession() {
+        sessionGeneration += 1
         liveSession?.end()
         liveSession = nil
         clipboardSync.stop()
@@ -582,6 +552,24 @@ final class OnboardingModel {
         photoGallery.detach()
         messages.detach()
         contacts.detach()
+    }
+
+    /// A liveness drop (transport failed / idle timeout / EOF): flip to paired-offline but keep the
+    /// pin + device info. Auto-reconnect stays enabled, so the phone reappearing re-links.
+    private func sessionDropped() {
+        activeTransport = nil   // no live session → the coordinator may dial USB again on the next link event.
+        endLiveSession()
+        appState?.peerWentOffline()
+    }
+
+    /// **Disconnect** (from the Connected screen's confirm dialog): end the live session and stay
+    /// paired-offline; suppress auto-reconnect until the user asks. Does NOT unpair.
+    func disconnect() {
+        userDisconnected = true
+        usbConnectivity.cancelInFlight()   // an in-flight USB dial must NOT resurrect this Disconnect…
+        pairing.cancel()                   // …and neither may a Wi-Fi reconnect.
+        activeTransport = nil
+        endLiveSession()
         appState?.peerWentOffline()
     }
 
@@ -603,14 +591,8 @@ final class OnboardingModel {
         reconnectTimeoutTask = nil
         usbConnectivity.cancelInFlight()   // no USB re-adopt after unpair.
         activeTransport = nil
-        liveSession?.end()
-        liveSession = nil
-        clipboardSync.stop()
-        fileTransfers.detach()
+        endLiveSession()
         fileTransfers.purgePartials()   // SF-1: peer gone — no resume across a re-pair; purge partials now.
-        photoGallery.detach()
-        messages.detach()
-        contacts.detach()
         transferClearTask?.cancel()
         transferClearTask = nil
         pairing.cancel()
@@ -650,6 +632,7 @@ final class OnboardingModel {
     /// IDENTITY_CHANGED / QR so every responder screen is reachable for verification.
     func startLoopbackPairing(_ scenario: LoopbackPairingSession.Scenario) {
         step = .pairing
+        usingLoopback = true
         pairing.start(loopback.session(scenario))
     }
     #endif
@@ -657,11 +640,17 @@ final class OnboardingModel {
     /// MR2 "Forget & pair again": clear the stale pin, then re-pair fresh (never a silent re-TOFU).
     func forgetAndPairAgain() {
         #if DEBUG
-        pairing.forgetAndPairAgain(unpin: { self.loopback.unpinPeer() },
-                                   repair: { self.startLoopbackPairing(.pin) })
-        #else
-        step = .showCode
+        if usingLoopback {
+            pairing.forgetAndPairAgain(unpin: { self.loopback.unpinPeer() },
+                                       repair: { self.startLoopbackPairing(.pin) })
+            return
+        }
         #endif
+        let changedID = pairing.peerIdentity?.deviceID ?? ""
+        pairing.forgetAndPairAgain(unpin: {
+            trustStore.unpin(deviceID: changedID)
+            if rememberedStore.load()?.deviceID == changedID { rememberedStore.clear() }
+        }, repair: retryPairing)
     }
 
     /// Retry after MR-mismatch / failure: cancel and go back to M3 for a fresh code.

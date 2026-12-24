@@ -68,9 +68,9 @@ final class LiveSession: @unchecked Sendable {
     private let onDrop: @Sendable () -> Void
 
     private let lock = NSLock()
-    /// Serializes outbound frames (heartbeat `Ping` vs. user `CapabilityRequest`) so two writers can
-    /// never interleave bytes on the shared transport and corrupt a frame.
-    private let writeLock = NSLock()
+    /// Every outbound frame is written here, one at a time and in order, so two writers can never
+    /// interleave bytes on the shared transport. A write blocks while the link is stalled.
+    private let writeQueue = DispatchQueue(label: "app.compote.livesession.write", qos: .userInitiated)
     private var ended = false
     private var droppedOnce = false
     private var readThread: Thread?
@@ -192,13 +192,12 @@ final class LiveSession: @unchecked Sendable {
     /// `CapabilityUpdate`. A no-op once the session has ended; a write failure is left to the heartbeat
     /// / read loop to surface as a drop (so a transient ask never itself tears the session down).
     func requestCapability(_ capability: String) {
-        if isEnded { return }
         var env = CompoteEnvelope()
         env.protocolVersion = 1
         var req = CompoteCapabilityRequest()
         req.capability = capability
         env.capabilityRequest = req
-        _ = send(env)
+        post(env)
     }
 
     /// Sends a `NotificationAction{key, DISMISS}` (PROTOCOL.md — Mac → phone): the user dismissed a
@@ -206,14 +205,13 @@ final class LiveSession: @unchecked Sendable {
     /// to cancel the original. A no-op once ended; a write failure is left to the heartbeat / read
     /// loop to surface as a drop (a transient dismiss never itself tears the session down).
     func dismissNotification(key: String) {
-        if isEnded { return }
         var env = CompoteEnvelope()
         env.protocolVersion = 1
         var action = CompoteNotificationAction()
         action.key = key
         action.action = .dismiss
         env.notificationAction = action
-        _ = send(env)
+        post(env)
     }
 
     /// Sends a `Clipboard{text, at_ms}` (PROTOCOL.md §8.6 — Mac → phone): the local pasteboard
@@ -222,14 +220,13 @@ final class LiveSession: @unchecked Sendable {
     /// is left to the heartbeat / read loop to surface as a drop (a transient copy never itself
     /// tears the session down).
     func sendClipboard(text: String, atMs: Int64) {
-        if isEnded { return }
         var env = CompoteEnvelope()
         env.protocolVersion = 1
         var clip = CompoteClipboard()
         clip.text = text
         clip.atMs = atMs
         env.clipboard = clip
-        _ = send(env)
+        post(env)
     }
 
     /// Sends a photos-plugin request frame (PROTOCOL.md §8.8 — Mac → phone): `PhotoLibraryRequest`
@@ -239,8 +236,7 @@ final class LiveSession: @unchecked Sendable {
     /// once ended; a write failure is left to the heartbeat / read loop to surface as a drop (a
     /// transient browse/tap never itself tears the session down).
     func sendPhotoRequest(_ env: CompoteEnvelope) {
-        if isEnded { return }
-        _ = send(env)
+        post(env)
     }
 
     /// Sends a messages-plugin request frame (PROTOCOL.md §8.9 — Mac → phone): `SmsConversationsRequest`
@@ -249,8 +245,7 @@ final class LiveSession: @unchecked Sendable {
     /// no-op once ended; a write failure is left to the heartbeat / read loop to surface as a drop (a
     /// transient browse/send never itself tears the session down).
     func sendMessageRequest(_ env: CompoteEnvelope) {
-        if isEnded { return }
-        _ = send(env)
+        post(env)
     }
 
     /// Sends a contacts-plugin request frame (PROTOCOL.md §8.10 — Mac → phone): `ContactsRequest`
@@ -259,8 +254,7 @@ final class LiveSession: @unchecked Sendable {
     /// once ended; a write failure is left to the heartbeat / read loop to surface as a drop (a
     /// transient browse/search never itself tears the session down).
     func sendContactRequest(_ env: CompoteEnvelope) {
-        if isEnded { return }
-        _ = send(env)
+        post(env)
     }
 
     /// Serialized write of one file-transfer frame (PROTOCOL.md §8.7 — bidirectional), used by
@@ -272,11 +266,17 @@ final class LiveSession: @unchecked Sendable {
         if !send(env) { throw FileTransferError.noSession }
     }
 
-    /// Serialized frame write shared by every outbound path. Returns false on transport failure.
+    /// Writes one frame and waits for it. Returns false on transport failure. Never on the main actor.
     private func send(_ env: CompoteEnvelope) -> Bool {
-        writeLock.lock(); defer { writeLock.unlock() }
-        do { try channel.transport.writeFrame(env); return true }
-        catch { return false }
+        writeQueue.sync { (try? channel.transport.writeFrame(env)) != nil }
+    }
+
+    /// Queues one frame without waiting, for the requests made on the main actor. Dropped once ended;
+    /// a write failure is left to the heartbeat / read loop to surface.
+    private func post(_ env: CompoteEnvelope) {
+        writeQueue.async { [self] in
+            if !isEnded { try? channel.transport.writeFrame(env) }
+        }
     }
 
     private func readLoop() {

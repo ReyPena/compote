@@ -278,6 +278,115 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertNotNil(store.load(), "a liveness drop keeps the pin / remembered device")
     }
 
+    // MARK: - Results that arrive too late
+
+    /// Stands in for one inbound phone; `finish` decides when and how its handshake ends.
+    private final class ManualSession: ResponderPairingSession, @unchecked Sendable {
+        let peerNameHint = "your phone"
+        let fileVaultOff = false
+        let tornDown = TestFlag()
+        private let stream: AsyncThrowingStream<Established, Error>
+        private let continuation: AsyncThrowingStream<Established, Error>.Continuation
+        init() { (stream, continuation) = AsyncThrowingStream.makeStream() }
+        func finish(throwing error: Error) { continuation.finish(throwing: error) }
+        func run() async throws -> Established {
+            // Unstructured, like the real blocking handshake: cancelling the caller does not end it.
+            let stream = self.stream
+            return try await Task.detached {
+                for try await value in stream { return value }
+                throw CocoaError(.fileReadUnknown)
+            }.value
+        }
+        func teardown() { tornDown.set() }
+    }
+
+    func testFailureOfAReplacedPairingAttemptDoesNotEndTheNewOne() async {
+        let coordinator = PairingCoordinator()
+        let first = ManualSession(), second = ManualSession()
+        coordinator.start(first)
+        try? await Task.sleep(for: .milliseconds(50))
+        coordinator.start(second)
+        first.finish(throwing: CocoaError(.fileReadUnknown))
+        try? await Task.sleep(for: .milliseconds(100))
+
+        XCTAssertFalse(second.tornDown.value)
+        XCTAssertEqual(coordinator.phase, .waitingForPeer(peer: "your phone"))
+        coordinator.cancel()
+    }
+
+    func testPairingFailureIsShownInPlainWords() async {
+        let coordinator = PairingCoordinator()
+        let session = ManualSession()
+        coordinator.start(session)
+        session.finish(throwing: CocoaError(.fileReadUnknown))
+        expectTrue(await waitUntil { if case .failed = coordinator.phase { return true }; return false })
+        guard case .failed(let reason) = coordinator.phase else { return XCTFail("expected .failed") }
+        XCTAssertFalse(reason.contains("Error"), reason)
+    }
+
+    func testDisconnectStopsAReconnectInProgress() {
+        let model = OnboardingModel(rememberedStore: InMemoryRememberedDeviceStore())
+        let session = ManualSession()
+        model.enterConnected(peer("phone-1"))
+        model.pairing.start(session)
+        model.disconnect()
+        XCTAssertTrue(session.tornDown.value, "the reconnect would undo the user's Disconnect")
+    }
+
+    /// The old session's drop is reported on the main queue, so it can arrive after its replacement.
+    func testDropOfAReplacedSessionDoesNotDisconnectTheNewOne() async {
+        let app = AppState()
+        let model = OnboardingModel(rememberedStore: InMemoryRememberedDeviceStore())
+        model.appState = app
+        let old = QueueFrameTransport(frames: [], eofWhenDrained: true)
+        model.enterConnected(peer("phone-1", channel: LiveChannel(transport: old, connection: nil)))
+        usleep(200_000)   // block the main thread, so the drop is queued behind this test
+        let new = QueueFrameTransport(frames: [], eofWhenDrained: false)
+        model.enterConnected(peer("phone-1", channel: LiveChannel(transport: new, connection: nil)))
+        try? await Task.sleep(for: .milliseconds(200))
+
+        XCTAssertEqual(app.connectionState, .connected)
+        model.disconnect()
+        new.close()
+    }
+
+    /// MR2: the button must remove the stale pin, or the phone is refused again on every attempt.
+    func testForgetAndPairAgainRemovesTheChangedPin() async throws {
+        let macStore = InMemoryTrustStore()
+        let model = OnboardingModel(rememberedStore: InMemoryRememberedDeviceStore(), trustStore: macStore)
+        let phone = try DeviceIdentity.generate(deviceID: "phone-1")
+        try macStore.pin(deviceID: "phone-1", certificateDER: [0x30, 0x01])   // an older certificate
+
+        model.advance(to: .showCode)
+        model.listener.start()
+        expectTrue(await waitUntil { model.hasResolvedAddress })
+        let mac = try XCTUnwrap(model.identity)
+        let phoneStore = InMemoryTrustStore()
+        let conn = TlsEndpoint.connect(identity: phone, trustStore: phoneStore, expectedDeviceID: nil,
+                                       host: "127.0.0.1", port: UInt16(model.port))
+        let ready = TestFlag()
+        conn.stateUpdateHandler = { if case .ready = $0 { ready.set() } }
+        conn.start(queue: .global())
+        expectTrue(await waitUntil { ready.value })
+        var phoneIdentity = CompoteIdentity()
+        phoneIdentity.deviceID = "phone-1"
+        phoneIdentity.protocolVersion = 1
+        let hello = phoneIdentity, macLeaf = mac.certificateDER
+        DispatchQueue.global().async {
+            _ = try? Connection.establishOrPair(
+                transport: BlockingNWFrameTransport(connection: conn), localDevice: phone, localIdentity: hello,
+                presentedLeafDER: macLeaf, trustStore: phoneStore, isInitiator: true)
+        }
+        expectTrue(await waitUntil { if case .identityChanged = model.pairing.phase { return true }; return false })
+
+        model.forgetAndPairAgain()
+        XCTAssertNil(macStore.pinned(deviceID: "phone-1"))
+        XCTAssertEqual(model.step, .showCode)
+        conn.cancel()
+        model.pairing.cancel()
+        model.listener.stop()
+    }
+
     // MARK: - Pairing navigation helpers
 
     func testPairingNavigationHelpers() {

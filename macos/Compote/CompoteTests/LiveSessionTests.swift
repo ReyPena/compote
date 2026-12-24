@@ -325,4 +325,48 @@ final class LiveSessionTests: XCTestCase {
         session.end(); session.end()   // must not crash / double-tear
         transport.close()
     }
+
+    /// These sends come from the main actor, and a write blocks while the link is stalled.
+    func testSendsDoNotBlockTheCallerOnAStalledLink() async {
+        let transport = StalledTransport()
+        let session = LiveSession(channel: LiveChannel(transport: transport, connection: nil),
+                                  sendHeartbeat: false, onBattery: { _ in }, onDrop: {})
+        let start = Date()
+        session.sendClipboard(text: "a", atMs: 1)
+        session.requestCapability("files")
+        session.dismissNotification(key: "k")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.2)
+
+        transport.release()
+        expectTrue(await waitUntil { transport.written.count == 3 })
+        XCTAssertEqual(transport.written, ["clipboard", "capability", "notification"], "order is kept")
+        session.end()
+        transport.close()
+    }
+
+    private final class StalledTransport: FrameTransport, @unchecked Sendable {
+        private let cond = NSCondition()
+        private var released = false
+        private var closed = false
+        private var names: [String] = []
+        var written: [String] { cond.lock(); defer { cond.unlock() }; return names }
+        func release() { cond.lock(); released = true; cond.broadcast(); cond.unlock() }
+        func close() { cond.lock(); closed = true; cond.broadcast(); cond.unlock() }
+        func writeFrame(_ env: CompoteEnvelope) throws {
+            cond.lock(); defer { cond.unlock() }
+            let limit = Date().addingTimeInterval(1)
+            while !released, cond.wait(until: limit) {}
+            switch env.body {
+            case .clipboard?: names.append("clipboard")
+            case .capabilityRequest?: names.append("capability")
+            case .notificationAction?: names.append("notification")
+            default: names.append("other")
+            }
+        }
+        func readFrame() throws -> CompoteEnvelope? {
+            cond.lock(); defer { cond.unlock() }
+            while !closed { cond.wait() }
+            return nil
+        }
+    }
 }

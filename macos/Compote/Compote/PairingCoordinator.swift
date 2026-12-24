@@ -98,7 +98,7 @@ final class PairingCoordinator {
     private var runTask: Task<Void, Never>?
     /// The peer's exchanged `Identity` (display-only metadata) + the negotiated capability set,
     /// captured from `Established` so `succeed` can publish the full `PairedPeer`.
-    private var peerIdentity: CompoteIdentity?
+    private(set) var peerIdentity: CompoteIdentity?
     private var negotiated: Set<String> = []
 
     init(phase: PairingPhase = .waitingForPeer(peer: "your phone")) {
@@ -117,12 +117,14 @@ final class PairingCoordinator {
         runTask = Task { [weak self] in
             do {
                 let established = try await session.run()
+                guard !Task.isCancelled else { return }   // replaced or cancelled while it ran
                 self?.handle(established, peer: session.peerNameHint,
                              fileVaultOff: session.fileVaultOff)
-            } catch is CancellationError {
-                // Teardown-driven cancel: no UI change.
             } catch {
-                self?.phase = .failed(reason: String(describing: error))
+                // A cancelled attempt ends in some socket error. It must not touch the UI or the
+                // session, which may already belong to the next attempt.
+                guard !Task.isCancelled else { return }
+                self?.phase = .failed(reason: "The connection to the phone was lost. Show a new code and try again.")
                 self?.teardownSession()
             }
         }
@@ -171,7 +173,8 @@ final class PairingCoordinator {
         let fileVaultOff = session?.fileVaultOff ?? false
         Task { [weak self] in
             let result = await Task.detached { pending.confirm() }.value
-            self?.finishLocalDecision(result, peer: peer, fileVaultOff: fileVaultOff)
+            guard let self, self.pending === pending else { return }   // cancelled or replaced meanwhile
+            self.finishLocalDecision(result, peer: peer, fileVaultOff: fileVaultOff)
         }
     }
 
@@ -180,8 +183,9 @@ final class PairingCoordinator {
         guard let pending, case .awaitingLocalConfirm = phase else { return }
         Task { [weak self] in
             _ = await Task.detached { pending.reject() }.value
-            self?.phase = .mismatch
-            self?.teardownSession()
+            guard let self, self.pending === pending else { return }
+            self.phase = .mismatch
+            self.teardownSession()
         }
     }
 
@@ -253,7 +257,7 @@ final class PairingCoordinator {
              .rejectedByPeer:    return .mismatch
         case .fingerprintMismatch: return .mismatch
         case .invalidToken:      return .failed(reason: "The pairing code expired. Show a new code.")
-        case .rateLimited:       return .failed(reason: "Too many attempts. Wait a moment and try again.")
+        case .rateLimited:       return .failed(reason: "Too many attempts. Wait a few minutes and try again.")
         case .timeout:           return .failed(reason: "The phone didn't respond in time.")
         case .commitFailed,
              .protocolError:     return .failed(reason: "Pairing failed. Show a new code and try again.")
