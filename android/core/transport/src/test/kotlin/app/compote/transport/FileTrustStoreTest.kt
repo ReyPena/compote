@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 
 class FileTrustStoreTest {
     @Test
@@ -74,5 +76,33 @@ class FileTrustStoreTest {
         FileTrustStore(dir).pin("peer", peer.certificate)
         val tmps = dir.listFiles { f -> f.name.endsWith(".tmp") } ?: emptyArray()
         assertEquals(0, tmps.size)
+    }
+
+    /** A crash while the index is rewritten must not lose the other pins, so it is replaced, not edited. */
+    @Test
+    fun indexIsReplacedAtomicallyNotRewrittenInPlace(@TempDir dir: File, @TempDir outside: File) {
+        val first = DeviceIdentity.generate(deviceId = "first")
+        val store = FileTrustStore(dir)
+        store.pin("first", first.certificate)
+        // A hard link keeps seeing the old inode: an in-place rewrite would change it too.
+        val before = File(dir, "index.tsv").readText()
+        val link = Files.createLink(File(outside, "index").toPath(), File(dir, "index.tsv").toPath())
+
+        store.pin("second", DeviceIdentity.generate(deviceId = "second").certificate)
+
+        assertEquals(before, link.toFile().readText())
+        assertEquals(Trust.TRUSTED, FileTrustStore(dir).evaluate("first", first.certificate))
+    }
+
+    /** A pin that never reached the disk must not look like a successful pairing. */
+    @Test
+    fun pinThatCannotBeSavedThrowsAndIsNotTrusted(@TempDir dir: File) {
+        val peer = DeviceIdentity.generate(deviceId = "peer")
+        val store = FileTrustStore(dir)
+        File(dir, "index.tsv").delete()
+        File(dir, "index.tsv/blocker").mkdirs() // a non-empty directory cannot be replaced by a file
+
+        assertThrows(IOException::class.java) { store.pin("peer", peer.certificate) }
+        assertEquals(Trust.UNKNOWN, store.evaluate("peer", peer.certificate))
     }
 }

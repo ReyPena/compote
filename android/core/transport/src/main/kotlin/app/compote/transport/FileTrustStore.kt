@@ -1,6 +1,8 @@
 package app.compote.transport
 
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -38,20 +40,28 @@ class FileTrustStore(private val dir: File) : TrustStore {
     }
 
     private fun rewriteIndex() {
-        File(dir, "index.tsv").writeText(ids.entries.joinToString("\n") { "${it.key}\t${it.value}" })
+        val text = ids.entries.joinToString("\n") { "${it.key}\t${it.value}" }
+        writeAtomically(File(dir, "index.tsv"), text.toByteArray())
     }
 
-    /** Write [bytes] to a sibling temp then atomically rename it over [target] (see [pin]). */
+    /**
+     * Write [bytes] to a sibling temp then atomically rename it over [target] (see [pin]). Throws if
+     * [target] could not be replaced, so a pin that is not on disk is never reported as saved.
+     */
     private fun writeAtomically(target: File, bytes: ByteArray) {
         val tmp = File(target.parentFile, "${target.name}.tmp")
-        tmp.writeBytes(bytes)
+        FileOutputStream(tmp).use { it.write(bytes); it.fd.sync() } // on disk before it becomes the target
         runCatching {
             Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
         }.onFailure {
             // ATOMIC_MOVE can be unsupported on exotic filesystems — fall back to a best-effort
             // replacing move, still never a partial in-place write of the target.
-            runCatching { Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING) }
-                .onFailure { tmp.delete() }
+            try {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            } catch (e: IOException) {
+                tmp.delete()
+                throw e
+            }
         }
     }
 
@@ -67,8 +77,14 @@ class FileTrustStore(private val dir: File) : TrustStore {
         // mid-write can never leave a half-written `.der` (which reload would skip as corrupt →
         // forced re-pair). The rename is atomic within the same directory on POSIX/Android.
         writeAtomically(File(dir, "$key.der"), cert.encoded)
-        pins[deviceId] = cert; ids[key] = deviceId
-        rewriteIndex()
+        ids[key] = deviceId
+        try {
+            rewriteIndex()
+        } catch (e: IOException) {
+            ids.remove(key)
+            throw e
+        }
+        pins[deviceId] = cert // trusted only once it is saved
     }
 
     override fun pinned(deviceId: String): X509Certificate? = pins[deviceId]
