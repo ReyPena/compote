@@ -18,7 +18,8 @@ public enum TransferResult: Equatable, Sendable {
     case cancelled
     /// Connection dropped mid-transfer — the receiver RETAINS its temp part for a later resume.
     case interrupted
-    /// Protocol/verification failure (e.g. hash mismatch) — receiver leaves NO partial at dest.
+    /// Protocol, verification or local storage failure (e.g. hash mismatch, disk full). The peer is
+    /// told with a FileCancel where it could still be waiting; receiver leaves NO partial at dest.
     case failed(reason: String)
 }
 
@@ -113,6 +114,8 @@ public enum FileSender {
     ) throws -> TransferResult {
         let size = Int64((try FileManager.default.attributesOfItem(atPath: source.path)[.size] as? UInt64) ?? 0)
         let digest = try sha256OfFile(source)
+        // Hashing a large file takes a while. Offering it after a cancel would leave the peer waiting.
+        if isCancelled() { return .cancelled }
 
         var offerEnv = CompoteEnvelope()
         offerEnv.protocolVersion = 1
@@ -134,18 +137,24 @@ public enum FileSender {
         }
         progress(start, size)
 
+        // The source is the user's own file: it can be removed or truncated while it is being sent.
+        func failSource() -> TransferResult {
+            try? transport.writeFrame(cancelFrame(transferID, "source changed"))
+            return .failed(reason: "source changed")
+        }
+        guard let handle = try? FileHandle(forReadingFrom: source) else { return failSource() }
+        defer { try? handle.close() }
+        guard (try? handle.seek(toOffset: UInt64(start))) != nil else { return failSource() }
+
+        var offset = start
         do {
-            let handle = try FileHandle(forReadingFrom: source)
-            defer { try? handle.close() }
-            try handle.seek(toOffset: UInt64(start))
-            var offset = start
             while offset < size {
                 if isCancelled() {
                     try transport.writeFrame(cancelFrame(transferID, "cancelled by sender"))
                     return .cancelled
                 }
                 let want = Int(min(Int64(chunkSize), size - offset))
-                guard let data = try handle.read(upToCount: want), !data.isEmpty else { break }
+                guard let data = try? handle.read(upToCount: want), !data.isEmpty else { return failSource() }
                 var chunkEnv = CompoteEnvelope()
                 chunkEnv.protocolVersion = 1
                 var chunk = CompoteFileChunk()
@@ -156,6 +165,11 @@ public enum FileSender {
                 try transport.writeFrame(chunkEnv)
                 offset += Int64(data.count)
                 progress(offset, size)
+            }
+            // The peer may have cancelled (or the user may have) during the last chunk.
+            if isCancelled() {
+                try transport.writeFrame(cancelFrame(transferID, "cancelled by sender"))
+                return .cancelled
             }
             var doneEnv = CompoteEnvelope()
             doneEnv.protocolVersion = 1
@@ -176,6 +190,7 @@ public enum FileReceiver {
     /// false to decline -> sends FileCancel). Writes into `tempDir/<name>.<sha[:16]>.part`, resumes
     /// from any matching part, and only ATOMIC-renames onto the destination after the full-file
     /// SHA-256 + size verify. A mid-stream drop leaves the part for resume; cancel/mismatch deletes it.
+    /// A local storage error (disk full, unusable folder) deletes it too and cancels the peer.
     public static func receive(
         transport: FrameTransport,
         destDir: URL,
@@ -206,9 +221,32 @@ public enum FileReceiver {
         }
 
         let safeName = FileName.sanitize(offer.name)
-        try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true)
-        try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
         let part = tmpDir.appendingPathComponent("\(safeName).\(hexPrefix16(offer.sha256)).part")
+        do {
+            try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+            try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+            return try receiveBody(transport: transport, offer: offer, name: safeName,
+                                   part: part, destDir: destDir, progress: progress)
+        } catch {
+            // Only local file errors reach here. Without the cancel the peer waits or streams on.
+            try? fm.removeItem(at: part)
+            try? transport.writeFrame(cancelFrame(transferID, "storage error"))
+            return .failed(reason: "storage error")
+        }
+    }
+
+    /// Everything after the offer is accepted. Connection errors are returned as `.interrupted`;
+    /// it throws only for local file errors.
+    private static func receiveBody(
+        transport: FrameTransport,
+        offer: CompoteFileOffer,
+        name: String,
+        part: URL,
+        destDir: URL,
+        progress: (Int64, Int64) -> Void
+    ) throws -> TransferResult {
+        let fm = FileManager.default
+        let transferID = offer.transferID
 
         // Resume offset: the length of a matching part (same name + same sha), 0..size; else fresh.
         var resumeOffset: Int64 = 0
@@ -230,20 +268,21 @@ public enum FileReceiver {
             fm.createFile(atPath: part.path, contents: nil)
         }
 
+        // Open the part before accepting, so a peer is never told to send into a file we cannot write.
+        let writeHandle = try FileHandle(forWritingTo: part)
+        var handleOpen = true
+        defer { if handleOpen { try? writeHandle.close() } }
+        try writeHandle.truncate(atOffset: UInt64(resumeOffset))
+        try writeHandle.seek(toOffset: UInt64(resumeOffset))
+
         var acceptEnv = CompoteEnvelope()
         acceptEnv.protocolVersion = 1
         var acc = CompoteFileAccept()
         acc.transferID = transferID
         acc.resumeOffset = resumeOffset
         acceptEnv.fileAccept = acc
-        try transport.writeFrame(acceptEnv)
+        do { try transport.writeFrame(acceptEnv) } catch { return .interrupted }
         progress(resumeOffset, offer.size)
-
-        let writeHandle = try FileHandle(forWritingTo: part)
-        try writeHandle.truncate(atOffset: UInt64(resumeOffset))
-        try writeHandle.seek(toOffset: UInt64(resumeOffset))
-        var handleOpen = true
-        defer { if handleOpen { try? writeHandle.close() } }
 
         var written = resumeOffset
         while true {
@@ -280,9 +319,7 @@ public enum FileReceiver {
                 try? writeHandle.close(); handleOpen = false
                 let digest = Data(hasher.finalize())
                 if written == offer.size && digest == offer.sha256 {
-                    let dest = uniqueDestination(destDir, safeName)
-                    try atomicMove(part, dest)
-                    return .completed(bytes: written, url: dest)
+                    return .completed(bytes: written, url: try moveToFreeName(part, in: destDir, name: name))
                 }
                 try? fm.removeItem(at: part)
                 return .failed(reason: "hash/size mismatch")
@@ -298,39 +335,23 @@ public enum FileReceiver {
         }
     }
 
-    private static func atomicMove(_ src: URL, _ dest: URL) throws {
-        // On the same volume, moveItem is rename(2) — atomic. dest is pre-checked unique.
-        let fm = FileManager.default
-        do {
-            try fm.moveItem(at: src, to: dest)
-        } catch {
-            // Cross-volume fallback. `replaceItemAt` REQUIRES dest to already exist; since dest is
-            // unique (non-existent) here, use it only when dest exists, otherwise copy+remove so a
-            // genuine cross-volume move can't orphan a fully-verified part.
-            if fm.fileExists(atPath: dest.path) {
-                _ = try fm.replaceItemAt(dest, withItemAt: src)
-            } else {
-                try fm.copyItem(at: src, to: dest)
-                try? fm.removeItem(at: src)
-            }
-        }
-    }
-
-    /// Avoids clobbering an existing file: `name.ext` -> `name (1).ext`, `name (2).ext`, ...
-    private static func uniqueDestination(_ dir: URL, _ name: String) -> URL {
-        let fm = FileManager.default
-        let base = dir.appendingPathComponent(name)
-        if !fm.fileExists(atPath: base.path) { return base }
+    /// Moves `src` into `dir` as `name.ext`, or `name (1).ext`, `name (2).ext`, ... if that is taken.
+    /// `moveItem` never replaces an existing item, so a file created meanwhile is not overwritten.
+    /// On one volume it is rename(2), so the file appears complete; across volumes it copies.
+    private static func moveToFreeName(_ src: URL, in dir: URL, name: String) throws -> URL {
         let ns = name as NSString
         let ext = ns.pathExtension
         let stem = ns.deletingPathExtension
-        var i = 1
+        var i = 0
         while true {
-            let candidate = ext.isEmpty
-                ? dir.appendingPathComponent("\(stem) (\(i))")
-                : dir.appendingPathComponent("\(stem) (\(i)).\(ext)")
-            if !fm.fileExists(atPath: candidate.path) { return candidate }
-            i += 1
+            let numbered = ext.isEmpty ? "\(stem) (\(i))" : "\(stem) (\(i)).\(ext)"
+            let dest = dir.appendingPathComponent(i == 0 ? name : numbered)
+            do {
+                try FileManager.default.moveItem(at: src, to: dest)
+                return dest
+            } catch CocoaError.fileWriteFileExists {
+                i += 1
+            }
         }
     }
 }

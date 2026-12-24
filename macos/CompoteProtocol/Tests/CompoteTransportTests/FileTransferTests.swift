@@ -229,6 +229,101 @@ final class FileTransferTests: XCTestCase {
         XCTAssertEqual(sha(received), digest, "resumed file hash must verify")
     }
 
+    // MARK: - Local failures are reported to the peer, which would otherwise wait forever
+
+    func testReceiverCancelsWhenStagingFolderIsUnusable() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let notAFolder = tmp.appendingPathComponent("scratch")
+        try Data([1]).write(to: notAFolder)
+
+        let (s, r, _, recvOut) = makePair()
+        try s.writeFrame(offerEnv("t", "a.bin", 4, Data(repeating: 0, count: 32)))
+        let result = try? FileReceiver.receive(transport: r, destDir: tmp.appendingPathComponent("dest"), tempDir: notAFolder)
+        recvOut.close()
+
+        XCTAssertEqual(result, .failed(reason: "storage error"))
+        guard case .fileCancel(let cancel)? = try s.readFrame()?.body else { return XCTFail("the sender was never told") }
+        XCTAssertEqual(cancel.transferID, "t")
+    }
+
+    func testReceiverCancelsAndCleansUpWhenDestinationIsReadOnly() throws {
+        let tmp = try makeTempDir()
+        let destDir = tmp.appendingPathComponent("dest"), tempDir = tmp.appendingPathComponent("scratch")
+        try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: destDir.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: destDir.path)
+            try? FileManager.default.removeItem(at: tmp)
+        }
+        let payload = Data([1, 2, 3, 4])
+        let (s, r, _, recvOut) = makePair()
+        try s.writeFrame(offerEnv("t", "a.bin", 4, sha(payload)))
+        try s.writeFrame(chunkEnv("t", 0, payload))
+        try s.writeFrame(completeEnv("t"))
+        let result = try? FileReceiver.receive(transport: r, destDir: destDir, tempDir: tempDir)
+        recvOut.close()
+
+        XCTAssertEqual(result, .failed(reason: "storage error"))
+        guard case .fileAccept? = try s.readFrame()?.body else { return XCTFail("expected FileAccept") }
+        guard case .fileCancel? = try s.readFrame()?.body else { return XCTFail("the sender was never told") }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tempDir.path), [])
+    }
+
+    /// `fileExists` follows symlinks, so a dangling link looked like a free name and the move failed.
+    func testDanglingSymlinkAtDestinationIsTreatedAsTaken() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let destDir = tmp.appendingPathComponent("dest")
+        try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: destDir.appendingPathComponent("a.bin"),
+                                                   withDestinationURL: tmp.appendingPathComponent("missing"))
+        let payload = Data([1, 2, 3, 4])
+        let (s, r, _, _) = makePair()
+        try s.writeFrame(offerEnv("t", "a.bin", 4, sha(payload)))
+        try s.writeFrame(chunkEnv("t", 0, payload))
+        try s.writeFrame(completeEnv("t"))
+        let result = try? FileReceiver.receive(transport: r, destDir: destDir, tempDir: tmp.appendingPathComponent("scratch"))
+
+        guard case .completed(_, let url)? = result else { return XCTFail("got \(String(describing: result))") }
+        XCTAssertEqual(url?.lastPathComponent, "a (1).bin")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("missing").path))
+    }
+
+    func testSenderFailsWhenSourceShrinksAfterTheOffer() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let src = tmp.appendingPathComponent("src.bin")
+        try randomData(seed: 4, count: 200 * 1024).write(to: src)
+        let (s, r, sendOut, _) = makePair()
+        let shrinking = ObservingTransport(inner: s) { _ in
+            let handle = try? FileHandle(forWritingTo: src)
+            try? handle?.truncate(atOffset: 1024)
+        }
+        try r.writeFrame(acceptEnv("t"))
+        let result = try FileSender.send(transport: shrinking, source: src, transferID: "t")
+
+        XCTAssertEqual(result, .failed(reason: "source changed"))
+        sendOut.close()
+        var last: CompoteEnvelope?
+        while let frame = try r.readFrame() { last = frame }
+        guard case .fileCancel? = last?.body else { return XCTFail("expected FileCancel, not a false FileComplete") }
+    }
+
+    func testSenderCancelledBeforeTheOfferSendsNothing() throws {
+        let tmp = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let src = tmp.appendingPathComponent("src.bin")
+        try Data([1, 2, 3]).write(to: src)
+        let (s, r, sendOut, _) = makePair()
+        try r.writeFrame(acceptEnv("t"))
+        let result = try FileSender.send(transport: s, source: src, transferID: "t", isCancelled: { true })
+        sendOut.close()
+
+        XCTAssertEqual(result, .cancelled)
+        XCTAssertNil(try r.readFrame(), "an offer sent after the cancel leaves the peer waiting for chunks")
+    }
+
     // MARK: - helpers
 
     private func sha(_ d: Data) -> Data { Data(SHA256.hash(data: d)) }
@@ -262,6 +357,18 @@ final class FileTransferTests: XCTestCase {
         var chunk = CompoteFileChunk()
         chunk.transferID = id; chunk.offset = offset; chunk.data = data
         env.fileChunk = chunk
+        return env
+    }
+
+    private func acceptEnv(_ id: String) -> CompoteEnvelope {
+        var env = CompoteEnvelope(); env.protocolVersion = 1
+        env.fileAccept.transferID = id
+        return env
+    }
+
+    private func completeEnv(_ id: String) -> CompoteEnvelope {
+        var env = CompoteEnvelope(); env.protocolVersion = 1
+        env.fileComplete.transferID = id
         return env
     }
 
