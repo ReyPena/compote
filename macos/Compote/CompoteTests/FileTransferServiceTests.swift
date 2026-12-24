@@ -325,13 +325,56 @@ final class FileTransferServiceTests: XCTestCase {
         svc.handleInboundFrame(offer("new", "new.bin", payload))
         svc.handleInboundFrame(chunk("old", Data([9, 9])))   // late frames of a transfer cancelled here
         svc.handleInboundFrame(cancel("old"))
-        svc.handleInboundFrame(offer("second", "second.bin", payload))
         svc.handleInboundFrame(chunk("new", payload))
         svc.handleInboundFrame(complete("new"))
 
         expectTrue(await waitTerminal(result))
         XCTAssertEqual(result.get(), .completed)
-        XCTAssertEqual(outbox.cancelledIDs, ["second"], "a second offer is answered, not left waiting")
+    }
+
+    /// Sharing several files at once on the phone: each offer waits its turn and every file is saved.
+    func testOffersThatArriveDuringATransferAreReceivedAfterIt() async {
+        let env = Env(); defer { env.cleanup() }
+        let svc = FileTransferService(destinationDir: env.dest, tempDir: env.scratch)
+        let outbox = Outbox()
+        let payload = Data([1, 2, 3, 4])
+        outbox.onFrame = { [weak svc] frame in
+            // The peer streams a file as soon as that file is accepted.
+            guard case .fileAccept(let accept)? = frame.body, accept.transferID != "first" else { return }
+            svc?.handleInboundFrame(self.chunk(accept.transferID, payload))
+            svc?.handleInboundFrame(self.complete(accept.transferID))
+        }
+        svc.attach(sender: outbox); svc.setEnabled(true)
+        for id in ["first", "second", "withdrawn", "third"] {
+            svc.handleInboundFrame(offer(id, "\(id).bin", payload))
+        }
+        svc.handleInboundFrame(cancel("withdrawn"))
+        expectTrue(await waitUntil { outbox.acceptedIDs == ["first"] })
+
+        svc.handleInboundFrame(chunk("first", payload))
+        svc.handleInboundFrame(complete("first"))
+
+        let saved = ["first.bin", "second.bin", "third.bin"]
+        expectTrue(await waitUntil {
+            saved.allSatisfy { (try? Data(contentsOf: env.dest.appendingPathComponent($0))) == payload }
+        })
+        XCTAssertEqual(outbox.acceptedIDs, ["first", "second", "third"], "in order, without the withdrawn one")
+        XCTAssertEqual(outbox.cancelledIDs, [])
+    }
+
+    func testWaitingOffersAreDeclinedWhenFilesAreTurnedOff() async {
+        let env = Env(); defer { env.cleanup() }
+        let svc = FileTransferService(destinationDir: env.dest, tempDir: env.scratch)
+        let outbox = Outbox()
+        svc.attach(sender: outbox); svc.setEnabled(true)
+        svc.handleInboundFrame(offer("active", "a.bin", Data([1])))
+        svc.handleInboundFrame(offer("waiting", "b.bin", Data([1])))
+        expectTrue(await waitUntil { outbox.acceptedIDs == ["active"] })
+
+        svc.setEnabled(false)
+
+        expectTrue(await waitUntil { Set(outbox.cancelledIDs) == ["active", "waiting"] })
+        XCTAssertEqual(outbox.acceptedIDs, ["active"])
     }
 
     func testPeerCancelStopsAnOutgoingTransfer() async {

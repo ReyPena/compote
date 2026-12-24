@@ -31,10 +31,10 @@ internal const val FILE_TRANSFER_QUEUE_CAPACITY: Int = 64
 private val fileTransferThreadSeq = AtomicInteger(0)
 
 /** The bounded default worker pool (fixed size + bounded queue). Exposed for tests to assert bounds. */
-internal fun defaultFileTransferExecutor(): ThreadPoolExecutor =
+internal fun defaultFileTransferExecutor(threads: Int = FILE_TRANSFER_THREADS): ThreadPoolExecutor =
     ThreadPoolExecutor(
-        FILE_TRANSFER_THREADS,
-        FILE_TRANSFER_THREADS,
+        threads,
+        threads,
         60L,
         TimeUnit.SECONDS,
         LinkedBlockingQueue(FILE_TRANSFER_QUEUE_CAPACITY),
@@ -54,7 +54,10 @@ internal fun defaultFileTransferExecutor(): ThreadPoolExecutor =
  * the picked content to a temp file (streamed — never fully in memory), then a [FileSender] offers +
  * streams it. Both directions report progress and support [cancel] (which cleans up any temp part).
  *
- * Everything runs off the caller's thread on [executor]; state snapshots are emitted via [onUpdate].
+ * The protocol moves one file at a time (PROTOCOL.md §8.7), so sends run one after another on
+ * [sendExecutor]. Receives have their own [executor], so a waiting send can never block one.
+ *
+ * Everything runs off the caller's thread; state snapshots are emitted via [onUpdate].
  * PRIVACY: no file contents or paths are logged — only ids + sizes surface anywhere.
  */
 public class FileTransferController(
@@ -62,6 +65,7 @@ public class FileTransferController(
     private val store: FileStore,
     private val maxBytes: Long = FILE_MAX_BYTES,
     private val executor: Executor = defaultFileTransferExecutor(),
+    private val sendExecutor: Executor = defaultFileTransferExecutor(threads = 1),
     private val newTransferId: () -> String = { UUID.randomUUID().toString() },
     private val onUpdate: (List<FileTransferInfo>) -> Unit = {},
 ) {
@@ -225,7 +229,7 @@ public class FileTransferController(
         register(active, FileTransferInfo(id, name, FileDirection.OUTGOING, 0, source.size, FileStatus.ACTIVE))
         if (sink !== send) channel.poison() // the session ended before setSession() could see this one
         val submitted = runCatching {
-            executor.execute {
+            sendExecutor.execute {
                 val staged: Path = try {
                     stageOutbound(source)
                 } catch (_: Throwable) {
@@ -234,6 +238,8 @@ public class FileTransferController(
                     return@execute
                 }
                 val result = runCatching {
+                    // Cancelled while it waited: an offer now would leave the Mac waiting for the file.
+                    if (active.senderCancel.get()) return@runCatching TransferResult.Cancelled
                     FileSender.send(
                         channel = channel,
                         source = staged,

@@ -373,6 +373,28 @@ class FileTransferControllerTest {
         assertEquals("nothing more may be streamed after the peer cancelled", 2L, chunks.get())
     }
 
+    /** The protocol moves one file at a time, so files shared together are offered one after another. */
+    @Test
+    fun filesSentTogetherAreOfferedOneAtATime() {
+        val c = controller(FakeStore(), staging())
+        val offered = LinkedBlockingQueue<String>()
+        c.setCapabilityEnabled(true)
+        c.setSession { env -> if (env.hasFileOffer()) offered.put(env.fileOffer.transferId) }
+
+        val ids = List(3) { c.sendFile(FakeSource("f$it.bin", "application/octet-stream", ByteArray(10)))!! }
+
+        assertEquals(ids[0], offered.poll(15, TimeUnit.SECONDS))
+        assertNull("the next file must wait for the first", offered.poll(300, TimeUnit.MILLISECONDS))
+        c.cancel(ids[1]) // cancelled while waiting: it must never be offered
+        c.onInboundFrame(acceptEnv(ids[0]))
+        assertEquals(ids[2], offered.poll(15, TimeUnit.SECONDS))
+        c.onInboundFrame(acceptEnv(ids[2]))
+
+        awaitStatus(c, ids[0], FileStatus.COMPLETED)
+        awaitStatus(c, ids[1], FileStatus.CANCELLED)
+        awaitStatus(c, ids[2], FileStatus.COMPLETED)
+    }
+
     // ---- helpers -------------------------------------------------------------------------------
 
     private fun firstPart(dir: Path): Path? =

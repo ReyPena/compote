@@ -95,6 +95,10 @@ final class FileTransferService: @unchecked Sendable {
     private var channel: FileFrameChannel?
     private var activeID: String?
     private var cancelled = false
+    /// Accepted offers waiting for the active transfer to end, oldest first. The peer sends nothing
+    /// for them until it gets a `FileAccept`.
+    private var waitingOffers: [CompoteEnvelope] = []
+    private static let maxWaitingOffers = 64
     /// Follows the phone's live `files` capability. When true, ANY inbound offer is accepted (a peer
     /// may legitimately push a file on explicit user action) — today's behavior.
     private var filesEnabled = false
@@ -179,7 +183,7 @@ final class FileTransferService: @unchecked Sendable {
     /// unwinds as `.interrupted` (which RETAINS the temp part for a later resume), and forget any
     /// outstanding photo-download expectations (they belonged to the dead session).
     func detach() {
-        lock.lock(); let ch = channel; sender = nil; pendingPhotoDownloads = 0; lock.unlock()
+        lock.lock(); let ch = channel; sender = nil; pendingPhotoDownloads = 0; waitingOffers = []; lock.unlock()
         ch?.close()
     }
 
@@ -198,7 +202,16 @@ final class FileTransferService: @unchecked Sendable {
         self.filesEnabled = filesEnabled
         self.photosArmed = photosOnly
         if !filesEnabled && !photosOnly { pendingPhotoDownloads = 0 }
+        let declined = filesEnabled ? [] : waitingOffers   // they were accepted under the old policy
+        if !filesEnabled { waitingOffers = [] }
+        let snd = sender
         lock.unlock()
+        if !declined.isEmpty {
+            // Called on the main actor, and the write blocks while the link is stalled.
+            DispatchQueue.global(qos: .userInitiated).async {
+                for env in declined { try? snd?.sendFileFrame(Self.cancelFrame(env.fileOffer.transferID, "files disabled")) }
+            }
+        }
         if !filesEnabled && !photosOnly { cancelActive() }
     }
 
@@ -213,7 +226,7 @@ final class FileTransferService: @unchecked Sendable {
 
     /// Routes one inbound file frame. A frame for the active transfer is delivered to its channel
     /// (preserving order); late frames of an earlier transfer are ignored, and an offer that arrives
-    /// while busy is declined. A fresh `FileOffer` starts a receiver when the receive policy allows it;
+    /// while busy waits its turn. A fresh `FileOffer` starts a receiver when the receive policy allows it;
     /// otherwise it is politely declined with a `FileCancel` so the peer stops (never a silent hang).
     /// Any other stray body with no active transfer is ignored (§2 forward-compat).
     ///
@@ -230,6 +243,9 @@ final class FileTransferService: @unchecked Sendable {
             ch.deliver(env)
             return
         }
+        if case .fileCancel(let cancel) = env.body {   // the peer withdrew an offer that was still waiting
+            waitingOffers.removeAll { $0.fileOffer.transferID == cancel.transferID }
+        }
         guard case .fileOffer(let offer) = env.body else { lock.unlock(); return }
         let snd = sender
         let attached = sender != nil
@@ -237,8 +253,7 @@ final class FileTransferService: @unchecked Sendable {
         let declineReason: String
         if !attached || (!filesEnabled && !photosArmed) {
             accept = false; declineReason = "files disabled"
-        } else if channel != nil {                   // one transfer at a time
-            if !filesEnabled, pendingPhotoDownloads > 0 { pendingPhotoDownloads -= 1 }
+        } else if waitingOffers.count >= Self.maxWaitingOffers {
             accept = false; declineReason = "busy"
         } else if filesEnabled {
             accept = true; declineReason = ""
@@ -251,6 +266,11 @@ final class FileTransferService: @unchecked Sendable {
         guard accept else {
             lock.unlock()
             try? snd?.sendFileFrame(Self.cancelFrame(offer.transferID, declineReason))
+            return
+        }
+        if channel != nil {                          // one transfer at a time: `finish` starts this one
+            waitingOffers.append(env)
+            lock.unlock()
             return
         }
         // M-P1-3: claim the single channel slot ATOMICALLY, still under the SAME lock that saw
@@ -376,6 +396,13 @@ final class FileTransferService: @unchecked Sendable {
                         name: String, total: Int64, result: TransferResult) {
         lock.lock()
         if activeID == id { channel?.close(); channel = nil; activeID = nil; cancelled = false }
+        var next: (channel: FileFrameChannel, offer: CompoteEnvelope)?
+        if channel == nil, !waitingOffers.isEmpty {
+            let offer = waitingOffers.removeFirst()
+            let claimed = makeChannel()
+            channel = claimed; activeID = offer.fileOffer.transferID
+            next = (claimed, offer)
+        }
         lock.unlock()
 
         let phase: FileTransferProgress.Phase
@@ -388,6 +415,7 @@ final class FileTransferService: @unchecked Sendable {
         }
         publish(FileTransferProgress(id: id, direction: direction, name: name,
                                      bytesTransferred: bytes, totalBytes: total, phase: phase))
+        if let next { startReceive(channel: next.channel, offerEnv: next.offer, offer: next.offer.fileOffer) }
     }
 
     // MARK: - helpers
