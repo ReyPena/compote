@@ -78,8 +78,8 @@ class PeerDial(
     /**
      * SAS initiator. Returns [ConnectOutcome.NeedsConfirm] with the live [PendingPairing] (socket kept
      * open for the confirm/reject exchange), or [ConnectOutcome.Resolved] when the transport resolves
-     * before any human decision (an already-TRUSTED reconnect, or an identity-changed peer). On a
-     * thrown handshake/socket error the socket is closed and the error propagated.
+     * before any human decision (an already-TRUSTED reconnect: the socket stays open for the session,
+     * so take it with [detachSocket] or close it with [cancel]). On a thrown handshake/socket error the socket is closed and the error propagated.
      */
     fun sas(host: String, port: Int): ConnectOutcome {
         val s = connect(host, port, expectedDeviceId = null)
@@ -93,7 +93,6 @@ class PeerDial(
                 is Established.Ready -> {
                     negotiated = est.session.negotiated
                     peerIdentity = est.session.peer
-                    closeQuietly(s)
                     ConnectOutcome.Resolved(PairingResult.PINNED)
                 }
             }

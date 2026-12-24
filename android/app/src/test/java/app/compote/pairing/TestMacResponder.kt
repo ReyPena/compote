@@ -8,6 +8,7 @@ import app.compote.transport.Established
 import app.compote.transport.InMemoryTrustStore
 import app.compote.transport.PinningTrustManager
 import app.compote.transport.Tls
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
@@ -20,12 +21,16 @@ import kotlin.concurrent.thread
  * — exactly what the direct-dial reconnect path needs. Real `SSLServerSocket` on 127.0.0.1; the app is
  * the genuine initiator over a real socket.
  */
-class TestMacResponder(val displayName: String = "Test Mac") {
+class TestMacResponder(
+    val displayName: String = "Test Mac",
+    /** False models a Mac whose user never answers the code prompt. */
+    private val autoConfirm: Boolean = true,
+) {
     private val identity = DeviceIdentity.generate(deviceId = "test-mac-${System.nanoTime()}")
     private val store = InMemoryTrustStore()
     private val running = AtomicBoolean(true)
     private var server: SSLServerSocket? = null
-    private val accepted = ArrayList<SSLSocket>()
+    private val accepted = CopyOnWriteArrayList<SSLSocket>()
 
     val deviceId: String get() = identity.deviceId
     val port: Int get() = server?.localPort ?: 0
@@ -62,11 +67,17 @@ class TestMacResponder(val displayName: String = "Test Mac") {
         return this
     }
 
+    /** Connections accepted so far (pair, then one per reconnect). */
+    val acceptedCount: Int get() = accepted.size
+
+    /** The link drops: every accepted socket closes, the listener stays up. */
+    fun dropConnections() = accepted.forEach { runCatching { it.soTimeout = 100; it.close() } }
+
     private fun serveOne(sock: SSLSocket) {
         runCatching {
             sock.enabledProtocols = arrayOf("TLSv1.3")
             when (val est = Connection.establishOrPair(sock, identity, proto(), store)) {
-                is Established.NeedsPairing -> est.pending.confirm() // auto-confirm the SAS
+                is Established.NeedsPairing -> if (autoConfirm) est.pending.confirm()
                 is Established.Ready -> {
                     // Reconnect: keep the socket alive briefly so the initiator adopts a live session.
                     runCatching { Thread.sleep(1_500) }
