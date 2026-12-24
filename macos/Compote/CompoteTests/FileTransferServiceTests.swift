@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 import CompoteProtocol
 import CompoteTransport
 @testable import Compote
@@ -259,5 +260,137 @@ final class FileTransferServiceTests: XCTestCase {
 
         svc.cancelActive()   // unblock the parked receiver so the engine thread unwinds cleanly
         svc.detach()
+    }
+
+    // MARK: - Frames belong to one transfer
+
+    /// Records what the service writes, standing in for the live session.
+    private final class Outbox: FileFrameSending, @unchecked Sendable {
+        private let lock = NSLock()
+        private var _frames: [CompoteEnvelope] = []
+        var onFrame: ((CompoteEnvelope) -> Void)?
+        func sendFileFrame(_ env: CompoteEnvelope) throws {
+            lock.lock(); _frames.append(env); lock.unlock()
+            onFrame?(env)
+        }
+        var frames: [CompoteEnvelope] { lock.lock(); defer { lock.unlock() }; return _frames }
+        var cancelledIDs: [String] {
+            frames.compactMap { if case .fileCancel(let c)? = $0.body { return c.transferID }; return nil }
+        }
+        var acceptedIDs: [String] {
+            frames.compactMap { if case .fileAccept(let a)? = $0.body { return a.transferID }; return nil }
+        }
+        var completedIDs: [String] {
+            frames.compactMap { if case .fileComplete(let c)? = $0.body { return c.transferID }; return nil }
+        }
+    }
+
+    private func offer(_ id: String, _ name: String, _ payload: Data) -> CompoteEnvelope {
+        var env = CompoteEnvelope()
+        env.fileOffer.transferID = id
+        env.fileOffer.name = name
+        env.fileOffer.size = Int64(payload.count)
+        env.fileOffer.sha256 = Data(SHA256.hash(data: payload))
+        return env
+    }
+
+    private func chunk(_ id: String, _ data: Data) -> CompoteEnvelope {
+        var env = CompoteEnvelope()
+        env.fileChunk.transferID = id
+        env.fileChunk.data = data
+        return env
+    }
+
+    private func cancel(_ id: String) -> CompoteEnvelope {
+        var env = CompoteEnvelope()
+        env.fileCancel.transferID = id
+        return env
+    }
+
+    private func complete(_ id: String) -> CompoteEnvelope {
+        var env = CompoteEnvelope()
+        env.fileComplete.transferID = id
+        return env
+    }
+
+    func testFramesOfAnotherTransferDoNotBreakTheActiveOne() async {
+        let env = Env(); defer { env.cleanup() }
+        let svc = FileTransferService(destinationDir: env.dest, tempDir: env.scratch)
+        let outbox = Outbox()
+        let result = TestBox<FileTransferProgress.Phase>()
+        svc.attach(sender: outbox); svc.setEnabled(true)
+        svc.setProgressHandler { if $0.isTerminal { result.set($0.phase) } }
+
+        let payload = Data([1, 2, 3, 4])
+        svc.handleInboundFrame(offer("new", "new.bin", payload))
+        svc.handleInboundFrame(chunk("old", Data([9, 9])))   // late frames of a transfer cancelled here
+        svc.handleInboundFrame(cancel("old"))
+        svc.handleInboundFrame(offer("second", "second.bin", payload))
+        svc.handleInboundFrame(chunk("new", payload))
+        svc.handleInboundFrame(complete("new"))
+
+        expectTrue(await waitTerminal(result))
+        XCTAssertEqual(result.get(), .completed)
+        XCTAssertEqual(outbox.cancelledIDs, ["second"], "a second offer is answered, not left waiting")
+    }
+
+    func testPeerCancelStopsAnOutgoingTransfer() async {
+        let env = Env(); defer { env.cleanup() }
+        let src = env.scratch.appendingPathComponent("out.bin")
+        try? deterministic(seed: 4, count: 512 * 1024).write(to: src)
+        let svc = FileTransferService(destinationDir: env.dest, tempDir: env.scratch)
+        let outbox = Outbox()
+        let result = TestBox<FileTransferProgress.Phase>()
+        outbox.onFrame = { [weak svc] frame in
+            switch frame.body {
+            case .fileOffer(let o)?:
+                var accept = CompoteEnvelope(); accept.fileAccept.transferID = o.transferID
+                svc?.handleInboundFrame(accept)
+            case .fileChunk(let c)? where c.offset == 0:
+                var stop = CompoteEnvelope(); stop.fileCancel.transferID = c.transferID
+                svc?.handleInboundFrame(stop)
+            default: break
+            }
+        }
+        svc.attach(sender: outbox); svc.setEnabled(true)
+        svc.setProgressHandler { if $0.isTerminal { result.set($0.phase) } }
+        svc.send(url: src)
+
+        expectTrue(await waitTerminal(result))
+        XCTAssertEqual(result.get(), .cancelled)
+        XCTAssertEqual(outbox.completedIDs, [], "a file the phone refused must not be reported as sent")
+    }
+
+    /// The user's Cancel runs on the main thread; a stalled link must not freeze the app.
+    func testCancelDoesNotWaitForAStalledLink() async {
+        let env = Env(); defer { env.cleanup() }
+        let svc = FileTransferService(destinationDir: env.dest, tempDir: env.scratch)
+        let outbox = Outbox()
+        svc.attach(sender: outbox); svc.setEnabled(true)
+        svc.handleInboundFrame(offer("t", "a.bin", Data([1, 2])))
+        expectTrue(await waitUntil { outbox.acceptedIDs == ["t"] })
+        outbox.onFrame = { _ in Thread.sleep(forTimeInterval: 1) }
+
+        let start = Date()
+        svc.cancelActive()
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.5)
+        expectTrue(await waitUntil { outbox.cancelledIDs == ["t"] })
+    }
+
+    /// A phone that sends faster than the disk writes must be slowed down, not buffered in memory.
+    func testInboundQueueIsBounded() {
+        let channel = FileFrameChannel(writer: { _ in })
+        let delivered = TestCounter()
+        let data = Data(count: 1024 * 1024)
+        let frame = chunk("t", data)
+        let done = expectation(description: "producer finished")
+        Thread.detachNewThread {
+            for _ in 0..<32 { channel.deliver(frame); delivered.increment() }
+            done.fulfill()
+        }
+        Thread.sleep(forTimeInterval: 0.3)
+        XCTAssertLessThan(delivered.value, 16)
+        channel.close()   // a closed channel must release the session's read thread
+        wait(for: [done], timeout: 5)
     }
 }

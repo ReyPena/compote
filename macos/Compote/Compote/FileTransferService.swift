@@ -5,7 +5,7 @@ import CompoteTransport
 
 /// The outbound seam file frames are written over — implemented by `LiveSession` (which serializes
 /// them with heartbeat pings etc. on the shared transport). Injected as a fake in the self-test.
-protocol FileFrameSending: AnyObject {
+protocol FileFrameSending: AnyObject, Sendable {
     /// Serialized write of one file-transfer frame; throws on transport failure / a dead session.
     func sendFileFrame(_ env: CompoteEnvelope) throws
 }
@@ -21,8 +21,13 @@ enum FileTransferError: Error { case noSession }
 /// One channel exists per active transfer; `close()` unblocks a waiting `readFrame` with a clean EOF
 /// (which the engine treats as an interruption that RETAINS the temp part for a later resume).
 final class FileFrameChannel: FrameTransport, @unchecked Sendable {
+    /// Received file bytes allowed to wait for the disk. Beyond this `deliver` blocks the session's
+    /// read thread, so TCP slows the phone down instead of the file piling up in memory.
+    static let maxQueuedBytes = 8 * 1024 * 1024
+
     private let cond = NSCondition()
     private var queue: [CompoteEnvelope] = []
+    private var queuedBytes = 0
     private var closed = false
     private let writer: @Sendable (CompoteEnvelope) throws -> Void
 
@@ -34,12 +39,26 @@ final class FileFrameChannel: FrameTransport, @unchecked Sendable {
         cond.lock(); defer { cond.unlock() }
         while queue.isEmpty && !closed { cond.wait() }
         if queue.isEmpty { return nil }   // clean EOF at a frame boundary
-        return queue.removeFirst()
+        let env = queue.removeFirst()
+        queuedBytes -= env.fileChunk.data.count
+        cond.broadcast()
+        return env
     }
 
-    /// Hands one inbound file frame to the waiting engine, preserving arrival order.
+    /// Hands one inbound file frame to the waiting engine, preserving arrival order. Blocks while too
+    /// much is queued; never call it on the main thread.
     func deliver(_ env: CompoteEnvelope) {
-        cond.lock(); queue.append(env); cond.signal(); cond.unlock()
+        cond.lock(); defer { cond.unlock() }
+        while queuedBytes >= Self.maxQueuedBytes && !closed { cond.wait() }
+        guard !closed else { return }
+        queue.append(env)
+        queuedBytes += env.fileChunk.data.count
+        cond.broadcast()
+    }
+
+    /// Puts a local cancel ahead of everything still queued. Never blocks.
+    func deliverCancel(_ env: CompoteEnvelope) {
+        cond.lock(); queue.insert(env, at: 0); cond.broadcast(); cond.unlock()
     }
 
     func close() { cond.lock(); closed = true; cond.broadcast(); cond.unlock() }
@@ -193,7 +212,8 @@ final class FileTransferService: @unchecked Sendable {
     // MARK: - Inbound routing (called on LiveSession's read thread, in order)
 
     /// Routes one inbound file frame. A frame for the active transfer is delivered to its channel
-    /// (preserving order). A fresh `FileOffer` starts a receiver when the receive policy allows it;
+    /// (preserving order); late frames of an earlier transfer are ignored, and an offer that arrives
+    /// while busy is declined. A fresh `FileOffer` starts a receiver when the receive policy allows it;
     /// otherwise it is politely declined with a `FileCancel` so the peer stops (never a silent hang).
     /// Any other stray body with no active transfer is ignored (§2 forward-compat).
     ///
@@ -203,7 +223,13 @@ final class FileTransferService: @unchecked Sendable {
     /// under a photos-only session is declined and nothing is saved.
     func handleInboundFrame(_ env: CompoteEnvelope) {
         lock.lock()
-        if let ch = channel { lock.unlock(); ch.deliver(env); return }
+        if let ch = channel, Self.transferID(of: env) == activeID {
+            // A sender only reads the reply to its offer, so it learns of a later cancel from this flag.
+            if case .fileCancel = env.body { cancelled = true }
+            lock.unlock()
+            ch.deliver(env)
+            return
+        }
         guard case .fileOffer(let offer) = env.body else { lock.unlock(); return }
         let snd = sender
         let attached = sender != nil
@@ -211,6 +237,9 @@ final class FileTransferService: @unchecked Sendable {
         let declineReason: String
         if !attached || (!filesEnabled && !photosArmed) {
             accept = false; declineReason = "files disabled"
+        } else if channel != nil {                   // one transfer at a time
+            if !filesEnabled, pendingPhotoDownloads > 0 { pendingPhotoDownloads -= 1 }
+            accept = false; declineReason = "busy"
         } else if filesEnabled {
             accept = true; declineReason = ""
         } else if pendingPhotoDownloads > 0 {        // photos-only + a matching outstanding download
@@ -337,8 +366,10 @@ final class FileTransferService: @unchecked Sendable {
         cancelled = true
         let snd = sender
         lock.unlock()
-        try? snd?.sendFileFrame(Self.cancelFrame(id, "cancelled by user"))
-        ch.deliver(Self.cancelFrame(id, "cancelled by user"))
+        let cancel = Self.cancelFrame(id, "cancelled by user")
+        ch.deliverCancel(cancel)
+        // Called on the main actor, and the write blocks while the link is stalled.
+        DispatchQueue.global(qos: .userInitiated).async { try? snd?.sendFileFrame(cancel) }
     }
 
     private func finish(id: String, direction: FileTransferProgress.Direction,
@@ -382,6 +413,17 @@ final class FileTransferService: @unchecked Sendable {
         // optional synchronous handler remains for headless self-tests / unit harnesses.
         progressContinuation.yield(p)
         handler?(p)
+    }
+
+    private static func transferID(of env: CompoteEnvelope) -> String? {
+        switch env.body {
+        case .fileOffer(let f): return f.transferID
+        case .fileAccept(let f): return f.transferID
+        case .fileChunk(let f): return f.transferID
+        case .fileComplete(let f): return f.transferID
+        case .fileCancel(let f): return f.transferID
+        default: return nil
+        }
     }
 
     private static func cancelFrame(_ id: String, _ reason: String) -> CompoteEnvelope {
