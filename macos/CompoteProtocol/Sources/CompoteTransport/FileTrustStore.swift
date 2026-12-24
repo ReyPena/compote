@@ -29,13 +29,14 @@ public final class FileTrustStore: TrustStore, @unchecked Sendable {
         SHA256.hash(data: Data(deviceID.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func rewriteIndex() {
+    private func rewriteIndex() throws {
         let text = hashes.map { "\($0.key)\t\($0.value)" }.joined(separator: "\n")
-        try? text.write(to: dir.appendingPathComponent("index.tsv"), atomically: true, encoding: .utf8)
+        try text.write(to: dir.appendingPathComponent("index.tsv"), atomically: true, encoding: .utf8)
     }
 
     public func pin(deviceID: String, certificateDER: [UInt8]) throws {
-        if deviceID.contains(where: { $0 == "\t" || $0 == "\n" || $0 == "\r" }) {
+        // Scalars, not Characters: "\r\n" is a single Character that equals neither "\r" nor "\n".
+        if deviceID.isEmpty || deviceID.unicodeScalars.contains(where: { $0 == "\t" || $0 == "\n" || $0 == "\r" }) {
             throw TrustStoreError.invalidDeviceID
         }
         lock.lock(); defer { lock.unlock() }
@@ -43,10 +44,20 @@ public final class FileTrustStore: TrustStore, @unchecked Sendable {
         // P2-11: atomic write (temp file + rename) so a crash mid-write can't leave a truncated/corrupt
         // `.der` that would be skipped on reload → a forced re-pair. The prior pin stays intact until
         // the new bytes are fully durable.
-        try Data(certificateDER).write(to: dir.appendingPathComponent("\(h).der"), options: .atomic)
+        let derURL = dir.appendingPathComponent("\(h).der")
+        try Data(certificateDER).write(to: derURL, options: .atomic)
+        if hashes[h] == nil {
+            hashes[h] = deviceID
+            do {
+                try rewriteIndex()
+            } catch {
+                // A pin missing from the index is gone after a restart, so do not report it as saved.
+                hashes.removeValue(forKey: h)
+                try? FileManager.default.removeItem(at: derURL)
+                throw error
+            }
+        }
         pins[deviceID] = certificateDER
-        hashes[h] = deviceID
-        rewriteIndex()
     }
 
     public func pinned(deviceID: String) -> [UInt8]? {
@@ -66,6 +77,6 @@ public final class FileTrustStore: TrustStore, @unchecked Sendable {
         try? FileManager.default.removeItem(at: dir.appendingPathComponent("\(h).der"))
         pins.removeValue(forKey: deviceID)
         hashes.removeValue(forKey: h)
-        rewriteIndex()
+        try? rewriteIndex()   // the `.der` is gone, so a stale index line is skipped on load
     }
 }

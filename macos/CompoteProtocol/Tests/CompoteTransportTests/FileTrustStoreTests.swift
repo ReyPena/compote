@@ -78,4 +78,25 @@ final class FileTrustStoreTests: XCTestCase {
         let s = try FileTrustStore(directory: dir)
         XCTAssertThrowsError(try s.pin(deviceID: "bad\nid", certificateDER: [1]))
     }
+
+    /// "\r\n" is one Swift `Character`, so a per-character check for "\r" or "\n" misses it. An empty
+    /// id cannot be read back from the index. Both would silently lose the pin on the next launch.
+    func testPinRejectsIDsThatCannotRoundTrip() throws {
+        let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let s = try FileTrustStore(directory: dir)
+        for id in ["", "bad\r\nid", "bad\t\u{301}id"] {
+            XCTAssertThrowsError(try s.pin(deviceID: id, certificateDER: [1]), "accepted \(id.debugDescription)")
+        }
+    }
+
+    func testPinReportsAnIndexThatCannotBeSaved() throws {
+        let dir = tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let s = try FileTrustStore(directory: dir)
+        // A folder in place of the index makes the index write fail while `.der` writes still work.
+        let index = dir.appendingPathComponent("index.tsv")
+        try FileManager.default.createDirectory(at: index.appendingPathComponent("x"), withIntermediateDirectories: true)
+
+        XCTAssertThrowsError(try s.pin(deviceID: "peer", certificateDER: [1]))
+        XCTAssertNil(s.pinned(deviceID: "peer"), "a pin that will not survive a restart must not look saved")
+    }
 }
