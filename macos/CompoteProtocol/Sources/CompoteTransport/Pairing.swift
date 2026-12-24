@@ -184,11 +184,6 @@ public enum Pairing {
         let peerDER = Data(peerLeafDER)
 
         do {
-            if let rateLimiter, !rateLimiter.allow(peerDeviceID) {
-                try? writeResponseReject(transport, .rateLimited)
-                return resolved(.rateLimited)
-            }
-
             // Step 1: read the commitment.
             guard let env = try transport.readFrame() else { return resolved(.protocolError) }
             guard case .pairingRequest(let req)? = env.body else { return resolved(.protocolError) }
@@ -202,6 +197,13 @@ public enum Pairing {
             if trustStore.evaluate(deviceID: peerDeviceID, presentedDER: peerLeafDER) == .changed {
                 try? writeResponseReject(transport, .identityChanged)
                 return resolved(.identityChanged)
+            }
+
+            // Counted only once a PairingRequest arrives: a phone that still has our pin after we
+            // forgot it reconnects on its own, and that must not use up its owner's attempts.
+            if let rateLimiter, !rateLimiter.allow(peerDeviceID) {
+                try? writeResponseReject(transport, .rateLimited)
+                return resolved(.rateLimited)
             }
 
             // Token validation + (optional) SAS fallback.

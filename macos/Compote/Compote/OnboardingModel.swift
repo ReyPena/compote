@@ -321,7 +321,7 @@ final class OnboardingModel {
         // Bound an inbound accept ONLY when we are NOT showing a first-time pairing code: on the
         // Connected/reconnect screen we expect a sub-second pinned `.ready` re-dial (no SAS UI), so a
         // parked stray must self-clear. On `.showCode` a real SAS pair legitimately parks on the human
-        // confirm (up to PAIRING_TIMEOUT) and must not be cut by the watchdog.
+        // confirm (up to PAIRING_TIMEOUT) and gets the watchdog's long bound instead.
         listener.shouldBoundAccept = { [weak self] in self?.step != .showCode }
         listener.onInboundSession = { [weak self] session in
             guard let self else { session.teardown(); return }

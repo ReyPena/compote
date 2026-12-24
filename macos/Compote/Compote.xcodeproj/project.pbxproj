@@ -20,6 +20,7 @@
 		CE00000000000000000000CA /* UsbConnectivityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE00000000000000000000BA /* UsbConnectivityTests.swift */; };
 		CE00000000000000000000CB /* StoresTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE00000000000000000000BB /* StoresTests.swift */; };
 		CE00000000000000000000CC /* UpdateCheckerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE00000000000000000000BC /* UpdateCheckerTests.swift */; };
+		CE00000000000000000001CC /* ListenerServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE00000000000000000001BC /* ListenerServiceTests.swift */; };
 		CE00000000000000000000CD /* PluginStatesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE00000000000000000000BD /* PluginStatesTests.swift */; };
 		CE0000000000000000000013 /* CompoteProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = CE0000000000000000000011 /* CompoteProtocol */; };
 		CE0000000000000000000014 /* CompoteTransport in Frameworks */ = {isa = PBXBuildFile; productRef = CE0000000000000000000012 /* CompoteTransport */; };
@@ -41,6 +42,7 @@
 		CE00000000000000000000BA /* UsbConnectivityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsbConnectivityTests.swift; sourceTree = "<group>"; };
 		CE00000000000000000000BB /* StoresTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoresTests.swift; sourceTree = "<group>"; };
 		CE00000000000000000000BC /* UpdateCheckerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateCheckerTests.swift; sourceTree = "<group>"; };
+		CE00000000000000000001BC /* ListenerServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListenerServiceTests.swift; sourceTree = "<group>"; };
 		CE00000000000000000000BD /* PluginStatesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginStatesTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -93,6 +95,7 @@
 				CE00000000000000000000BA /* UsbConnectivityTests.swift */,
 				CE00000000000000000000BB /* StoresTests.swift */,
 				CE00000000000000000000BC /* UpdateCheckerTests.swift */,
+				CE00000000000000000001BC /* ListenerServiceTests.swift */,
 				CE00000000000000000000BD /* PluginStatesTests.swift */,
 			);
 			path = CompoteTests;
@@ -257,6 +260,7 @@
 				CE00000000000000000000CA /* UsbConnectivityTests.swift in Sources */,
 				CE00000000000000000000CB /* StoresTests.swift in Sources */,
 				CE00000000000000000000CC /* UpdateCheckerTests.swift in Sources */,
+				CE00000000000000000001CC /* ListenerServiceTests.swift in Sources */,
 				CE00000000000000000000CD /* PluginStatesTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

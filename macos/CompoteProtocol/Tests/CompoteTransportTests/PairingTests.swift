@@ -243,4 +243,22 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(.success, sem.wait(timeout: .now() + 5))
         XCTAssertEqual(.rateLimited, box.value)
     }
+
+    /// A peer that only reconnects (it still has our pin) never sends a PairingRequest.
+    func testConnectionWithoutAPairingRequestIsNotAnAttempt() throws {
+        let toResponder = BytePipe()
+        toResponder.close()
+        var asked = false
+        _ = Pairing.responder(transport: PipeFrameTransport(input: toResponder, output: BytePipe()),
+                              localDevice: respDev, peerLeafDER: initDER, peerDeviceID: "init",
+                              trustStore: InMemoryTrustStore(),
+                              rateLimiter: CountingLimiter { asked = true })
+        XCTAssertFalse(asked)
+    }
+
+    private final class CountingLimiter: RateLimiter, @unchecked Sendable {
+        let onAsk: () -> Void
+        init(_ onAsk: @escaping () -> Void) { self.onAsk = onAsk }
+        func allow(_ deviceID: String) -> Bool { onAsk(); return true }
+    }
 }

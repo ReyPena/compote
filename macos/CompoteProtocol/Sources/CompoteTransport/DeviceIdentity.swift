@@ -4,7 +4,7 @@ import X509
 import SwiftASN1
 
 /// A device's stable identity: a per-install id plus a P-256 keypair and a self-signed X.509 cert.
-public struct DeviceIdentity {
+public struct DeviceIdentity: Sendable {
     public let deviceID: String
     public let privateKey: P256.Signing.PrivateKey
     public let certificate: Certificate
