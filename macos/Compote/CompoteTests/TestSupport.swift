@@ -91,6 +91,22 @@ final class QueueFrameTransport: FrameTransport, @unchecked Sendable {
     }
 }
 
+/// Records what would be posted, so no test touches the real Notification Center.
+final class FakePresenter: NotificationPresenting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _presented: [String] = []
+    private var _removed: [String] = []
+    private var _removeAllMirroredCount = 0
+    var onDismiss: (@Sendable (String) -> Void)?
+    func requestAuthorization() {}
+    func present(_ notification: MirroredNotification) { lock.lock(); _presented.append(notification.key); lock.unlock() }
+    func remove(key: String) { lock.lock(); _removed.append(key); lock.unlock() }
+    func removeAllMirrored() { lock.lock(); _removeAllMirroredCount += 1; lock.unlock() }
+    var presented: [String] { lock.lock(); defer { lock.unlock() }; return _presented }
+    var removed: [String] { lock.lock(); defer { lock.unlock() }; return _removed }
+    var removeAllMirroredCount: Int { lock.lock(); defer { lock.unlock() }; return _removeAllMirroredCount }
+}
+
 /// Non-autoclosure boolean assertion — lets call sites pass `await waitUntil { … }` directly (the
 /// `await` is evaluated to a `Bool` before the call, which `XCTAssertTrue`'s autoclosure disallows).
 func expectTrue(_ value: Bool, _ message: String = "",

@@ -208,7 +208,9 @@ final class OnboardingModel {
     }
     #endif
 
-    init(rememberedStore: RememberedDeviceStoring? = nil, trustStore: TrustStore? = nil) {
+    init(rememberedStore: RememberedDeviceStoring? = nil, trustStore: TrustStore? = nil,
+         notifier: NotificationPresenting? = nil) {
+        self._notifier = notifier
         self.deviceName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         self.host = ProcessInfo.processInfo.hostName
         let device = IdentityStore.loadOrCreate()   // stable across launches (Keychain / container)
@@ -635,13 +637,10 @@ final class OnboardingModel {
 
     /// Persistent TOFU store under Application Support; falls back to in-memory if unavailable.
     private static func makeTrustStore() -> TrustStore {
-        let fm = FileManager.default
-        if let base = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                  appropriateFor: nil, create: true) {
-            let dir = base.appendingPathComponent("Compote/trust", isDirectory: true)
-            if let store = try? FileTrustStore(directory: dir) { return store }
-        }
-        return InMemoryTrustStore()
+        guard let directory = AppSupport.directory,
+              let store = try? FileTrustStore(directory: directory.appendingPathComponent("trust", isDirectory: true))
+        else { return InMemoryTrustStore() }
+        return store
     }
 
     // MARK: Pairing navigation

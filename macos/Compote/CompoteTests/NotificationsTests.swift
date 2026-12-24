@@ -9,21 +9,6 @@ import CompoteTransport
 @MainActor
 final class NotificationsTests: XCTestCase {
 
-    private final class FakePresenter: NotificationPresenting, @unchecked Sendable {
-        private let lock = NSLock()
-        private var _presented: [String] = []
-        private var _removed: [String] = []
-        private var _removeAllMirroredCount = 0
-        var onDismiss: (@Sendable (String) -> Void)?
-        func requestAuthorization() {}
-        func present(_ notification: MirroredNotification) { lock.lock(); _presented.append(notification.key); lock.unlock() }
-        func remove(key: String) { lock.lock(); _removed.append(key); lock.unlock() }
-        func removeAllMirrored() { lock.lock(); _removeAllMirroredCount += 1; lock.unlock() }
-        var presented: [String] { lock.lock(); defer { lock.unlock() }; return _presented }
-        var removed: [String] { lock.lock(); defer { lock.unlock() }; return _removed }
-        var removeAllMirroredCount: Int { lock.lock(); defer { lock.unlock() }; return _removeAllMirroredCount }
-    }
-
     private func sample(key: String) -> MirroredNotification {
         MirroredNotification(key: key, app: "Messages", title: "Alex", text: "hi", time: Date())
     }

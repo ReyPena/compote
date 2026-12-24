@@ -189,7 +189,7 @@ final class OnboardingModelTests: XCTestCase {
 
     func testLiveSessionAppliesCapabilitiesAndGatesPlugins() async {
         let app = AppState()
-        let model = OnboardingModel(rememberedStore: InMemoryRememberedDeviceStore())
+        let model = OnboardingModel(rememberedStore: InMemoryRememberedDeviceStore(), notifier: FakePresenter())
         model.appState = app
 
         // A CapabilityUpdate + a Battery frame preloaded on a live (blocking) channel.
@@ -213,8 +213,7 @@ final class OnboardingModelTests: XCTestCase {
         expectTrue(applied)
         XCTAssertTrue(model.canSendFiles, "files live-enabled ⇒ can send")
 
-        // Inbound mirrored notification + clipboard route through the model into AppState (and the
-        // real host-app notifier, fire-and-forget). Then a Mac-side dismiss round-trips an action.
+        // Inbound mirrored notification + clipboard route through the model into AppState. Then a Mac-side dismiss round-trips an action.
         var noteEnv = CompoteEnvelope()
         var note = CompoteNotification(); note.key = "nkey"; note.appName = "Messages"
         note.title = "Alex"; note.text = "hi"; noteEnv.notification = note

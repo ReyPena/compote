@@ -36,13 +36,8 @@ final class FileListenerPortStore: ListenerPortStoring, @unchecked Sendable {
     /// The default location: Application Support/Compote/listener-port.json (falls back to an
     /// in-memory store if the container is unavailable, matching the identity/remembered stores).
     static func makeDefault() -> ListenerPortStoring {
-        let fm = FileManager.default
-        if let base = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                  appropriateFor: nil, create: true) {
-            let url = base.appendingPathComponent("Compote/listener-port.json", isDirectory: false)
-            return FileListenerPortStore(url: url)
-        }
-        return InMemoryListenerPortStore()
+        guard let directory = AppSupport.directory else { return InMemoryListenerPortStore() }
+        return FileListenerPortStore(url: directory.appendingPathComponent("listener-port.json"))
     }
 
     func load() -> UInt16? {

@@ -16,9 +16,14 @@ protocol PasteboardAccess: AnyObject {
     @discardableResult func setString(_ string: String) -> Int
 }
 
-/// Production `PasteboardAccess` over `NSPasteboard.general`.
+/// Production `PasteboardAccess` over `NSPasteboard.general` (a private pasteboard under unit tests).
 final class SystemPasteboard: PasteboardAccess {
-    private let pasteboard = NSPasteboard.general
+    private let pasteboard: NSPasteboard = {
+        #if DEBUG
+        if AppSupport.isTestHost { return .withUniqueName() }
+        #endif
+        return .general
+    }()
     var changeCount: Int { pasteboard.changeCount }
     func string() -> String? { pasteboard.string(forType: .string) }
     @discardableResult func setString(_ string: String) -> Int {

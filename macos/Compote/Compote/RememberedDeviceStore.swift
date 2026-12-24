@@ -59,13 +59,8 @@ final class FileRememberedDeviceStore: RememberedDeviceStoring, @unchecked Senda
 
     /// The default location: Application Support/Compote/remembered.json.
     static func makeDefault() -> RememberedDeviceStoring {
-        let fm = FileManager.default
-        if let base = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                  appropriateFor: nil, create: true) {
-            let url = base.appendingPathComponent("Compote/remembered.json", isDirectory: false)
-            return FileRememberedDeviceStore(url: url)
-        }
-        return InMemoryRememberedDeviceStore()
+        guard let directory = AppSupport.directory else { return InMemoryRememberedDeviceStore() }
+        return FileRememberedDeviceStore(url: directory.appendingPathComponent("remembered.json"))
     }
 
     func load() -> RememberedDevice? {
