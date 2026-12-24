@@ -83,6 +83,9 @@ public interface ContactSource {
     /** The full detail for one contact [id] (all phones/emails/org + an optional bounded avatar), or
      *  null if the id is unknown. */
     public fun detail(id: String): ContactRow?
+
+    /** Drop any contact data kept in memory: contacts were switched off or the session ended. */
+    public fun clear() {}
 }
 
 /** The Envelope body cases the [ContactsPlugin] OWNS (PROTOCOL.md §8.10, Envelope fields 45-48). */

@@ -157,4 +157,24 @@ class ContactsContractSourceTest {
         assertEquals("Carol", row?.displayName)
         assertEquals("555-9", row?.phones?.single()?.value)
     }
+
+    @Test
+    fun contactsLeaveMemoryWhenTheCapabilityOrSessionEnds() {
+        for (end in listOf<(ContactsController) -> Unit>({ it.setCapabilityEnabled(false) }, { it.setSession(null) })) {
+            setContacts(contactsCursor(1L to "Alice"))
+            setData(dataCursor())
+            val controller = ContactsController(source, executor = { it.run() })
+            controller.setCapabilityEnabled(true)
+            controller.setSession { }
+            source.page(ContactQuery(limit = 10, query = "", after = null))
+            val scans = provider.queryCount
+
+            end(controller)
+
+            setContacts(contactsCursor(1L to "Alice"))
+            setData(dataCursor())
+            source.page(ContactQuery(limit = 10, query = "", after = null))
+            assertTrue("a page after the end must scan again, not serve a kept copy", provider.queryCount > scans)
+        }
+    }
 }

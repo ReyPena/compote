@@ -95,8 +95,8 @@ public class ContactsContractSource(private val context: Context) : ContactSourc
      * (search was a full re-scan per keystroke; plain paging was O(N²) across pages). The snapshot is
      * fed to the exact shared [pageContactRows] filter, so name/number/email/org search semantics are
      * IDENTICAL to before (no test-vs-prod skew). PRIVACY: transient in RAM only — never persisted at
-     * rest, and it expires on its own; the controller stops calling [page] the moment `contacts` is
-     * disabled / the session drops.
+     * rest; the controller stops calling [page] and calls [clear] the moment `contacts` is disabled /
+     * the session drops.
      */
     private class Snapshot(val rows: List<ContactRow>, val loadedAtMs: Long)
 
@@ -108,6 +108,8 @@ public class ContactsContractSource(private val context: Context) : ContactSourc
      * a name+number `CONTENT_FILTER_URI` misses — keep working exactly as the tests assert.
      */
     override fun page(query: ContactQuery): List<ContactRow> = pageContactRows(snapshotRows(), query)
+
+    override fun clear() { snapshot = null }
 
     /** The cached full-book snapshot, refreshed once its [SNAPSHOT_TTL_MS] elapses. */
     private fun snapshotRows(): List<ContactRow> {

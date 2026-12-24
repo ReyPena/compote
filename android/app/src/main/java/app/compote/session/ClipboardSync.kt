@@ -51,7 +51,7 @@ public interface ClipboardAccess {
  * ([setSession] non-null). Inbound applies require the capability. Turning either off stops the flow.
  *
  * PRIVACY: clipboard text lives here only transiently ([lastApplied]/[lastSent]/[pending] are in-memory
- * only, cleared on [reset]); nothing is logged or persisted.
+ * only, cleared when the session ends); nothing is logged or persisted.
  *
  * Threading: [access], [setSession], [setEnabled], [onForeground]/[onBackground] and the two send
  * paths are all expected on the main thread (the clip listener + Activity lifecycle both deliver there).
@@ -72,11 +72,16 @@ public class ClipboardController(
     /**
      * Adopt the live session sender on connect, or clear it (null) on disconnect/drop. A disconnect
      * also drops any stashed inbound value: the session that delivered it is gone, so it must not
-     * silently land on a future foreground under a different (or no) connection.
+     * silently land on a future foreground under a different (or no) connection. The echo guard goes
+     * with it: it may hold a one-time code, and there is no peer left to echo to.
      */
     public fun setSession(send: ((Envelope) -> Unit)?) {
         sender = send
-        if (send == null) pending = null
+        if (send == null) {
+            pending = null
+            lastApplied = null
+            lastSent = null
+        }
     }
 
     /**
