@@ -125,8 +125,9 @@ class TetherListener(
             // is never raised to the ~120s pairing window — a non-trusted peer is bounded to ~15s.
             val session = Connection.establish(socket, localIdentity, store)
             if (session.trust == Trust.TRUSTED) {
-                // Already-pinned peer (pinned + DER match) → adopt. Blocking reads for the session loop.
-                runCatching { socket.soTimeout = 0 }
+                // Already-pinned peer (pinned + DER match) → adopt, with the same read idle-deadline as a
+                // Wi-Fi session so a dead link is noticed (both ends send a keepalive every 25 s).
+                runCatching { socket.soTimeout = PeerDial.SESSION_READ_IDLE_MS }
                 onReady(socket, session)
             } else {
                 // PINNED-ONLY: an UNKNOWN or CHANGED peer is dropped IMMEDIATELY — never paired, never
