@@ -254,23 +254,21 @@ public class AndroidSmsSender(private val context: Context) : SmsSender {
                     latch.countDown()
                 }
             }
-            registerExported(receiver, IntentFilter(action))
+            registerPrivate(receiver, IntentFilter(action))
             try {
-                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-                } else {
-                    PendingIntent.FLAG_UPDATE_CURRENT
-                }
+                // Named package + immutable: Android 14 throws on a mutable, implicit PendingIntent.
+                val sentAction = Intent(action).setPackage(context.packageName)
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 if (parts.size > 1) {
                     val sentIntents = ArrayList<PendingIntent>(parts.size)
                     for (i in parts.indices) {
                         sentIntents.add(
-                            PendingIntent.getBroadcast(context, token * 100 + i, Intent(action), flags),
+                            PendingIntent.getBroadcast(context, token * 100 + i, sentAction, flags),
                         )
                     }
                     manager.sendMultipartTextMessage(address, null, parts, sentIntents, null)
                 } else {
-                    val sentIntent = PendingIntent.getBroadcast(context, token, Intent(action), flags)
+                    val sentIntent = PendingIntent.getBroadcast(context, token, sentAction, flags)
                     manager.sendTextMessage(address, null, body, sentIntent, null)
                 }
                 // Bounded wait for the platform's send callback; a timeout is treated as accepted (the
@@ -284,7 +282,7 @@ public class AndroidSmsSender(private val context: Context) : SmsSender {
         }.getOrElse { SmsSendOutcome(ok = false, error = "send-exception") }
     }
 
-    private fun registerExported(receiver: BroadcastReceiver, filter: IntentFilter) {
+    private fun registerPrivate(receiver: BroadcastReceiver, filter: IntentFilter) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
