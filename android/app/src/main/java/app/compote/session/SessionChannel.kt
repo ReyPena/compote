@@ -96,7 +96,7 @@ class SessionChannel(
     private fun startHeartbeat() {
         val ping = Envelope.newBuilder().setProtocolVersion(1).setPing(Ping.newBuilder()).build()
         runCatching {
-            scheduler.scheduleAtFixedRate(
+            scheduler.scheduleWithFixedDelay(
                 { if (!closed.get()) send(ping) },
                 heartbeatIntervalMs, heartbeatIntervalMs, TimeUnit.MILLISECONDS,
             )

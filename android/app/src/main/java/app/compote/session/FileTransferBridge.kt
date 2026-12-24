@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import androidx.annotation.RequiresApi
 import app.compote.protocol.gen.Envelope
 import app.compote.transport.PartSweeper
 import java.io.File
@@ -165,6 +166,7 @@ public class MediaStoreFileStore(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) publishViaMediaStore(source, displayName, mime)
         else publishLegacyAppScoped(source, displayName)
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun publishViaMediaStore(source: Path, displayName: String, mime: String): String? {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
