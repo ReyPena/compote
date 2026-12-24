@@ -81,6 +81,39 @@ final class StoresTests: XCTestCase {
         XCTAssertNotEqual(IdentityStore.lastBackend, "none")
     }
 
+    /// A locked or not yet available Keychain must not be answered by replacing the identity in it:
+    /// every paired phone would then report a changed identity.
+    func testKeychainReadErrorDoesNotReplaceTheIdentity() throws {
+        let file = try XCTUnwrap(AppSupport.directory).appendingPathComponent("identity.json")
+        try? FileManager.default.removeItem(at: file)
+        var writes = 0
+        let locked = IdentityStore.Keychain(read: { (errSecInteractionNotAllowed, nil) },
+                                            write: { _ in writes += 1; return true })
+        _ = IdentityStore.loadOrCreate(keychain: locked)
+        XCTAssertEqual(writes, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+
+        let empty = IdentityStore.Keychain(read: { (errSecItemNotFound, nil) },
+                                           write: { _ in writes += 1; return true })
+        _ = IdentityStore.loadOrCreate(keychain: empty)
+        XCTAssertEqual(writes, 1, "a first launch still saves its identity")
+    }
+
+    func testFallbackIdentityFileIsPrivateToTheUser() throws {
+        let file = try XCTUnwrap(AppSupport.directory).appendingPathComponent("identity.json")
+        try? FileManager.default.removeItem(at: file)
+        _ = IdentityStore.loadOrCreate()
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+    }
+
+    /// The tests run inside the real app, so its default stores must not be the developer's own.
+    func testUnitTestsUseTemporaryStorage() throws {
+        XCTAssertTrue(AppSupport.isTestHost)
+        let directory = try XCTUnwrap(AppSupport.directory)
+        XCTAssertTrue(directory.path.hasPrefix(FileManager.default.temporaryDirectory.path))
+    }
+
     // MARK: - IdentityStore plaintext-fallback gating (M-P2-3)
 
     /// The plaintext container-file fallback is permitted ONLY for a non-team-signed (ad-hoc/dev) build;

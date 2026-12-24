@@ -53,18 +53,45 @@ enum IdentityStore {
         let certDER: Data      // exact self-signed cert DER
     }
 
+    /// The Keychain calls this store makes, replaceable in tests. The unit tests must never reach the
+    /// developer's real item, so under XCTest the default behaves like an ad-hoc build without one.
+    struct Keychain {
+        var read: () -> (status: OSStatus, data: Data?)
+        var write: (Data) -> Bool
+
+        static var system: Keychain {
+            #if DEBUG
+            if AppSupport.isTestHost { return Keychain(read: { (errSecMissingEntitlement, nil) }, write: { _ in false }) }
+            #endif
+            return Keychain(read: keychainLoad, write: keychainStore)
+        }
+    }
+
     /// Loads the persisted identity, or generates + persists a fresh one on first launch.
-    static func loadOrCreate() -> DeviceIdentity {
-        if let record = loadRecord(), let restored = restore(record) {
+    static func loadOrCreate(keychain: Keychain = .system) -> DeviceIdentity {
+        let (status, data) = keychain.read()
+        if let record = loadRecord(keychainData: data), let restored = restore(record) {
             return restored
         }
-        // First launch (or unreadable/rotated store): mint once and persist.
-        let fresh = (try? DeviceIdentity.generate()) ?? { try! DeviceIdentity.generate() }()
+        // Not found, or no Keychain access at all under ad-hoc signing: nothing is stored there. Any
+        // other error (locked, not available yet) may hide the real identity. Replacing it would break
+        // every pairing for good, so run this launch on a temporary one and leave the store alone.
+        guard [errSecSuccess, errSecItemNotFound, errSecMissingEntitlement].contains(status) else {
+            NSLog("COMPOTE_IDENTITY keychain read failed (%d); using a temporary identity for this launch.", status)
+            lastBackend = "none"
+            return mint()
+        }
+        // First launch (or a corrupt record): mint once and persist.
+        let fresh = mint()
         let record = Record(deviceID: fresh.deviceID,
                             keyRaw: fresh.privateKeyRaw,
                             certDER: Data(fresh.certificateDER))
-        store(record)
+        store(record, keychain: keychain)
         return fresh
+    }
+
+    private static func mint() -> DeviceIdentity {
+        (try? DeviceIdentity.generate()) ?? { try! DeviceIdentity.generate() }()
     }
 
     // MARK: - Restore
@@ -77,8 +104,8 @@ enum IdentityStore {
 
     // MARK: - Load (Keychain first, then container file)
 
-    private static func loadRecord() -> Record? {
-        if let data = keychainLoad(), let record = try? JSONDecoder().decode(Record.self, from: data) {
+    private static func loadRecord(keychainData: Data?) -> Record? {
+        if let data = keychainData, let record = try? JSONDecoder().decode(Record.self, from: data) {
             lastBackend = "keychain"
             return record
         }
@@ -92,9 +119,9 @@ enum IdentityStore {
 
     // MARK: - Store (try Keychain; fall back to container file)
 
-    private static func store(_ record: Record) {
+    private static func store(_ record: Record, keychain: Keychain) {
         guard let data = try? JSONEncoder().encode(record) else { return }
-        if keychainStore(data) {
+        if keychain.write(data) {
             lastBackend = "keychain"
             return
         }
@@ -102,7 +129,12 @@ enum IdentityStore {
         // plaintext container-file fallback for non-team-signed (ad-hoc/dev) builds. Under a real
         // signing identity the keychain is expected to work, so we refuse to leak the raw private key
         // to disk — the identity is simply re-minted next launch (and `isReleaseBlocking` flags it).
-        guard allowsPlaintextFallback(hasSigningTeam: currentSigningTeam() != nil) else {
+        #if DEBUG
+        let mayWriteFile = AppSupport.isTestHost || allowsPlaintextFallback(hasSigningTeam: currentSigningTeam() != nil)
+        #else
+        let mayWriteFile = allowsPlaintextFallback(hasSigningTeam: currentSigningTeam() != nil)
+        #endif
+        guard mayWriteFile else {
             NSLog("COMPOTE_IDENTITY SECURITY: keychain unavailable under a team-signed build; refusing "
                   + "plaintext fallback (identity not persisted). This build must not ship.")
             lastBackend = "none"
@@ -113,6 +145,8 @@ enum IdentityStore {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true)
             try data.write(to: url, options: [.atomic, .completeFileProtection])
+            // The raw private key: readable by this user only, whatever the umask says.
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             lastBackend = "file"
             NSLog("COMPOTE_IDENTITY SECURITY: identity persisted to the PLAINTEXT container file "
                   + "(keychain unavailable). Acceptable for ad-hoc/dev only; release builds must use the keychain.")
@@ -148,33 +182,30 @@ enum IdentityStore {
         ]
     }
 
-    private static func keychainLoad() -> Data? {
+    private static func keychainLoad() -> (status: OSStatus, data: Data?) {
         var query = baseQuery()
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &out)
-        guard status == errSecSuccess else { return nil }
-        return out as? Data
+        return (status, status == errSecSuccess ? out as? Data : nil)
     }
 
     /// Adds (or replaces) the identity item. Returns `false` on any Keychain failure so the caller
     /// can fall back to the container file.
     private static func keychainStore(_ data: Data) -> Bool {
-        SecItemDelete(baseQuery() as CFDictionary)   // idempotent replace
         var add = baseQuery()
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         let status = SecItemAdd(add as CFDictionary, nil)
-        return status == errSecSuccess
+        guard status == errSecDuplicateItem else { return status == errSecSuccess }
+        return SecItemUpdate(baseQuery() as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecSuccess
     }
 
     // MARK: - Container-file fallback
 
     private static func fileURL() -> URL {
-        let base = (try? FileManager.default.url(for: .applicationSupportDirectory,
-                                                 in: .userDomainMask, appropriateFor: nil, create: true))
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("Compote/identity.json", isDirectory: false)
+        (AppSupport.directory ?? FileManager.default.temporaryDirectory.appendingPathComponent("Compote"))
+            .appendingPathComponent("identity.json", isDirectory: false)
     }
 }
